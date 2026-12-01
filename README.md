@@ -35,7 +35,7 @@
 
 ## 安装
 
-安装程序在 GitHub 的 [Releases 页面](https://github.com/renzhekai/open-office-desktop/releases)下载，每个版本都保留。当前最新：`OpenOffice-Setup-0.1.0-dev-20261127-win64.exe`（r22，664 MB，SHA256 `14c9820d…3387`，同一页有完整值的 `.sha256.txt`）。安装包太大（超过 100 MB），不放进 git 仓库。
+安装程序在 GitHub 的 [Releases 页面](https://github.com/renzhekai/open-office-desktop/releases)下载，每个版本都保留。最新的 r22 安装包 `OpenOffice-Setup-0.1.0-dev-20261127-win64.exe`（664 MB，SHA256 `14c9820def440b2c67b8133e6fbef330c6475f9f7b5af93f0ca62e5f5ebb3387`）已经做好，但上传 GitHub 时网络一直断开，**还没发布**；Releases 页面上目前最新的是 `OpenOffice-Setup-0.1.0-dev-20261123-win64.exe`（r19，同一页有完整值的 `.sha256.txt`）。安装包太大（超过 100 MB），不放进 git 仓库。
 
 1. 双击运行，按中文向导安装。
 2. 默认装到 `%LOCALAPPDATA%\Programs\OpenOffice`，只为当前用户安装，不需要管理员权限。可以选择是否创建桌面快捷方式；开始菜单里会有“Open Office”。
