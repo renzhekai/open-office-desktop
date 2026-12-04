@@ -12,6 +12,7 @@
 #include "ui/assistant_ball.h"
 #include "ui/home_widgets.h"
 #include "ui/motion_widgets.h"
+#include "ui/window_frame.h"
 #include "ui/theme_tokens.h"
 
 #include <QAction>
@@ -485,6 +486,24 @@ void MainWindow::buildActions()
     m_topBar = toolbar;
     m_topHighlight = new SlidingHighlight(toolbar);
     m_topHighlight->setRadius(6);
+    // Minimize, maximize and close: shown where the system title bar has been taken away (Windows).
+    const bool frameless = FramelessFrame::supported();
+    for (const auto kind : {WindowControlButton::Kind::Minimize, WindowControlButton::Kind::Maximize,
+                            WindowControlButton::Kind::Close}) {
+        auto* button = new WindowControlButton(kind, toolbar);
+        QAction* placed = toolbar->addWidget(button);
+        placed->setVisible(frameless);
+        m_windowButtons << button;
+        connect(button, &QAbstractButton::clicked, this, [this, kind] {
+            if (kind == WindowControlButton::Kind::Minimize) showMinimized();
+            else if (kind == WindowControlButton::Kind::Maximize) isMaximized() ? showNormal() : showMaximized();
+            else close();
+        });
+    }
+    if (frameless) {
+        toolbar->setProperty("frameless", true);
+        m_frame = new FramelessFrame(this, toolbar, m_windowButtons.at(1));
+    }
 }
 
 void MainWindow::updateTopBar()
@@ -2786,9 +2805,26 @@ void MainWindow::updateDocumentTitle()
 void MainWindow::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
+    if (m_frame && !m_frameApplied) {
+        m_frameApplied = true;
+        m_frame->apply();
+    }
     if (!event->spontaneous() && m_workspace && m_workspace->currentWidget() == m_homePage) playEntrance();
     // After the first layout pass, so the ball docks to the final geometry.
     QTimer::singleShot(0, this, [this] { updateAssistantVisibility(); });
+}
+
+void MainWindow::changeEvent(QEvent* event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange)
+        for (WindowControlButton* button : m_windowButtons) button->setMaximized(isMaximized());
+}
+
+bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr* result)
+{
+    if (m_frame && eventType == "windows_generic_MSG" && m_frame->windowMessage(message, result)) return true;
+    return QMainWindow::nativeEvent(eventType, message, result);
 }
 
 // The home page comes in: the new-document cards, then the recent rows, one after another.
@@ -2950,6 +2986,7 @@ void MainWindow::applyTheme()
     const auto c = [](const QColor& colour) { return cssColor(colour); };
     if (m_topHighlight) m_topHighlight->setColor(t.surface2);
     if (m_railHighlight) m_railHighlight->setColor(t.surface2);
+    for (WindowControlButton* button : m_windowButtons) button->setDark(m_darkTheme);
     QString sheet = QStringLiteral(R"(
         QMainWindow, QWidget#applicationSurface, QWidget#homeContent, QWidget#editorHostPage { background: @surface0; color: @ink; }
         QWidget { font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 13px; color: @ink; }
@@ -3000,6 +3037,7 @@ void MainWindow::applyTheme()
         QMenu::item:disabled { color: @muted; }
         QMenu::separator { height: 1px; background: @hairline; margin: 5px 8px; }
         QToolBar#mainToolBar { padding: 4px 10px; spacing: 4px; background: @surface1; }
+        QToolBar#mainToolBar[frameless="true"] { padding: 0px 0px 0px 10px; }
         QToolButton#brandButton { font-weight: @semibold; padding: 5px 10px; }
         QToolButton#brandButton::menu-indicator { image: none; }
         QToolBar::separator { background: @hairlineStrong; width: 1px; margin: 6px 7px; }

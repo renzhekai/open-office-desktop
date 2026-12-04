@@ -1422,6 +1422,13 @@ python -B scripts/verify_full_source_docx_sample.py
     - **顺手修的：** `CreateCard`、`RecentRow` 原来没有 `Q_OBJECT`，`findChildren<CreateCard*>()` 会把所有按钮都当成卡片返回（qobject_cast 退回到父类）；已补上。
     - **测试：** 新增 `theHomePageComesInOneAfterAnother`（记一个真实存在的临时文件到最近使用；窗口显示后最后一张卡片和第一行还没升到位；最后都到 1.0）。云端 Linux Qt 6.4.2：engine_contract 21/21，native_ui 53/56，assistant 55/57，失败的仍是 5 项只能在 Windows 上过的。**没在本机完整编译**；入场节奏需要用户实机看。
 
+84. **补完新版前端（五）：无边框标题栏（2026-12-04，Claude Code，云端）：**
+    - **改动：** 新文件 `app/ui/window_frame.{h,cpp}`。`FramelessFrame`（只在 Windows 平台插件下生效，offscreen 和其他系统什么都不变）：应用级原生事件过滤器处理 `WM_NCCALCSIZE`，先让系统算好边框，再把顶部还给窗口，左、右、下仍是系统边框（缩放、贴靠、阴影都是系统的）；最大化时顶部补一个边框厚度，免得顶栏被裁到屏幕外。`WM_NCHITTEST`：系统边框照旧；顶部一个边框厚度内是上边缘拉伸（含两个角）；顶栏里不是按钮的地方返回 `HTCAPTION`（拖动、双击最大化、右键窗口菜单都由系统做）；最大化按钮返回 `HTMAXBUTTON`，Win11 悬停时会出贴靠布局。因为编辑器是原生子窗口，Qt 可能把顶栏也变成原生子窗口，所以落在顶栏子窗口上的命中测试返回 `HTTRANSPARENT` 交给主窗口回答。最大化按钮上的非客户区鼠标消息（`WM_NCMOUSEMOVE/LEAVE`、`WM_NCLBUTTONDOWN/UP`）由 `MainWindow::nativeEvent` 转给它，自己画悬停和按下、松开时切换最大化，不让系统画旧式按钮。Qt 6.11 会按窗口实际矩形和客户区重新算边框（QTBUG-113736 的处理），所以窗口位置、菜单、悬浮球坐标应当对得上，**要在本机验证**。没用 Qt 6.9 的 `Qt::ExpandedClientAreaHint`：查了 Qt 6.11 源码，它在 Windows 上会叠一层 Qt 自己画的标题栏按钮，还把 DWM 玻璃扩到整个窗口，和我们的顶栏、嵌入的编辑器都可能冲突。
+    - **顶栏：** 右侧加 `WindowControlButton` 三个按钮（objectName `windowMinButton`、`windowMaxButton`、`windowCloseButton`，提示“最小化”“最大化”/“还原”“关闭”，关闭悬停是系统的红色），跟随浅色/深色；只在无边框时显示（其他情况隐藏，隐藏的工具栏项也会被禁用）。无边框时顶栏去掉上、右内边距。窗口状态变化时最大化按钮在“最大化/还原”图形间切换。
+    - **测试：** 新增 `windowButtonsLiveInTheTopBar`（三个按钮都在；offscreen 下隐藏；显示后点最大化→最大化、提示变“还原”，再点→还原，点关闭→窗口关闭）。云端 Linux Qt 6.4.2：engine_contract 21/21，native_ui 54/57，assistant 55/57，失败的仍是 5 项只能在 Windows 上过的。Windows 专用代码用 MinGW + Windows 头文件做了语法检查（`window_frame.cpp`、`main_window.cpp` 0 错误），**没在 MSVC 下编译、没在 Windows 上运行过**。offscreen 截了浅色/深色顶栏看过按钮样式。
+    - **已知不足：** 三个按钮高 34 像素，在顶栏里垂直居中，没贴到窗口最上沿（试过让它跟顶栏同高，会让顶栏越撑越高，撤了）。
+    - **需要用户实机看的：** 拖动顶栏空白处移动窗口和贴靠、双击最大化/还原、上边缘和四个角拉伸、Win11 最大化按钮悬停的贴靠布局、最大化时顶部没被裁、窗口移动后悬浮球和菜单位置没偏、编辑器打开文档后这些都还正常。出问题时撤回这一次提交即可（其他四步不受影响）。
+
 ## 附录 A：requirements.md 完整原文
 
 以下代码块内容按原始字节嵌入，不加行号，不修改标点、编码或换行。

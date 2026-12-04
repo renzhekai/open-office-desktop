@@ -30,6 +30,8 @@ namespace openoffice {
 
 class AssistantBall;
 class SlidingHighlight;
+class FramelessFrame;
+class WindowControlButton;
 class CreateCard;
 class AiSettingsDialog;
 class LocalAssistant;
@@ -98,6 +100,8 @@ protected:
     void hideEvent(QHideEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void changeEvent(QEvent* event) override;
+    bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
 
 private:
     void buildActions();
@@ -174,6 +178,10 @@ private:
     QToolBar* m_topBar = nullptr;
     SlidingHighlight* m_topHighlight = nullptr;   // under 首页 or the document's pill
     SlidingHighlight* m_railHighlight = nullptr;  // under the side rail's current page
+    // Windows: no system title bar; the top bar is the title bar, with these three buttons.
+    QList<WindowControlButton*> m_windowButtons;
+    FramelessFrame* m_frame = nullptr;
+    bool m_frameApplied = false;
     void updateTopBar();
 
     OfficeEngine* m_engine;

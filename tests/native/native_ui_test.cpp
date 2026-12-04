@@ -9,6 +9,7 @@
 #include "ui/spring_physics.h"
 #include "ui/motion_widgets.h"
 #include "ui/home_widgets.h"
+#include "ui/window_frame.h"
 #include "ui/style_profile_dialog.h"
 
 #include "assistant/model_catalog.h"
@@ -523,6 +524,37 @@ private slots:
         for (auto* row : rows) QTRY_COMPARE_WITH_TIMEOUT(row->entrance(), 1.0, 3000);
         qputenv("OPEN_OFFICE_REDUCED_MOTION", "1");
         openoffice::forgetDocument(path);
+    }
+
+    // The window's own minimize / maximize / close sit in the top bar where the system title bar
+    // is taken away (Windows); elsewhere (these offscreen tests) the system keeps its title bar
+    // and the three stay hidden, but still work.
+    void windowButtonsLiveInTheTopBar()
+    {
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* minimize = window.findChild<openoffice::WindowControlButton*>(QStringLiteral("windowMinButton"));
+        auto* maximize = window.findChild<openoffice::WindowControlButton*>(QStringLiteral("windowMaxButton"));
+        auto* close = window.findChild<openoffice::WindowControlButton*>(QStringLiteral("windowCloseButton"));
+        QVERIFY(minimize && maximize && close);
+        QCOMPARE(maximize->toolTip(), QStringLiteral("最大化"));
+        QCOMPARE(close->toolTip(), QStringLiteral("关闭"));
+        QCOMPARE(maximize->isVisibleTo(&window), openoffice::FramelessFrame::supported());
+        // Shown here as on Windows (a hidden toolbar entry is also disabled), then used.
+        auto* toolbar = window.findChild<QToolBar*>(QStringLiteral("mainToolBar"));
+        for (QAction* action : toolbar->actions())
+            if (qobject_cast<openoffice::WindowControlButton*>(toolbar->widgetForAction(action))) action->setVisible(true);
+        QVERIFY(maximize->isEnabled());
+        maximize->click();
+        QTRY_VERIFY(window.isMaximized());
+        QCOMPARE(maximize->toolTip(), QStringLiteral("还原"));
+        maximize->click();
+        QTRY_VERIFY(!window.isMaximized());
+        QCOMPARE(maximize->toolTip(), QStringLiteral("最大化"));
+        close->click();
+        QTRY_VERIFY(!window.isVisible());
     }
 
     void theModelListSwitchesAndAsksOnceBeforeCloud()
