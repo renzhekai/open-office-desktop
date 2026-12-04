@@ -8,6 +8,7 @@
 #include "ui/relocation.h"
 #include "ui/spring_physics.h"
 #include "ui/motion_widgets.h"
+#include "ui/home_widgets.h"
 #include "ui/style_profile_dialog.h"
 
 #include "assistant/model_catalog.h"
@@ -494,6 +495,34 @@ private slots:
         body = ball.findChildren<QLabel*>(QStringLiteral("assistantBody")).last();
         QCOMPARE(body->text(), QStringLiteral("立即"));
         ball.endReply(QString(), true);
+    }
+
+    // Opening the home page: the cards and recent rows come in one after another and end in place.
+    void theHomePageComesInOneAfterAnother()
+    {
+        QTemporaryDir folder;
+        const QString path = folder.filePath(QStringLiteral("计划.docx"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        openoffice::rememberDocument(path);
+        qunsetenv("OPEN_OFFICE_REDUCED_MOTION");
+        const bool reduced = openoffice::art::prefersReducedMotion();
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        window.show();
+        const auto cards = window.findChildren<openoffice::CreateCard*>();
+        const auto rows = window.findChildren<openoffice::RecentRow*>();
+        QCOMPARE(cards.size(), 3);
+        QVERIFY(!rows.isEmpty());
+        if (!reduced) {
+            QVERIFY(cards.last()->entrance() < 0.5); // the last card has not come in yet
+            QVERIFY(rows.first()->entrance() < 0.5);
+        }
+        for (auto* card : cards) QTRY_COMPARE_WITH_TIMEOUT(card->entrance(), 1.0, 3000);
+        for (auto* row : rows) QTRY_COMPARE_WITH_TIMEOUT(row->entrance(), 1.0, 3000);
+        qputenv("OPEN_OFFICE_REDUCED_MOTION", "1");
+        openoffice::forgetDocument(path);
     }
 
     void theModelListSwitchesAndAsksOnceBeforeCloud()

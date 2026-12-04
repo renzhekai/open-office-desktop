@@ -18,9 +18,13 @@ namespace openoffice {
 // slide), its badge (DOCX / XLSX / PPTX) in the kind's colour, a title, one line about it and a
 // round "+". It lifts a little under the mouse. Clicking it is the card's action.
 class CreateCard final : public QAbstractButton {
+    Q_OBJECT
 public:
     enum class Kind { Text, Spreadsheet, Presentation };
     CreateCard(Kind kind, const QString& title, const QString& description, QWidget* parent = nullptr);
+    // 0 before it has come in, 1 in place (it fades in and rises into place).
+    void setEntrance(double entrance);
+    double entrance() const { return m_entrance; }
     void setDark(bool dark);
     QSize sizeHint() const override;
 
@@ -35,6 +39,7 @@ private:
     QString m_description;
     bool m_dark = false;
     double m_lift = 0; // 0 resting, 1 lifted
+    double m_entrance = 1;
     QVariantAnimation* m_hover = nullptr;
 };
 
@@ -49,8 +54,12 @@ void rememberDocument(const QString& path);  // put first, keep at most 12
 void forgetDocument(const QString& path);
 
 class RecentRow final : public QAbstractButton {
+    Q_OBJECT
 public:
     RecentRow(const RecentDocument& document, QWidget* parent = nullptr);
+    // 0 before it has come in, 1 in place (it fades in and rises into place).
+    void setEntrance(double entrance);
+    double entrance() const { return m_entrance; }
     QString path() const { return m_document.path; }
     void setDark(bool dark);
     QSize sizeHint() const override;
@@ -64,6 +73,11 @@ private:
     RecentDocument m_document;
     bool m_dark = false;
     bool m_hovered = false;
+    double m_entrance = 1;
 };
+
+// The home page coming in: the cards and recent rows (CreateCard, RecentRow) fade in and rise
+// into place one after another. Nothing moves with reduced motion.
+void playHomeEntrance(const QList<QWidget*>& items);
 
 } // namespace openoffice

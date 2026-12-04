@@ -1,4 +1,7 @@
 #include "home_widgets.h"
+#include "assistant_art.h"
+#include "spring_physics.h"
+#include <QTimer>
 
 #include "assistant/model_catalog.h"
 #include "engine/office_engine.h"
@@ -103,11 +106,19 @@ void CreateCard::animateHover(bool on)
     m_hover->start();
 }
 
+void CreateCard::setEntrance(double entrance)
+{
+    m_entrance = entrance;
+    update();
+}
+
 void CreateCard::paintEvent(QPaintEvent*)
 {
     const ThemeTokens& t = themeTokens(m_dark);
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
+    painter.setOpacity(qBound(0.0, m_entrance, 1.0));
+    painter.translate(0, (1 - m_entrance) * 12);
     const double lift = qBound(-0.2, m_lift, 1.3) * 3.0;
     const QRectF card = QRectF(rect()).adjusted(6, 4 - lift, -6, -8 - lift);
     drawSoftShadow(painter, card, 16, m_dark, 1.0 + m_lift);
@@ -258,11 +269,19 @@ void RecentRow::leaveEvent(QEvent* event)
     QAbstractButton::leaveEvent(event);
 }
 
+void RecentRow::setEntrance(double entrance)
+{
+    m_entrance = entrance;
+    update();
+}
+
 void RecentRow::paintEvent(QPaintEvent*)
 {
     const ThemeTokens& t = themeTokens(m_dark);
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
+    painter.setOpacity(qBound(0.0, m_entrance, 1.0));
+    painter.translate(0, (1 - m_entrance) * 8);
     const QRectF row = QRectF(rect()).adjusted(0, 2, 0, -2);
     painter.setPen(Qt::NoPen);
     if (m_hovered || hasFocus()) {
@@ -304,6 +323,27 @@ void RecentRow::paintEvent(QPaintEvent*)
                      QFontMetrics(painter.font()).elidedText(folder, Qt::ElideMiddle, int(textWidth * 0.5 - 8)));
     painter.setFont(times);
     painter.drawText(QRectF(row.right() - 12 - timeWidth, row.top(), timeWidth, row.height()), Qt::AlignRight | Qt::AlignVCenter, when);
+}
+
+void playHomeEntrance(const QList<QWidget*>& items)
+{
+    if (art::prefersReducedMotion()) return;
+    const auto setEntrance = [](QWidget* item, double value) {
+        if (auto* card = dynamic_cast<CreateCard*>(item)) card->setEntrance(value);
+        else if (auto* row = dynamic_cast<RecentRow*>(item)) row->setEntrance(value);
+    };
+    int index = 0;
+    for (QWidget* item : items) {
+        if (!item) continue;
+        setEntrance(item, 0);
+        auto* spring = new SpringAnimator(springs::slide, 0.002, item);
+        spring->setValue(0.0);
+        QObject::connect(spring, &SpringAnimator::valueChanged, item,
+                         [item, setEntrance](const QPointF& value) { setEntrance(item, value.x()); });
+        QObject::connect(spring, &SpringAnimator::settled, spring, &QObject::deleteLater);
+        // One after another, about 40 ms apart.
+        QTimer::singleShot(40 * index++, spring, [spring] { spring->animateTo(1.0); });
+    }
 }
 
 } // namespace openoffice

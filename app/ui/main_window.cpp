@@ -716,7 +716,10 @@ void MainWindow::buildInterface()
             if (button->property("navActive").toBool() && m_railHighlight) m_railHighlight->track(button);
         }
         if (!m_railChosen) setRailCollapsed(editing, true);
-        if (!editing) refreshRecentDocuments();
+        if (!editing) {
+            refreshRecentDocuments();
+            playEntrance();
+        }
         updateTopBar();
     });
 
@@ -2783,8 +2786,18 @@ void MainWindow::updateDocumentTitle()
 void MainWindow::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
+    if (!event->spontaneous() && m_workspace && m_workspace->currentWidget() == m_homePage) playEntrance();
     // After the first layout pass, so the ball docks to the final geometry.
     QTimer::singleShot(0, this, [this] { updateAssistantVisibility(); });
+}
+
+// The home page comes in: the new-document cards, then the recent rows, one after another.
+void MainWindow::playEntrance()
+{
+    QList<QWidget*> items;
+    for (CreateCard* card : m_homePage->findChildren<CreateCard*>()) items << card;
+    for (RecentRow* row : m_homePage->findChildren<RecentRow*>()) items << row;
+    playHomeEntrance(items);
 }
 
 void MainWindow::hideEvent(QHideEvent* event)

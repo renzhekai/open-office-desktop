@@ -1417,6 +1417,11 @@ python -B scripts/verify_full_source_docx_sample.py
     - **和原型不同：** 没做每个字的模糊（Qt 里逐字模糊太耗性能，方案里已说明、用户同意“全做”）；也没做上浮 1 像素（Qt 富文本不支持单个字的位移），只有透明度渐变。
     - **测试：** 新增 `streamedAnswersFadeInThenSettle`（`fadeHtmlTail` 的输出逐字核对；渐显中标签里有 span，结束后标签是纯文字“你好，世界。”；减弱动效下立即是全文）。云端 Linux Qt 6.4.2：engine_contract 21/21，native_ui 52/55，assistant 55/57，失败的仍是 5 项只能在 Windows 上过的。offscreen 截了渐显中途的一帧看过（前几个字清楚、后面的字淡）。**没在本机完整编译**；渐显速度需要用户实机看。
 
+83. **补完新版前端（四）：首页依次入场（2026-12-04，Claude Code，云端）：**
+    - **改动：** 打开首页时（窗口第一次显示、或从编辑器回到首页），三张新建卡片和“最近使用”的各行，一个接一个（相隔 40 毫秒）从透明、略低的位置按 760/32 弹簧升到原位。卡片和行本来就是自绘的（`home_widgets.cpp`），所以只是在画的时候加了透明度和向下的偏移，布局不动、点击区域不动。新函数 `playHomeEntrance`，`MainWindow::playEntrance` 调它；减弱动效时不动。“暂无最近打开的文件”的空状态不做入场。
+    - **顺手修的：** `CreateCard`、`RecentRow` 原来没有 `Q_OBJECT`，`findChildren<CreateCard*>()` 会把所有按钮都当成卡片返回（qobject_cast 退回到父类）；已补上。
+    - **测试：** 新增 `theHomePageComesInOneAfterAnother`（记一个真实存在的临时文件到最近使用；窗口显示后最后一张卡片和第一行还没升到位；最后都到 1.0）。云端 Linux Qt 6.4.2：engine_contract 21/21，native_ui 53/56，assistant 55/57，失败的仍是 5 项只能在 Windows 上过的。**没在本机完整编译**；入场节奏需要用户实机看。
+
 ## 附录 A：requirements.md 完整原文
 
 以下代码块内容按原始字节嵌入，不加行号，不修改标点、编码或换行。

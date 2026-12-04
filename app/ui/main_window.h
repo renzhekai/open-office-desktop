@@ -94,6 +94,7 @@ protected:
     void dropEvent(QDropEvent* event) override;
     // The assistant ball is a separate floating window: keep it with this one.
     void showEvent(QShowEvent* event) override;
+    void playEntrance();
     void hideEvent(QHideEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
