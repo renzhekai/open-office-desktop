@@ -24,6 +24,7 @@ class QStackedWidget;
 class QTimer;
 class QToolBar;
 class QToolButton;
+class QAbstractButton;
 class QVBoxLayout;
 
 namespace openoffice {
@@ -179,8 +180,7 @@ private:
 #ifdef Q_OS_WIN
     WId m_frameHandle = 0;
     bool m_frameDark = false;
-    int m_captionHitWidthPx = 0;
-    int m_captionHeightPx = 0;
+    QAbstractButton* m_maximizeButton = nullptr;
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
 #endif
 

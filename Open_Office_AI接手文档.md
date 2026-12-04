@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新：2026-12-04（本机时间），更新者：Antigravity（监督员）＋ codex-cli（gpt-6.2-astra / high），第 80 条  
+最后更新：2026-12-04（本机时间），更新者：Antigravity（监督员）＋ codex-cli（gpt-6.2-astra / high），第 81 条  
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -1413,6 +1413,18 @@ python -B scripts/verify_full_source_docx_sample.py
       - **真机整窗截图（`build/wasm-source/tmp/titlebar-check/`）：** `startup-home-v3.png`、`light-home-v3.png`、`dark-home-v3.png`、`light-editor-docked.png`、`dark-editor.png`（配合 `light-editor-renderer.png`、`light-editor-docked-qt-assistant.png`）全部经监督员目视复核：顶栏精确 42px、浅/深色三键清晰对齐、零蓝框、无裁切；最大化三键边界实测 `[HTCAPTION(2), HTCLIENT(1), HTCLIENT(1)]`。
       - **构建与 CTest（`build/full-source/host-evidence/titlebar-3/`）：** 编译通过，最新 `OpenOffice.exe`（SHA-256 `A2AA9E4C…2ED37AD`）已同步到 `build/full-source-run-dev/OpenOffice.exe`；`app/ui/` 残留展示文案扫描 **0 命中**，`git diff --check` 通过。初跑 `workspace-write` 沙盒下因禁止写 `HKCU\Software` 报 1 项迁移测试 `WinError 5`，经用户授权非受限模式复跑 `ctest --test-dir build/full-source-host`：**129/129 全过**（`engine_contract` 21/21、`native_ui` 51/51 含 `relocationHelperMovesTheFolderShortcutsAndUninstallEntry`、`assistant` 57/57）。真实桌面连续拖动与三键实点待用户在交互桌面亲手复核。
     - **暂不出新版本：** 继续按用户 12-01 出版节奏，待后续批次完成后再统一装配出安装包。
+81. **根治深色模式下标题三键偶发不变亮（改用 Qt 矢量自绘 46×42 全高 Win11 三键＋HTMAXBUTTON 鼠标接管）（2026-12-04，Antigravity 监督审查，`codex-cli` `gpt-6.2-astra` / `high` 执行）：**
+    - **用户反馈：** 实机体验一体化标题栏后截图反馈，深色模式下右上角 `— □ ×` 三键有时不变亮成白色，仍显示为暗底黑字，直到鼠标移上去才重绘变亮。
+    - **根因实测：** 使用不触发 `WM_PAINT` 的真实输入桌面截屏，在鼠标全程不进入三键区域的条件下定位到根因——Qt 6.11.1 将原生三键绘制在独立的 `_q_titlebar` 分层子窗口中，切换深/浅色更新了主窗口背景与 DWM 边框，但不保证重建分层三键位图；实测方案 1（强制原生重绘）在失焦切深色的第 4 轮依然复现出黑色旧帧。
+    - **最终修复（方案 2，`app/ui/main_window.{h,cpp}`）：**
+      - 去掉窗口标志里的原生三键提示（不让 QPA 再画第二套 `_q_titlebar` 三键），保留 `ExpandedClientAreaHint | NoTitleBarBackgroundHint` 及 Win32 `WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME`；
+      - 新增与 42px `integratedTitleBar` 共用同一 backing store 的矢量自绘 `CaptionButton`（`46×42` 全高垂直居中，关闭键全高红底白叉悬停，`Qt::NoFocus` 无蓝框），切深/浅色跟随 `themeTokens(m_darkTheme)` 同帧 100% 同步重绘；
+      - `MainWindow::nativeEvent` 对最大化键返回 `HTMAXBUTTON`（保留 Win11 分屏悬停），并完整接管 `WM_NCLBUTTONDOWN` / `WM_NCLBUTTONDBLCLK` / `WM_NCLBUTTONUP` 以及 `WM_NCMOUSEMOVE` / `WM_NCMOUSELEAVE` / `WM_CAPTURECHANGED` / `WM_CANCELMODE` / `WM_ACTIVATE(WA_INACTIVE)`，防止 `DefWindowProcW` 闪出旧按钮或卡住按下态。
+    - **验证结果：**
+      - 无悬停 4 路径（失焦切深色、顶栏切深色、设置中心切深色后关闭、顶栏切回浅色）× 7 轮共 **28/28 通过**；监督员复核 `v2-dark.png` 与 `v2-light.png`（`build/wasm-source/tmp/titlebar-fix/`）：深色背景灰度 30、三键笔画 234/234/215，浅色背景 237、笔画 36/36/54；150% DPI 实测每键 `69×63` 物理像素（精确 `46×42` 逻辑像素），三键笔画中心 `32.5px` 垂直居中对齐全顶栏；
+      - 真实桌面物理鼠标点击最大化→还原→再最大化→还原、orphan UP 与移出/失焦/捕获取消均无误触发、物理最小化/关闭、空白区拖动、双击、顶边缩放与 `OPEN_OFFICE_CLASSIC_TITLE=1` 经典回退全部通过；
+      - 完整构建 `titlebar-caption-fix-2` 通过，**CTest 129/129 全绿**（21 + 51 + 57），`app/ui/` 残留文案扫描 0 命中，开发版 `build/full-source-run-dev/OpenOffice.exe` 已同步（SHA-256 一致）。
+    - **下一步路线（用户确认“都要”）：** ① 阶段 1 补齐新版前端剩余动效与 10 条规范收口（方案已拟就待用户最后点头）；② 阶段 2 编辑器 5 项缺口功能（插图片、打印、导出 PDF、全屏放映、打开链接）＋表格/演示助手进阶；③ 阶段 3 Gemini 提升 AI 助手审美方案。
 
 ## 附录 A：requirements.md 完整原文
 

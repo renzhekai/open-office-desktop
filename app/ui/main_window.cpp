@@ -70,6 +70,62 @@
 namespace openoffice {
 namespace {
 
+#ifdef Q_OS_WIN
+constexpr int integratedTitleHeight = 42;
+
+// These controls share the header's QWidget backing store, not QPA's layered HWND.
+class CaptionButton final : public QAbstractButton {
+public:
+    enum Role { Minimize, Maximize, Close };
+    CaptionButton(Role role, MainWindow* owner, QWidget* parent)
+        : QAbstractButton(parent), m_role(role), m_owner(owner)
+    {
+        setFixedSize(46, integratedTitleHeight);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_Hover);
+    }
+
+    void setNativeHover(bool hot)
+    {
+        if (m_nativeHover != hot) { m_nativeHover = hot; update(); }
+    }
+
+    bool nativeDown() const { return m_nativeDown; }
+    void setNativeDown(bool down)
+    {
+        if (m_nativeDown != down) { m_nativeDown = down; update(); }
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        const ThemeTokens& colors = themeTokens(m_owner->darkTheme());
+        const bool down = isDown() || m_nativeDown;
+        const bool hot = down || (m_role == Maximize ? m_nativeHover : underMouse());
+        QPainter p(this);
+        if (hot) p.fillRect(rect(), m_role == Close ? QColor(0xc4, 0x2b, 0x1c) : colors.surface3);
+        if (down) p.fillRect(rect(), colors.hairlineStrong);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(hot && m_role == Close ? Qt::white : colors.inkPrimary, 1));
+        p.translate(width() / 2.0, height() / 2.0);
+        if (m_role == Minimize) p.drawLine(QLineF(-5, 0, 5, 0));
+        else if (m_role == Close) {
+            p.drawLine(QLineF(-4.5, -4.5, 4.5, 4.5));
+            p.drawLine(QLineF(-4.5, 4.5, 4.5, -4.5));
+        } else if (m_owner->isMaximized()) {
+            p.drawPolyline(QPolygonF{{-2.5, -2.5}, {-2.5, -4.5}, {4.5, -4.5}, {4.5, 2.5}, {2.5, 2.5}});
+            p.drawRect(QRectF(-4.5, -2.5, 7, 7));
+        } else p.drawRect(QRectF(-4.5, -4.5, 9, 9));
+    }
+
+private:
+    Role m_role;
+    MainWindow* m_owner;
+    bool m_nativeHover = false;
+    bool m_nativeDown = false;
+};
+#endif
+
 enum class Glyph { Home, Folder, Document, Grid, Slides, Save, Theme, Arrow, Spark, Collapse, Expand, Undo, Redo, Gear, Moon };
 
 QIcon lineIcon(Glyph glyph, const QColor& color = QColor("#5377D4"), int size = 22)
@@ -292,16 +348,13 @@ MainWindow::MainWindow(OfficeEngine* engine, QWidget* parent)
     m_integratedTitle = !qEnvironmentVariableIsSet("OPEN_OFFICE_CLASSIC_TITLE")
         && QGuiApplication::platformName() == QStringLiteral("windows");
     if (m_integratedTitle) {
-        // CEF needs a native editor subtree. Keep unrelated siblings (especially the
-        // header) in the backing store so they cannot cover Qt's layered caption HWND.
+        // Keep the CEF subtree native, but the header and all its buttons alien.
         QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
-        // Qt draws this title bar itself: without the title and system-menu hints it leaves out
-        // the title text and the icon (the bar shows the document) and keeps the three buttons.
-        Qt::WindowFlags flags = windowFlags();
-        flags &= ~(Qt::WindowTitleHint | Qt::WindowSystemMenuHint);
-        flags |= Qt::CustomizeWindowHint | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint
-            | Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint;
-        setWindowFlags(flags);
+        // Expanded client area keeps the native resize frame. With Customize and no
+        // caption hints QPA paints neither text nor glyphs on its transparent layer.
+        setWindowFlags((windowFlags() & ~(Qt::WindowTitleHint | Qt::WindowSystemMenuHint
+            | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint))
+            | Qt::CustomizeWindowHint | Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint);
         setAttribute(Qt::WA_LayoutOnEntireRect, true);
     }
 #endif
@@ -468,17 +521,29 @@ void MainWindow::buildActions()
     m_topBar = toolbar;
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     if (m_integratedTitle) {
-        // Keep the caption reservation outside the toolbar's overflow layout.
+        // Keep the caption controls outside the toolbar's overflow layout.
         auto* header = new QWidget(this);
         header->setObjectName(QStringLiteral("integratedTitleBar"));
-        constexpr int titleHeight = 42;
-        header->setFixedHeight(titleHeight);
-        toolbar->setFixedHeight(titleHeight);
+        header->setFixedHeight(integratedTitleHeight);
+        toolbar->setFixedHeight(integratedTitleHeight);
         auto* row = new QHBoxLayout(header);
         row->setContentsMargins(8, 0, 0, 0);
         row->setSpacing(0);
         row->addWidget(toolbar, 1);
         m_captionSpace = new QWidget(header);
+        auto* buttons = new QHBoxLayout(m_captionSpace);
+        buttons->setContentsMargins(6, 0, 0, 0);
+        buttons->setSpacing(0);
+        auto* minimize = new CaptionButton(CaptionButton::Minimize, this, m_captionSpace);
+        auto* maximize = new CaptionButton(CaptionButton::Maximize, this, m_captionSpace);
+        auto* close = new CaptionButton(CaptionButton::Close, this, m_captionSpace);
+        minimize->setAccessibleName(QStringLiteral("最小化"));
+        close->setAccessibleName(QStringLiteral("关闭"));
+        m_maximizeButton = maximize;
+        for (auto* button : {minimize, maximize, close}) buttons->addWidget(button);
+        connect(minimize, &QAbstractButton::clicked, this, &QWidget::showMinimized);
+        connect(maximize, &QAbstractButton::clicked, this, [this] { isMaximized() ? showNormal() : showMaximized(); });
+        connect(close, &QAbstractButton::clicked, this, &QWidget::close);
         row->addWidget(m_captionSpace);
         setMenuWidget(header);
         for (QWidget* part : {static_cast<QWidget*>(this), header, static_cast<QWidget*>(toolbar)}) {
@@ -546,17 +611,13 @@ void MainWindow::applyTitleBar()
 {
 #ifdef Q_OS_WIN
     if (!m_integratedTitle || !windowHandle()) return;
-    // QWidget puts the title and system-menu hints back for a window with minimize and maximize
-    // buttons; on the native window they can go, and Qt then draws only the three buttons.
-    QWindow* handle = windowHandle();
-    const Qt::WindowFlags titleHints = Qt::WindowTitleHint | Qt::WindowSystemMenuHint;
-    if (handle->flags() & titleHints) handle->setFlags(handle->flags() & ~titleHints);
     const auto window = reinterpret_cast<HWND>(winId());
-    // Windows itself still sees a captioned window with a system menu: the minimize animation,
-    // Alt+Space, the taskbar's menu and the caption buttons' size keep working.
+    // Retain the system menu, resize frame, animations and Snap eligibility at the
+    // Win32 level, without requesting a second set of caption glyphs from Qt.
+    constexpr LONG_PTR chrome = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME;
     const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
-    if ((style & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU)) {
-        SetWindowLongPtrW(window, GWL_STYLE, style | WS_CAPTION | WS_SYSMENU);
+    if ((style & chrome) != chrome) {
+        SetWindowLongPtrW(window, GWL_STYLE, style | chrome);
         SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     if (m_frameHandle != winId() || m_frameDark != m_darkTheme) {
@@ -574,11 +635,6 @@ void MainWindow::updateCaptionSpace()
 #ifdef Q_OS_WIN
     if (!m_captionSpace || !internalWinId()) return;
     const auto hwnd = reinterpret_cast<HWND>(internalWinId());
-    const UINT dpi = GetDpiForWindow(hwnd);
-    const int frame = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-    // Qt's layered Windows title bar uses three buttons, each 1.5 caption heights wide.
-    m_captionHeightPx = GetSystemMetricsForDpi(SM_CYCAPTION, dpi) + frame;
-    const int captionWidthPx = 3 * (m_captionHeightPx * 3 / 2);
     int overhang = 0;
     if (IsZoomed(hwnd)) {
         // A maximized client can extend past the monitor work area by a resize border.
@@ -589,10 +645,10 @@ void MainWindow::updateCaptionSpace()
             if (ClientToScreen(hwnd, &right)) overhang = qMax(0L, right.x - monitor.rcWork.right);
         }
     }
-    m_captionHitWidthPx = isFullScreen() ? 0 : captionWidthPx + overhang;
-    const int width = m_captionHitWidthPx ? qCeil(m_captionHitWidthPx / devicePixelRatioF()) + 6 : 0;
-    if (m_captionSpace->width() != width || m_captionSpace->minimumWidth() != width)
-        m_captionSpace->setFixedWidth(width);
+    m_captionSpace->layout()->setContentsMargins(6, 0, qCeil(overhang / devicePixelRatioF()), 0);
+    m_captionSpace->setVisible(!isFullScreen());
+    m_maximizeButton->setAccessibleName(isMaximized() ? QStringLiteral("还原") : QStringLiteral("最大化"));
+    m_maximizeButton->update();
 #endif
 }
 
@@ -600,6 +656,46 @@ void MainWindow::updateCaptionSpace()
 bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* result)
 {
     const auto* msg = static_cast<MSG*>(message);
+    if (auto* maximize = static_cast<CaptionButton*>(m_maximizeButton)) {
+        // Leave NC hover to Windows for Snap Layouts; own the click so DefWindowProc
+        // never paints a second caption button or issues a second window command.
+        switch (msg->message) {
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+            if (msg->wParam == HTMAXBUTTON) {
+                maximize->setNativeDown(true);
+                *result = 0;
+                return true;
+            }
+            break;
+        case WM_NCLBUTTONUP:
+            if (msg->wParam == HTMAXBUTTON) {
+                const bool clicked = maximize->nativeDown();
+                maximize->setNativeDown(false);
+                if (clicked) maximize->click();
+                *result = 0;
+                return true;
+            }
+            break;
+        case WM_NCMOUSEMOVE:
+            if (msg->wParam == HTMAXBUTTON) {
+                maximize->setNativeHover(true);
+                TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_NONCLIENT | TME_LEAVE, msg->hwnd, 0};
+                TrackMouseEvent(&track);
+                break;
+            }
+            [[fallthrough]];
+        case WM_NCMOUSELEAVE:
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+        case WM_ACTIVATE:
+            if (msg->message != WM_ACTIVATE || LOWORD(msg->wParam) == WA_INACTIVE) {
+                maximize->setNativeDown(false);
+                maximize->setNativeHover(false);
+            }
+            break;
+        }
+    }
     if (m_integratedTitle && m_topBar && msg->message == WM_NCHITTEST && !isFullScreen()) {
         POINT point{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
         RECT client{};
@@ -613,13 +709,11 @@ bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* res
                 const bool left = point.x < edge, right = point.x >= client.right - edge;
                 if (point.y < edge) *result = left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
                 else if (left || right) *result = left ? HTLEFT : HTRIGHT;
-                else if (point.x >= client.right - m_captionHitWidthPx && point.y < m_captionHeightPx)
-                    return false; // Qt handles its own caption buttons, including restore.
                 else {
                     *result = HTCAPTION;
                     for (QWidget* child = childAt(pos); child && child != m_topBar && child != this; child = child->parentWidget()) {
                         if (qobject_cast<QAbstractButton*>(child)) {
-                            *result = HTCLIENT;
+                            *result = child == m_maximizeButton ? HTMAXBUTTON : HTCLIENT;
                             break;
                         }
                     }
@@ -3173,12 +3267,12 @@ void MainWindow::applyTheme()
             if (auto* row = dynamic_cast<RecentRow*>(button)) row->setDark(m_darkTheme);
     if (m_assistantBall) m_assistantBall->setDarkTheme(m_darkTheme);
     if (m_aiSettings) m_aiSettings->setDark(m_darkTheme);
-    // Qt draws the caption buttons (and Fusion colours anything the sheet leaves alone) by the
-    // application's colour scheme, which otherwise follows Windows rather than this window.
+    // Keep Fusion controls in sync as well as the token-painted header.
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     if (m_integratedTitle)
         QGuiApplication::styleHints()->setColorScheme(m_darkTheme ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
 #endif
+    if (m_captionSpace) m_captionSpace->update();
     applyTitleBar();
     if (m_engine) m_engine->setEditorAppearance(m_darkTheme);
     if (m_assistantAction) m_assistantAction->setIcon(art::assistantIcon(18, m_darkTheme));
