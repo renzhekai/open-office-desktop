@@ -1412,6 +1412,11 @@ python -B scripts/verify_full_source_docx_sample.py
     - **改动：** 新文件 `app/ui/motion_widgets.{h,cpp}`。`SlidingHighlight`：一块按 760/32 弹簧滑动的选中底色，放在按钮容器里、压在按钮下面、不接点击；顶栏在首页时垫在“首页”下，编辑时滑到当前文档那颗胶囊下（以前顶栏没有选中样式）；侧栏“开始/编辑器”的选中底色也改由它画（`navActive` 属性照旧设置，只是样式表里的底色改成透明）。`ListHighlight`：设置中心左侧分页的选中底色，画在列表视口上、文字下面（样式表 `::item:selected` 底色改成透明）。`LiquidSwitch`（仍是 `QCheckBox`，objectName `settingsDark` 不变）：深色外观开关，点一下滑过去，也能按住旋钮拖，松手停在离得近的一边；移动时旋钮略微拉长，按住时变宽一点；用 `checkStateSet`/`nextCheckState` 跟随状态，所以窗口那边切了深色（信号被挡住时）开关也会对上。
     - **测试：** 新增 `selectionHighlightsFollowTheCurrentPage`（两块底色都对准当前页的按钮且不接点击；设置第 3 页时底色对准第 3 行；点开关→勾上、窗口变深色；拖回去松手→关、窗口变浅色）。云端 Linux Qt 6.4.2：engine_contract 21/21，native_ui 51/54，assistant 55/57，失败的仍是那 5 项只能在 Windows 上过的。offscreen 截了浅色/深色的首页和设置中心看过（底色位置、开关颜色正确）。**没在本机完整编译**；滑动的过程截图看不出来，需要用户实机点一点。
 
+82. **补完新版前端（三）：回答逐字渐入（2026-12-04，Claude Code，云端）：**
+    - **改动：** 助手流式回答时（`AssistantBall::appendReply`），新到的每个字用 90 毫秒从透明变清楚，字和字错开 30 毫秒；模型出字比这快时，等待最多 150 毫秒，后面的字成批一起渐显，不会越拖越慢。做法：把气泡文字的最后几个字包成带透明度颜色的 `<span>`（新函数 `fadeHtmlTail`，在 `motion_widgets.{h,cpp}`，跳过标签、空白，实体算一个字），每 16 毫秒刷新一次；全部显示完就换回原来的纯文字或 Markdown，标签里不留 span。Markdown 回答照旧边出边排版，只给最后的字渐显（Markdown 记号会让对位差几个字，看不出来）。回答结束时如果最终文字就是流出来的文字，最后几个字继续渐显完；否则直接换成最终文字。减弱动效或窗口没显示时直接显示全文。
+    - **和原型不同：** 没做每个字的模糊（Qt 里逐字模糊太耗性能，方案里已说明、用户同意“全做”）；也没做上浮 1 像素（Qt 富文本不支持单个字的位移），只有透明度渐变。
+    - **测试：** 新增 `streamedAnswersFadeInThenSettle`（`fadeHtmlTail` 的输出逐字核对；渐显中标签里有 span，结束后标签是纯文字“你好，世界。”；减弱动效下立即是全文）。云端 Linux Qt 6.4.2：engine_contract 21/21，native_ui 52/55，assistant 55/57，失败的仍是 5 项只能在 Windows 上过的。offscreen 截了渐显中途的一帧看过（前几个字清楚、后面的字淡）。**没在本机完整编译**；渐显速度需要用户实机看。
+
 ## 附录 A：requirements.md 完整原文
 
 以下代码块内容按原始字节嵌入，不加行号，不修改标点、编码或换行。

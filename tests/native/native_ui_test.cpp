@@ -457,6 +457,45 @@ private slots:
         dialog->close();
     }
 
+    // Streaming answers: the newest characters fade in, and once they are in
+    // the label holds the plain answer again (nothing left over in its text).
+    void streamedAnswersFadeInThenSettle()
+    {
+        const QColor ink(10, 20, 30);
+        QCOMPARE(openoffice::fadeHtmlTail(QStringLiteral("<p>ab</p>"), {}, ink), QStringLiteral("<p>ab</p>"));
+        const QString faded = openoffice::fadeHtmlTail(QStringLiteral("<p>a b&amp;</p>"), {0.0, 0.5}, ink);
+        QCOMPARE(faded, QStringLiteral("<p>a <span style=\"color:#000a141e\">b</span>"
+                                       "<span style=\"color:#800a141e\">&amp;</span></p>"));
+        // More new characters than visible ones (markdown marks): the newest are used.
+        QVERIFY(openoffice::fadeHtmlTail(QStringLiteral("<b>x</b>"), {0.1, 0.2, 1.0}, ink).contains(QStringLiteral("#ff0a141e")));
+
+        qunsetenv("OPEN_OFFICE_REDUCED_MOTION");
+        const bool reduced = openoffice::art::prefersReducedMotion();
+        QWidget anchor;
+        anchor.resize(900, 700);
+        anchor.show();
+        openoffice::AssistantBall ball(&anchor);
+        ball.setArea(&anchor);
+        ball.setDocked(true);
+        ball.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ball));
+        ball.beginReply(QStringLiteral("本地 AI"));
+        ball.appendReply(QStringLiteral("你好，世界"));
+        auto* body = ball.findChildren<QLabel*>(QStringLiteral("assistantBody")).last();
+        if (!reduced) QVERIFY(body->text().contains(QStringLiteral("<span")));
+        ball.appendReply(QStringLiteral("。"));
+        ball.endReply(QString(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(body->text(), QStringLiteral("你好，世界。"), 2000);
+        QCOMPARE(body->textFormat(), Qt::PlainText);
+        qputenv("OPEN_OFFICE_REDUCED_MOTION", "1");
+        // With reduced motion the text is all there at once.
+        ball.beginReply(QStringLiteral("本地 AI"));
+        ball.appendReply(QStringLiteral("立即"));
+        body = ball.findChildren<QLabel*>(QStringLiteral("assistantBody")).last();
+        QCOMPARE(body->text(), QStringLiteral("立即"));
+        ball.endReply(QString(), true);
+    }
+
     void theModelListSwitchesAndAsksOnceBeforeCloud()
     {
         openoffice::aiSettings().clear();

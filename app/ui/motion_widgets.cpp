@@ -15,6 +15,53 @@
 
 namespace openoffice {
 
+QString fadeHtmlTail(const QString& html, const QList<qreal>& alphas, const QColor& ink)
+{
+    if (alphas.isEmpty()) return html;
+    struct Piece {
+        int from;
+        int length;
+    };
+    QList<Piece> visible; // positions of visible, non-space characters
+    for (int i = 0; i < html.size();) {
+        const QChar c = html.at(i);
+        if (c == QLatin1Char('<')) {
+            const int end = html.indexOf(QLatin1Char('>'), i);
+            i = end < 0 ? html.size() : end + 1;
+            continue;
+        }
+        int length = 1;
+        if (c == QLatin1Char('&')) {
+            const int end = html.indexOf(QLatin1Char(';'), i);
+            if (end > i && end - i <= 10) length = end - i + 1;
+        } else if (c.isHighSurrogate() && i + 1 < html.size()) {
+            length = 2;
+        }
+        const QString piece = html.mid(i, length);
+        if (!c.isSpace() && piece != QLatin1String("&nbsp;")) visible.append({i, length});
+        i += length;
+    }
+    const int count = qMin<int>(alphas.size(), visible.size());
+    if (count == 0) return html;
+    QString out;
+    out.reserve(html.size() + count * 40);
+    int copied = 0;
+    const int first = visible.size() - count;
+    const int skip = alphas.size() - count; // more new characters than visible ones: use the newest
+    for (int k = 0; k < count; ++k) {
+        const Piece& piece = visible.at(first + k);
+        out += html.mid(copied, piece.from - copied);
+        QColor colour = ink;
+        colour.setAlphaF(qBound<qreal>(0, alphas.at(skip + k), 1) * ink.alphaF());
+        out += QStringLiteral("<span style=\"color:%1\">").arg(colour.name(QColor::HexArgb));
+        out += html.mid(piece.from, piece.length);
+        out += QStringLiteral("</span>");
+        copied = piece.from + piece.length;
+    }
+    out += html.mid(copied);
+    return out;
+}
+
 namespace {
 QRectF springRect(const SpringAnimator* position, const SpringAnimator* size)
 {

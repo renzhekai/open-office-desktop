@@ -11,6 +11,12 @@ namespace openoffice {
 
 class SpringAnimator;
 
+// Streaming answers: the newest characters fade in. Wraps the last
+// alphas.size() visible, non-space characters of html (tags skipped, an
+// entity counts as one character) in spans of ink at those opacities, oldest
+// first. Returns html unchanged when alphas is empty.
+QString fadeHtmlTail(const QString& html, const QList<qreal>& alphas, const QColor& ink);
+
 // The "selected" background of a row of buttons, drawn once and slid on a
 // spring to whichever button is current, instead of each button painting its
 // own. It is a child of the buttons' container kept below them, so it shows

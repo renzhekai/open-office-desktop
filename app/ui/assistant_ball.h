@@ -234,6 +234,18 @@ private:
     QString m_waitHint;
     QTimer* m_waitTimer = nullptr;
     QElapsedTimer m_replyClock;
+    // Streaming answers fade in character by character (newest last).
+    QPointer<QLabel> m_fadeLabel;
+    QString m_fadeText;
+    bool m_fadeMarkdown = false;
+    QList<qint64> m_fadeStarts; // when each still-fading character began, oldest first
+    qint64 m_fadeLast = 0;
+    QElapsedTimer m_fadeClock;
+    QTimer* m_fadeTimer = nullptr;
+    void showReplyText(QLabel* label, const QString& text, bool markdown);
+    void scheduleFade(const QString& added);
+    void renderFade();
+    void stopFade();
     void updateWaitText();
     QPointer<QWidget> m_thinking; // the hopping dots while an answer has not started
     void endThinking();

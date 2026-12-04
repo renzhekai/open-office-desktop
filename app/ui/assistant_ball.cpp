@@ -2,6 +2,7 @@
 
 #include "assistant_art.h"
 #include "spring_physics.h"
+#include "motion_widgets.h"
 
 #include "assistant/markdown_html.h"
 
@@ -615,6 +616,10 @@ AssistantBall::AssistantBall(QWidget* anchor)
     m_send = new SendButton(m_content);
     connect(m_send, &QAbstractButton::clicked, this, &AssistantBall::submit);
 
+    m_fadeTimer = new QTimer(this);
+    m_fadeTimer->setTimerType(Qt::PreciseTimer);
+    m_fadeTimer->setInterval(16);
+    connect(m_fadeTimer, &QTimer::timeout, this, &AssistantBall::renderFade);
     m_waitTimer = new QTimer(this);
     m_waitTimer->setInterval(1000);
     connect(m_waitTimer, &QTimer::timeout, this, &AssistantBall::updateWaitText);
@@ -1362,26 +1367,96 @@ void AssistantBall::endThinking()
     if (m_replyBody) m_replyBody->show();
 }
 
+void AssistantBall::showReplyText(QLabel* label, const QString& text, bool markdown)
+{
+    if (!label) return;
+    if (markdown) {
+        label->setTextFormat(Qt::RichText);
+        label->setText(markdownToHtml(text, MarkdownTarget::Bubble));
+        label->setMinimumWidth(kTextWidth);
+    } else {
+        label->setTextFormat(Qt::PlainText);
+        label->setText(text);
+        fitWidth(label, kTextWidth);
+    }
+}
+
+// Each new character fades in over 90 ms, 30 ms after the one before. When the model is faster
+// than that, the wait is capped, so a quick stream fades in as a batch instead of lagging behind.
+void AssistantBall::scheduleFade(const QString& added)
+{
+    if (art::prefersReducedMotion() || !isVisible()) return;
+    if (!m_fadeClock.isValid()) m_fadeClock.start();
+    const qint64 now = m_fadeClock.elapsed();
+    for (const QChar c : added) {
+        if (c.isSpace() || c.isLowSurrogate()) continue;
+        const qint64 start = qMin(qMax(now, m_fadeLast + 30), now + 150);
+        m_fadeStarts.append(start);
+        m_fadeLast = start;
+    }
+    if (!m_fadeStarts.isEmpty() && !m_fadeTimer->isActive()) m_fadeTimer->start();
+}
+
+void AssistantBall::renderFade()
+{
+    if (!m_fadeLabel) {
+        stopFade();
+        return;
+    }
+    const qint64 now = m_fadeClock.isValid() ? m_fadeClock.elapsed() : 0;
+    while (!m_fadeStarts.isEmpty() && now >= m_fadeStarts.first() + 90) m_fadeStarts.removeFirst();
+    if (m_fadeStarts.isEmpty()) { // all in: plain final text, no leftover spans
+        m_fadeTimer->stop();
+        showReplyText(m_fadeLabel, m_fadeText, m_fadeMarkdown);
+        return;
+    }
+    QList<qreal> alphas;
+    alphas.reserve(m_fadeStarts.size());
+    for (const qint64 start : m_fadeStarts) {
+        const qreal progress = qBound<qreal>(0, (now - start) / 90.0, 1);
+        alphas.append(1 - std::pow(1 - progress, 3));
+    }
+    QString html;
+    if (m_fadeMarkdown) {
+        html = markdownToHtml(m_fadeText, MarkdownTarget::Bubble);
+        m_fadeLabel->setMinimumWidth(kTextWidth);
+    } else {
+        m_fadeLabel->setTextFormat(Qt::PlainText); // measure the width on the plain text first
+        m_fadeLabel->setText(m_fadeText);
+        fitWidth(m_fadeLabel, kTextWidth);
+        html = QStringLiteral("<span style=\"white-space:pre-wrap\">%1</span>").arg(m_fadeText.toHtmlEscaped());
+    }
+    m_fadeLabel->setTextFormat(Qt::RichText);
+    m_fadeLabel->setText(fadeHtmlTail(html, alphas, colorsFor(m_dark).text));
+}
+
+void AssistantBall::stopFade()
+{
+    m_fadeTimer->stop();
+    if (m_fadeLabel && !m_fadeStarts.isEmpty()) showReplyText(m_fadeLabel, m_fadeText, m_fadeMarkdown);
+    m_fadeStarts.clear();
+    m_fadeLabel = nullptr;
+}
+
 void AssistantBall::appendReply(const QString& text)
 {
     if (!m_replyBody) beginReply(QStringLiteral("本地 AI"));
     m_replyText += text;
     m_waitTimer->stop(); // the answer has started
     endThinking();
-    if (m_replyMarkdown) { // formatted as it streams: lists and tables take shape
-        m_replyBody->setTextFormat(Qt::RichText);
-        m_replyBody->setText(markdownToHtml(m_replyText, MarkdownTarget::Bubble));
-        m_replyBody->setMinimumWidth(kTextWidth);
-    } else {
-        m_replyBody->setText(m_replyText); // tokens flow in as they arrive
-        fitWidth(m_replyBody, kTextWidth);
-    }
+    if (m_fadeLabel != m_replyBody) stopFade();
+    m_fadeLabel = m_replyBody;
+    m_fadeText = m_replyText;
+    m_fadeMarkdown = m_replyMarkdown; // formatted as it streams: lists and tables take shape
+    scheduleFade(text);
+    renderFade(); // tokens flow in as they arrive, the newest characters fading in
     m_lastMessageText = m_replyText;
     QTimer::singleShot(0, this, [this] { m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum()); });
 }
 
 void AssistantBall::replaceReply(const QString& text)
 {
+    stopFade();
     if (!m_replyBody) beginReply(QStringLiteral("本地 AI"));
     m_replyText = text;
     endThinking();
@@ -1402,19 +1477,20 @@ void AssistantBall::endReply(const QString& text, bool ok)
         return;
     }
     const QString finalText = !text.trimmed().isEmpty() ? text : m_replyText;
+    // The last characters keep fading in if the answer is the text that streamed; otherwise
+    // the final text simply replaces it.
+    const bool keepFading = m_fadeLabel == m_replyBody && finalText == m_fadeText && !m_fadeStarts.isEmpty();
+    if (!keepFading) stopFade();
     if (finalText.trimmed().isEmpty()) {
         // Nothing to say (for example the model went straight to a command).
         delete m_replyRow.data();
         --m_messageCount;
     } else {
-        if (m_replyMarkdown && ok) {
-            m_replyBody->setTextFormat(Qt::RichText);
-            m_replyBody->setText(markdownToHtml(finalText, MarkdownTarget::Bubble));
-            m_replyBody->setMinimumWidth(kTextWidth);
+        if (keepFading) {
+            m_fadeMarkdown = m_replyMarkdown && ok;
+            renderFade();
         } else {
-            m_replyBody->setTextFormat(Qt::PlainText);
-            m_replyBody->setText(finalText);
-            fitWidth(m_replyBody, kTextWidth);
+            showReplyText(m_replyBody, finalText, m_replyMarkdown && ok);
         }
         const QString title = m_replyTitle ? m_replyTitle->text() : QStringLiteral("本地 AI");
         if (!ok && m_replyTitle) m_replyTitle->setText(m_replyTitle->text() + QStringLiteral(" · 没有完成"));
