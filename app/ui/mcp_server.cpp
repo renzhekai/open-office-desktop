@@ -336,6 +336,9 @@ QJsonArray McpServer::tools() const
     list.append(testTool(QStringLiteral("test.model"), QStringLiteral("测试用：换成模型列表里的这个模型（不弹出云端确认），等它就绪。"),
                          {{QStringLiteral("key"), stringProperty(QStringLiteral("builtin:<id>、ollama:<名称> 或 cloud:<服务>/<模型>。"))}},
                          {QStringLiteral("key")}));
+    list.append(testTool(QStringLiteral("test.dock"), QStringLiteral("测试用：把助手停靠到右侧（docked 为 true）或改回悬浮球。"),
+                         {{QStringLiteral("docked"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}}},
+                         {QStringLiteral("docked")}));
     list.append(testTool(QStringLiteral("test.screenshot"),
                          QStringLiteral("测试用：把程序窗口（和打开着的助手）存成 PNG 图片；嵌入的编辑器区域可能是空白。"),
                          {{QStringLiteral("path"), stringProperty(QStringLiteral("图片的完整路径，.png 结尾。"))},
@@ -408,6 +411,17 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
             done(toolResult(report, !saved));
         });
         timer->start(250);
+        return;
+    }
+    if (name == QStringLiteral("test.dock")) {
+        auto* ball = m_window->assistantBall();
+        if (!ball) return fail(QStringLiteral("no_assistant"), QStringLiteral("没有助手。"));
+        emit ball->dockRequested(arguments.value(QStringLiteral("docked")).toBool());
+        QTimer::singleShot(400, this, [this, done] {
+            QJsonObject report = stateReport();
+            report.insert(QStringLiteral("docked"), m_window && m_window->assistantBall() && m_window->assistantBall()->docked());
+            done(toolResult(report, false));
+        });
         return;
     }
     if (name == QStringLiteral("test.screenshot")) {

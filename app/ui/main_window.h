@@ -160,6 +160,8 @@ private:
     QFrame* m_selectionCard = nullptr;
     QFrame* m_engineBanner = nullptr;
     QPushButton* m_aiStatusPill = nullptr;
+    QWidget* m_dockSpace = nullptr; // the strip on the right the docked assistant covers
+    void setAssistantDocked(bool docked);
     // The top bar: the document's own buttons show only while there is a document.
     QList<QAction*> m_documentBarActions;
     QAction* m_undoAction = nullptr;

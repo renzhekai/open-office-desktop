@@ -42,6 +42,10 @@ public:
     explicit AssistantBall(QWidget* anchor);
 
     void setBallVisible(bool visible); // the toolbar toggle
+    // Docked: the same assistant as a panel down the right side of the window (the window
+    // keeps that strip free for it and sets it as the area), always open. Floating: the ball.
+    void setDocked(bool docked);
+    bool docked() const { return m_docked; }
     // The region the ball lives in (the document page); default: the window's central widget.
     void setArea(QWidget* area) { m_area = area; }
     void followAnchor();               // keep the relative position as the window moves
@@ -165,6 +169,8 @@ signals:
     void conversationRenameRequested(QString id, QString title);
     void conversationDeleteRequested(QString id);
     void otherConversationsDeleteRequested();
+    // The person asked for the panel at the right (true) or the floating ball (false).
+    void dockRequested(bool docked);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -227,6 +233,8 @@ private:
     QTimer* m_waitTimer = nullptr;
     QElapsedTimer m_replyClock;
     void updateWaitText();
+    QPointer<QWidget> m_thinking; // the hopping dots while an answer has not started
+    void endThinking();
     QList<QPointer<QPushButton>> m_correctionButtons;
     QPointer<QPushButton> m_correctionAll;
     QLineEdit* m_input = nullptr;
@@ -250,6 +258,9 @@ private:
     QVariantAnimation* m_snapAnimation = nullptr;
     QMetaObject::Connection m_expandFinished;
 
+    bool m_docked = false;
+    QPushButton* m_dockButton = nullptr;  // 停靠 (on the floating panel)
+    QWidget* m_dockHeader = nullptr;      // title and 浮出 (on the docked panel)
     bool m_dockRight = true; // capsule grows toward the page centre: left when the ball is on the right
     bool m_openUp = true;    // capsule below the replies; false near the top: replies below
     QPointF m_position{0.94, 0.86}; // ball centre as a fraction of the area's width and height

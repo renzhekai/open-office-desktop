@@ -323,6 +323,10 @@ MainWindow::MainWindow(OfficeEngine* engine, QWidget* parent)
     applyTheme();
     refreshRecentDocuments();
     if (m_aiStatusPill) m_aiStatusPill->setText(QStringLiteral("本地 AI：打开助手时检测"));
+    if (aiSettings().value(QStringLiteral("ui/assistantDocked")).toBool()) {
+        m_assistantBall->setArea(m_dockSpace);
+        m_assistantBall->setDocked(true);
+    }
 }
 
 void MainWindow::buildActions()
@@ -672,12 +676,19 @@ void MainWindow::buildInterface()
     m_editorFeedbackLabel = textLabel(QString(), "editorActivityStatusLabel", this); // in the status bar
     m_workspace->addWidget(m_editorPage);
     horizontal->addWidget(m_workspace, 1);
+    // Room for the docked assistant: the editor narrows instead of being covered.
+    m_dockSpace = new QWidget(central);
+    m_dockSpace->setObjectName(QStringLiteral("assistantDockSpace"));
+    m_dockSpace->setFixedWidth(400);
+    m_dockSpace->hide();
+    horizontal->addWidget(m_dockSpace);
     setCentralWidget(central);
     // A floating window owned by this one, so it stays above the embedded editor.
     m_assistantBall = new AssistantBall(this);
     m_assistantBall->setArea(m_editorPage); // it belongs to the document page
     connect(m_assistantBall, &AssistantBall::commandSubmitted, this,
             [this](const AssistantCommand& command) { runAssistantCommand(command); });
+    connect(m_assistantBall, &AssistantBall::dockRequested, this, &MainWindow::setAssistantDocked);
     connect(m_workspace, &QStackedWidget::currentChanged, this, [this] {
         updateAssistantVisibility();
         const bool editing = m_workspace->currentWidget() == m_editorPage;
@@ -2553,7 +2564,26 @@ void MainWindow::updateAssistantVisibility()
     if (!m_assistantBall) return;
     const bool show = isVisible() && !isMinimized() && m_assistantAction->isChecked() && m_documentOpened
         && m_workspace->currentWidget() == m_editorPage;
-    if (show != m_assistantBall->isVisible()) m_assistantBall->setBallVisible(show);
+    if (m_dockSpace) m_dockSpace->setVisible(show && m_assistantBall->docked());
+    if (show != m_assistantBall->isVisible()) {
+        // Docked, it covers the strip only once the layout has made room for it.
+        if (show && m_assistantBall->docked()) QTimer::singleShot(0, this, [this] { m_assistantBall->setBallVisible(true); });
+        else m_assistantBall->setBallVisible(show);
+    }
+}
+
+void MainWindow::setAssistantDocked(bool docked)
+{
+    aiSettings().setValue(QStringLiteral("ui/assistantDocked"), docked);
+    m_assistantBall->setArea(docked ? m_dockSpace : m_editorPage);
+    const bool show = m_assistantBall->isVisible();
+    if (m_dockSpace) m_dockSpace->setVisible(docked && show);
+    // The strip appears (or goes) first; the assistant follows once the layout has settled.
+    QTimer::singleShot(0, this, [this, docked] {
+        m_assistantBall->setDocked(docked);
+        m_assistantBall->followAnchor();
+        if (docked) m_assistantBall->expand();
+    });
 }
 
 void MainWindow::runReplaceAfterSave()
@@ -2753,6 +2783,7 @@ void MainWindow::resizeEvent(QResizeEvent* event)
 {
     QMainWindow::resizeEvent(event);
     m_assistantBall->followAnchor();
+    if (m_assistantBall->docked()) QTimer::singleShot(0, this, [this] { m_assistantBall->followAnchor(); });
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
@@ -2923,6 +2954,7 @@ void MainWindow::applyTheme()
         QPushButton#editorNavButton:disabled { color: @muted; background: transparent; }
         QPushButton#aiStatusPill { background: @surface2; color: @secondary; border-radius: 14px; padding: 6px 14px; font-size: 12px; font-weight: @regular; }
         QPushButton#aiStatusPill:hover { background: @surface3; color: @ink; }
+        QWidget#assistantDockSpace { background: @surface2; }
         QMenuBar, QToolBar, QStatusBar { background: @surface1; color: @ink; border: none; }
         QMenuBar { padding: 2px 8px; }
         QMenuBar::item { padding: 6px 12px; background: transparent; border-radius: 6px; }

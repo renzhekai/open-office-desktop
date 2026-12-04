@@ -27,6 +27,8 @@
 #include <QScreen>
 #include <QScrollBar>
 #include <QTimer>
+
+#include <cmath>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
 
@@ -62,6 +64,65 @@ Colors colorsFor(bool dark)
             QColor("#5E5CE6"), QColor("#34C759"), QColor("#FF9F0A"), QColor("#F7F7FA"), QColor("#D1D1D6"),
             QColor(242, 242, 247, 238)};
 }
+
+// While an answer has not started: three dots that hop one after another, squashing as they
+// land and stretching as they rise (0.15 s apart), and how long it has been, in digits of equal
+// width. Nothing is made up about what the model is doing: it only says it is thinking.
+class ThinkingDots final : public QWidget {
+public:
+    ThinkingDots(bool dark, QWidget* parent) : QWidget(parent), m_dark(dark)
+    {
+        setObjectName(QStringLiteral("assistantThinking"));
+        setFixedHeight(26);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setMinimumWidth(40 + fontMetrics().horizontalAdvance(QStringLiteral("正在思考 · 000.0 秒")) + 12);
+        m_clock.start();
+        m_timer = new QTimer(this);
+        m_timer->setInterval(16);
+        connect(m_timer, &QTimer::timeout, this, [this] { update(); });
+        if (!art::prefersReducedMotion()) m_timer->start();
+    }
+    void setText(const QString& text)
+    {
+        m_text = text;
+        update();
+    }
+    QString text() const { return m_text; }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const qreal t = m_clock.elapsed() / 1000.0;
+        const QColor colours[3] = {QColor("#2F6BFF"), QColor("#0FB383"), QColor("#FF8633")};
+        for (int i = 0; i < 3; ++i) {
+            // A hop of 0.6 s: up on a sine, a short squash on landing.
+            const qreal phase = std::fmod(t - i * 0.15 + 3.0, 0.9) / 0.9;
+            const qreal hop = art::prefersReducedMotion() ? 0 : qMax<qreal>(0, std::sin(phase * 3.14159265358979 * 1.5));
+            const qreal squash = art::prefersReducedMotion() ? 0 : (phase > 0.66 ? std::sin((phase - 0.66) / 0.34 * 3.14159265358979) : 0);
+            const qreal width = 7 * (1 + 0.28 * squash - 0.12 * hop);
+            const qreal height = 7 * (1 - 0.30 * squash + 0.16 * hop);
+            const QPointF centre(6 + i * 12, 15 - hop * 6);
+            QColor colour = colours[i];
+            colour.setAlphaF(m_dark ? 0.95 : 0.85);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(colour);
+            painter.drawEllipse(QRectF(centre.x() - width / 2, centre.y() + 3.5 - height, width, height));
+        }
+        QFont font = this->font();
+        font.setFeature(QFont::Tag("tnum"), 1);
+        painter.setFont(font);
+        painter.setPen(colorsFor(m_dark).secondary);
+        painter.drawText(QRectF(40, 0, width() - 40, height()), Qt::AlignLeft | Qt::AlignVCenter, m_text);
+    }
+
+private:
+    bool m_dark = false;
+    QString m_text = QStringLiteral("正在思考");
+    QElapsedTimer m_clock;
+    QTimer* m_timer = nullptr;
+};
 
 QString rgba(const QColor& color)
 {
@@ -385,6 +446,12 @@ AssistantBall::AssistantBall(QWidget* anchor)
         link->setCursor(Qt::PointingHandCursor);
         contextRow->addWidget(link);
     }
+    m_dockButton = new QPushButton(QStringLiteral("停靠"), m_actionBar);
+    m_dockButton->setObjectName(QStringLiteral("assistantLink"));
+    m_dockButton->setCursor(Qt::PointingHandCursor);
+    m_dockButton->setToolTip(QStringLiteral("停靠到窗口右侧"));
+    contextRow->addWidget(m_dockButton);
+    connect(m_dockButton, &QPushButton::clicked, this, [this] { emit dockRequested(true); });
     m_newConversation->setToolTip(QStringLiteral("开始一个新对话（/新对话）"));
     m_history->setToolTip(QStringLiteral("以前的对话（/历史）"));
     connect(m_newConversation, &QPushButton::clicked, this, [this] {
@@ -399,6 +466,20 @@ AssistantBall::AssistantBall(QWidget* anchor)
     m_actionRows->setSpacing(6);
     bar->addLayout(m_actionRows);
     m_actionBar->installEventFilter(this);
+
+    m_dockHeader = new QWidget(m_content);
+    m_dockHeader->setObjectName(QStringLiteral("assistantDockHeader"));
+    auto* header = new QHBoxLayout(m_dockHeader);
+    header->setContentsMargins(52, 8, 12, 6);
+    header->addWidget(label(QStringLiteral("AI 助手"), "assistantHeadline", m_dockHeader));
+    header->addStretch(1);
+    auto* floatButton = new QPushButton(QStringLiteral("浮出"), m_dockHeader);
+    floatButton->setObjectName(QStringLiteral("assistantLink"));
+    floatButton->setCursor(Qt::PointingHandCursor);
+    floatButton->setToolTip(QStringLiteral("改成悬浮球"));
+    header->addWidget(floatButton);
+    connect(floatButton, &QPushButton::clicked, this, [this] { emit dockRequested(false); });
+    m_dockHeader->hide();
 
     m_input = new QLineEdit(m_content);
     m_input->setObjectName(QStringLiteral("assistantInput"));
@@ -493,6 +574,7 @@ QPoint AssistantBall::restingCentre() const
 
 QRectF AssistantBall::ballBox() const
 {
+    if (m_docked) return QRectF(14, 9, 30, 30);
     if (width() <= kBox) return QRectF(0, 0, kBox, kBox);
     const qreal top = m_openUp ? height() - kBox : 0;
     return m_dockRight ? QRectF(width() - kBox, top, kBox, kBox) : QRectF(0, top, kBox, kBox);
@@ -500,6 +582,7 @@ QRectF AssistantBall::ballBox() const
 
 QRectF AssistantBall::capsuleRect() const
 {
+    if (m_docked) return QRectF(12, height() - 12 - kCapsuleHeight, width() - 24, kCapsuleHeight);
     if (width() <= kBox) return {};
     // The capsule grows out of the ball; the spring may overshoot slightly.
     const qreal full = width() - kBox - 10;
@@ -512,7 +595,7 @@ QRectF AssistantBall::capsuleRect() const
 
 QRectF AssistantBall::historyRect() const
 {
-    if (!m_expanded || !m_scroll->isVisible() || !m_scroll->widget()) return {};
+    if (m_docked || !m_expanded || !m_scroll->isVisible() || !m_scroll->widget()) return {};
     // One card for the quick actions and the conversation: as tall as the
     // conversation's content (up to the scroll area), growing away from the capsule.
     const QRect scroll = m_scroll->geometry().translated(m_content->pos());
@@ -566,6 +649,10 @@ bool AssistantBall::eventFilter(QObject* watched, QEvent* event)
 
 void AssistantBall::placeAround(const QPoint& ballCentre)
 {
+    if (m_docked) {
+        setGeometry(anchorArea());
+        return;
+    }
     if (!m_expanded) {
         setGeometry(QRect(ballCentre - QPoint(kBox / 2, kBox / 2), QSize(kBox, kBox)));
         return;
@@ -577,6 +664,24 @@ void AssistantBall::placeAround(const QPoint& ballCentre)
 
 void AssistantBall::layoutContent()
 {
+    if (m_docked) {
+        // A panel: header, the conversation, the quick actions, the input at the foot.
+        m_content->setGeometry(rect());
+        m_dockHeader->setGeometry(0, 0, width(), 48);
+        const QRectF capsule = capsuleRect();
+        const int send = 32;
+        m_send->setGeometry(QRect(qRound(capsule.right()) - send - 7, qRound(capsule.center().y()) - send / 2, send, send));
+        m_send->show();
+        m_input->setGeometry(capsule.adjusted(18, 8, -(send + 14), -8).toRect());
+        m_input->show();
+        const int barHeight = m_actionBar->sizeHint().height();
+        const int barTop = qRound(capsule.top()) - 10 - barHeight;
+        m_actionBar->setGeometry(QRect(10, barTop, width() - 20, barHeight));
+        m_actionBar->show();
+        m_scroll->setGeometry(QRect(10, 52, width() - 20, qMax(0, barTop - 6 - 52)));
+        if (m_slashList->isVisible()) placeSlashList();
+        return;
+    }
     // The content never covers the ball, so the ball keeps hover and drag.
     const QRect content = m_dockRight ? QRect(0, 0, qMax(0, width() - kBox + 6), height())
                                       : QRect(kBox - 6, 0, qMax(0, width() - kBox + 6), height());
@@ -601,8 +706,54 @@ void AssistantBall::layoutContent()
     if (m_slashList->isVisible()) placeSlashList();
 }
 
+void AssistantBall::setDocked(bool docked)
+{
+    if (m_docked == docked) {
+        if (docked) placeAround({});
+        return;
+    }
+    m_docked = docked;
+    m_dockHeader->setVisible(docked);
+    m_dockButton->setVisible(!docked);
+    m_expandAnimation->stop();
+    m_snapAnimation->stop();
+    m_content->setGraphicsEffect(nullptr);
+    if (docked) {
+        m_expanded = true;
+        m_progress = 1.0;
+        m_openUp = true;
+        setMessageFlow(true);
+        m_content->show();
+        placeAround({});
+        layoutContent();
+        if (isVisible()) {
+            raise();
+            emit opened();
+        }
+    } else {
+        m_expanded = false;
+        m_progress = 0;
+        m_content->hide();
+        placeAround(restingCentre());
+    }
+    fitContext();
+    update();
+}
+
 void AssistantBall::setBallVisible(bool visible)
 {
+    if (m_docked) { // the panel stays open; it only shows and hides with the document page
+        if (!visible) {
+            hide();
+            return;
+        }
+        placeAround({});
+        layoutContent();
+        show();
+        raise();
+        emit opened();
+        return;
+    }
     if (!visible) {
         if (m_expanded) {
             m_expandAnimation->stop();
@@ -620,6 +771,10 @@ void AssistantBall::setBallVisible(bool visible)
 
 void AssistantBall::followAnchor()
 {
+    if (m_docked) {
+        if (isVisible()) placeAround({});
+        return;
+    }
     if (!isVisible() || m_dragging) return;
     m_snapAnimation->stop();
     placeAround(restingCentre());
@@ -627,6 +782,14 @@ void AssistantBall::followAnchor()
 
 void AssistantBall::expand()
 {
+    if (m_docked) {
+        if (!isVisible()) setBallVisible(true);
+        raise();
+        activateWindow();
+        m_input->setFocus();
+        claimKeyboardFocus(m_input);
+        return;
+    }
     if (m_expanded) return;
     if (!isVisible()) setBallVisible(true);
     const QPoint centre = mapToGlobal(ballBox().center().toPoint());
@@ -666,7 +829,7 @@ void AssistantBall::expand()
 
 void AssistantBall::collapse()
 {
-    if (!m_expanded) return;
+    if (m_docked || !m_expanded) return; // the docked panel does not fold away
     const QPoint centre = mapToGlobal(ballBox().center().toPoint());
     const auto finish = [this, centre] {
         m_expanded = false;
@@ -747,6 +910,13 @@ void AssistantBall::paintEvent(QPaintEvent* event)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const Colors colors = colorsFor(m_dark);
+    if (m_docked) {
+        QColor panel = colors.history;
+        panel.setAlpha(255);
+        painter.fillRect(rect(), panel);
+        painter.setPen(QPen(colors.hairline, 1));
+        painter.drawLine(QPointF(0.5, 0), QPointF(0.5, height()));
+    }
 
     const QRectF history = historyRect();
     if (history.height() > 20 && event->region().intersects(history.adjusted(-40, -40, 40, 40).toAlignedRect())) {
@@ -783,12 +953,14 @@ void AssistantBall::paintEvent(QPaintEvent* event)
 
     const QRectF box = ballBox();
     const QPointF centre = box.center();
+    // Docked, the ball is small in the header; it still breathes while the AI works.
+    const qreal diameter = m_docked ? box.width() * 0.8 : kBall;
     painter.translate(centre);
     painter.scale(m_scale, m_scale);
     painter.translate(-centre);
-    art::paintBallPresence(painter, centre, kBall / 2.0, m_energy, m_dark);
-    art::paintActivityArc(painter, centre, kBall / 2.0 + 6, m_time, m_ring, m_dark);
-    art::paintBall(painter, QRectF(centre.x() - kBall / 2.0, centre.y() - kBall / 2.0, kBall, kBall), m_time, m_energy,
+    art::paintBallPresence(painter, centre, diameter / 2.0, m_energy, m_dark);
+    art::paintActivityArc(painter, centre, diameter / 2.0 + (m_docked ? 3 : 6), m_time, m_ring, m_dark);
+    art::paintBall(painter, QRectF(centre.x() - diameter / 2.0, centre.y() - diameter / 2.0, diameter, diameter), m_time, m_energy,
                    m_dark);
 }
 
@@ -800,6 +972,10 @@ void AssistantBall::resizeEvent(QResizeEvent* event)
 
 void AssistantBall::mousePressEvent(QMouseEvent* event)
 {
+    if (m_docked) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
     const bool onBall = QLineF(event->position(), ballBox().center()).length() <= kBall / 2.0 + 8;
     if (event->button() != Qt::LeftButton || !onBall) {
         QWidget::mousePressEvent(event);
@@ -815,6 +991,7 @@ void AssistantBall::mousePressEvent(QMouseEvent* event)
 
 void AssistantBall::mouseMoveEvent(QMouseEvent* event)
 {
+    if (m_docked) return;
     if (!m_pressed) {
         const bool onBall = QLineF(event->position(), ballBox().center()).length() <= kBall / 2.0 + 8;
         if (onBall != m_hover) {
@@ -888,7 +1065,7 @@ void AssistantBall::keyPressEvent(QKeyEvent* event)
 {
     if (event->key() == Qt::Key_Escape) {
         if (!m_draftId.isEmpty()) setDraftMode(QString(), QString(), QString()); // leave drafting first
-        else collapse();
+        else if (!m_docked) collapse();
         return;
     }
     QWidget::keyPressEvent(event);
@@ -897,7 +1074,7 @@ void AssistantBall::keyPressEvent(QKeyEvent* event)
 void AssistantBall::changeEvent(QEvent* event)
 {
     QWidget::changeEvent(event);
-    if (event->type() != QEvent::ActivationChange || isActiveWindow()) return;
+    if (m_docked || event->type() != QEvent::ActivationChange || isActiveWindow()) return;
     // Clicking elsewhere tucks the capsule away, as Spotlight does; a running
     // command keeps it open so its result stays visible.
     QTimer::singleShot(160, this, [this] {
@@ -940,6 +1117,13 @@ void AssistantBall::updateWaitText()
     m_replyBody->setTextFormat(Qt::PlainText);
     m_replyBody->setText(text);
     fitWidth(m_replyBody, kTextWidth);
+    if (auto* dots = static_cast<ThinkingDots*>(m_thinking.data()))
+        dots->setText(QStringLiteral("正在思考 · %1 秒").arg(m_replyClock.elapsed() / 1000.0, 0, 'f', 1));
+    // A slow start shows the hint under the dots (the body carries it).
+    if (m_thinking && seconds >= 15 && !m_waitHint.isEmpty()) {
+        m_replyBody->setText(m_waitHint);
+        m_replyBody->show();
+    }
 }
 
 void AssistantBall::submit()
@@ -1060,7 +1244,27 @@ void AssistantBall::beginReply(const QString& title, bool markdown)
     m_replyText.clear();
     m_replyMarkdown = markdown;
     m_replyClock.start();
+    if (m_replyBody && bubble)
+        if (auto* inner = qobject_cast<QVBoxLayout*>(bubble->layout())) {
+            auto* dots = new ThinkingDots(m_dark, bubble);
+            const int at = inner->indexOf(m_replyBody);
+            inner->insertWidget(at < 0 ? inner->count() : at, dots);
+            m_replyBody->hide();
+            m_thinking = dots;
+        }
+    m_waitTimer->setInterval(100);
     m_waitTimer->start();
+    updateWaitText();
+}
+
+void AssistantBall::endThinking()
+{
+    if (m_thinking) {
+        m_thinking->hide();
+        m_thinking->deleteLater();
+        m_thinking = nullptr;
+    }
+    if (m_replyBody) m_replyBody->show();
 }
 
 void AssistantBall::appendReply(const QString& text)
@@ -1068,6 +1272,7 @@ void AssistantBall::appendReply(const QString& text)
     if (!m_replyBody) beginReply(QStringLiteral("本地 AI"));
     m_replyText += text;
     m_waitTimer->stop(); // the answer has started
+    endThinking();
     if (m_replyMarkdown) { // formatted as it streams: lists and tables take shape
         m_replyBody->setTextFormat(Qt::RichText);
         m_replyBody->setText(markdownToHtml(m_replyText, MarkdownTarget::Bubble));
@@ -1084,6 +1289,7 @@ void AssistantBall::replaceReply(const QString& text)
 {
     if (!m_replyBody) beginReply(QStringLiteral("本地 AI"));
     m_replyText = text;
+    endThinking();
     m_replyBody->setText(text);
     fitWidth(m_replyBody, kTextWidth);
     m_lastMessageText = text;
@@ -1092,6 +1298,7 @@ void AssistantBall::replaceReply(const QString& text)
 void AssistantBall::endReply(const QString& text, bool ok)
 {
     m_waitTimer->stop();
+    endThinking();
     if (!m_replyRow) {
         if (!text.trimmed().isEmpty()) {
             addAssistantMessage(QStringLiteral("本地 AI"), text, ok);
