@@ -177,6 +177,8 @@ private:
     void showPlan(const QString& title, const QString& nothingToDo, const QList<PlannedEdit>& plan, const QString& intro = QString());
     // "帮我优化一下样式": the program's default style for one table, every table or the document.
     void offerDefaultStyle(const QJsonObject& outline, int table, bool allTables);
+    // "美化表格" in a spreadsheet: the program's plan in the style the weights choose.
+    void offerSheetStyle(const QJsonObject& read);
     // The model list: kept up to date; a pick switches (cloud services: asked once first).
     void updateModelList();
     void switchModel(const QString& key);

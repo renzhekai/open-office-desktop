@@ -239,6 +239,7 @@ private:
     QPushButton* m_newConversation = nullptr;
     QPushButton* m_history = nullptr;
     QPushButton* m_modelButton = nullptr;
+    void fitContext(); // the context line, elided to what its row leaves
     QList<ModelChoice> m_modelChoices;
     QPointer<QWidget> m_modelMenu;
     QListWidget* m_slashList = nullptr;

@@ -1201,7 +1201,7 @@ QStringList AssistantBall::quickActionIds() const
 
 QString AssistantBall::quickContext() const
 {
-    return m_actionContext->text();
+    return m_actionContext->text().remove(QLatin1Char('\n')); // as read, over its lines
 }
 
 void AssistantBall::triggerQuickAction(const QString& id)
@@ -1224,14 +1224,7 @@ void AssistantBall::rebuildQuickActions()
         }
         delete item;
     }
-    const QString context = m_draftId.isEmpty()
-        ? m_quickContext
-        : QStringLiteral("起草「%1」：在下面写几句要点，按回车生成（Esc 取消）").arg(m_draftTitle);
-    m_newConversation->ensurePolished();
-    m_history->ensurePolished();
-    const int links = m_newConversation->sizeHint().width() + m_history->sizeHint().width() + 8;
-    m_actionContext->setText(m_actionContext->fontMetrics().elidedText(context, Qt::ElideRight, kWidth - kBox - 40 - links));
-    m_actionContext->setToolTip(context);
+    fitContext();
     // Chips flow into rows as wide as the bar.
     const int available = kWidth - kBox - 30;
     QHBoxLayout* row = nullptr;
@@ -1293,6 +1286,38 @@ void AssistantBall::setModelChoices(const QList<ModelChoice>& choices, const QSt
     const QString label = currentLabel.isEmpty() ? QStringLiteral("选择模型") : currentLabel;
     m_modelButton->setText(fontMetrics().elidedText(label, Qt::ElideRight, 150) + QStringLiteral(" ▾"));
     m_modelButton->setToolTip(QStringLiteral("现在用：%1%2。点这里切换模型").arg(label, where.isEmpty() ? QString() : QStringLiteral("（%1）").arg(where)));
+    fitContext(); // the button's width changed: the line beside it too
+}
+
+void AssistantBall::fitContext()
+{
+    // The context shares its row with the model button and the two links: whatever is left.
+    const QString context = m_draftId.isEmpty()
+        ? m_quickContext
+        : QStringLiteral("起草「%1」：在下面写几句要点，按回车生成（Esc 取消）").arg(m_draftTitle);
+    int beside = 8;
+    for (QWidget* widget : {static_cast<QWidget*>(m_newConversation), static_cast<QWidget*>(m_history), static_cast<QWidget*>(m_modelButton)}) {
+        if (!widget || widget->isHidden()) continue;
+        widget->ensurePolished();
+        beside += qMin(widget->sizeHint().width(), widget->maximumWidth()) + 6;
+    }
+    // Too long for the row: more lines rather than a cut (only past three lines is "…").
+    const int width = qMax(kWidth - kBox - 40 - beside, 80);
+    const QFontMetrics metrics = m_actionContext->fontMetrics();
+    QStringList lines;
+    QString rest = context;
+    while (!rest.isEmpty()) {
+        if (lines.size() == 2 || metrics.horizontalAdvance(rest) <= width) {
+            lines << metrics.elidedText(rest, Qt::ElideRight, width);
+            break;
+        }
+        int cut = int(rest.size());
+        while (cut > 1 && metrics.horizontalAdvance(rest.left(cut)) > width) --cut;
+        lines << rest.left(cut);
+        rest = rest.mid(cut);
+    }
+    m_actionContext->setText(lines.join(QLatin1Char('\n')));
+    m_actionContext->setToolTip(context);
 }
 
 QString AssistantBall::modelButtonText() const

@@ -146,7 +146,7 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                                   QStringLiteral("sheet.rename"),
+                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"),
                                    QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     return names;
 }
@@ -158,7 +158,7 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
     static const QStringList sheet{QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                                   QStringLiteral("sheet.rename")};
+                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit")};
     static const QStringList slides{QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     if (kind == DocumentKind::Spreadsheet) return sheet.contains(name);
     if (kind == DocumentKind::Presentation) return slides.contains(name);
@@ -287,7 +287,9 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
         {QStringLiteral("cells.format"), {{"range", true, 20, {}, 'a'}, flag("bold"), flag("italic"), fontSize(),
                                           {"color", false, 0, {}, 'c'}, {"fill", false, 0, {}, 'n'},
                                           {"align", false, 0, {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}},
-                                          {"numberFormat", false, 40, {}}, flag("borders"), sheet()}},
+                                          {"numberFormat", false, 40, {}}, flag("borders"), {"borderColor", false, 0, {}, 'c'},
+                                          flag("wrap"), {"bandFill", false, 0, {}, 'c'}, sheet()}},
+        {QStringLiteral("cells.fit"), {{"range", false, 20, {}, 'a'}, sheet()}},
         {QStringLiteral("cells.sort"), {{"by", true, 40, {}, 'k'}, {"order", false, 0, {QStringLiteral("asc"), QStringLiteral("desc")}},
                                         {"range", false, 20, {}, 'a'}, flag("header"), sheet()}},
         {QStringLiteral("cells.filter"), {{"column", true, 40, {}, 'k'}, {"values", false, 100, {}, 'l', 0, 20},
@@ -326,7 +328,8 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
     if (name == QStringLiteral("cells.format")) {
         static const QStringList cellFormats{QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("fontSize"),
                                              QStringLiteral("color"), QStringLiteral("fill"), QStringLiteral("align"),
-                                             QStringLiteral("numberFormat"), QStringLiteral("borders")};
+                                             QStringLiteral("numberFormat"), QStringLiteral("borders"), QStringLiteral("wrap"),
+                                             QStringLiteral("bandFill")};
         return std::any_of(cellFormats.begin(), cellFormats.end(), [&arguments](const QString& key) { return arguments.contains(key); });
     }
     if (name == QStringLiteral("slide.setText"))
@@ -576,17 +579,19 @@ for(var r=box.r1;r<=r2;r++){var row=[];for(var c=box.c1;c<=c2;c++){var cell=ws.g
     row.push(v);if(f)formulas[name(r,c)]='='+f;
     try{var g=ws.getRange3(r,c,r,c),font=g.getFont(),fill=g.getFill(),o={};
       if(font&&font.getBold&&font.getBold())o.bold=true;var bg=fill&&fill.bg?fill.bg():null;if(bg&&bg.rgb!==undefined&&(bg.rgb&0xFFFFFF)!==0xFFFFFF)o.fill=hexOfRgb(bg.rgb);
-      if(o.bold||o.fill)styles[name(r,c)]=o;}catch(x){}}
+      var bd=g.getBorderFull(),side=function(s){return !!(s&&s.isEmpty&&!s.isEmpty());};if(bd&&side(bd.l)&&side(bd.r)&&side(bd.t)&&side(bd.b))o.border=true;
+      if(o.bold||o.fill||o.border)styles[name(r,c)]=o;}catch(x){}}
   rows.push(row);}
 var sel=null;try{var last=ws.selectionRange.getLast();sel=name(last.r1,last.c1)+(last.r2!==last.r1||last.c2!==last.c1?':'+name(last.r2,last.c2):'');}catch(x){}
 var hidden=[];for(var h=box.r1;h<=r2;h++)if(ws.getRowHidden(h))hidden.push(h+1);
+var widths={};for(var wc=box.c1;wc<=c2;wc++){var cw=ws.getColWidth(wc);if(cw>0)widths[letterOf(wc)]=Math.round(cw*10)/10;}
 var charts=[];try{var all=C.GetSheet(ws.getName()).GetAllCharts();for(var k=0;k<all.length&&k<20;k++){var t=null;try{t=all[k].GetTitle();}catch(x){}
   charts.push({title:t?String(t).trim().slice(0,100):'',type:String(all[k].GetChartType?all[k].GetChartType():'')});}}catch(x){}
 var filter=null;if(ws.AutoFilter&&ws.AutoFilter.Ref){var fr=ws.AutoFilter.Ref,off=0;for(var q=fr.r1+1;q<=fr.r2;q++)if(ws.getRowHidden(q))off++;
   filter={range:boxName(fr),hiddenRows:off};}
 reply(true,'sheet',{sheet:ws.getName(),active:api.wbModel.getActiveWs().getName(),sheets:sheets,range:name(box.r1,box.c1)+':'+name(r2,c2),
   used:name(used.r1,used.c1)+':'+name(used.r2,used.c2),rows:rows,formulas:formulas,styles:styles,selection:sel,hiddenRows:hidden,
-  charts:charts,filter:filter,truncated:r2<box.r2||c2<box.c2});
+  charts:charts,filter:filter,widths:widths,truncated:r2<box.r2||c2<box.c2});
 )JS";
 
 const char* const kCellsSetScript = R"JS(
@@ -619,9 +624,24 @@ edit(function(){if(has(args.sheet))sh.SetActive();var g=sh.GetRange(boxName(box)
   if(has(args.fill)){if(args.fill==='none')g.SetFillColor('No Fill');else{var b=rgb(args.fill);g.SetFillColor(C.CreateColorFromRGB(b[0],b[1],b[2]));}}
   if(has(args.align))g.SetAlignHorizontal(args.align);
   if(has(args.numberFormat))g.SetNumberFormat(String(args.numberFormat));
-  if(has(args.borders)){var on=bool(args.borders),black=C.CreateColorFromRGB(0,0,0);
-    ['Top','Bottom','Left','Right','InsideHorizontal','InsideVertical'].forEach(function(side){g.SetBorders(side,on?'Thin':'None',black);});}
+  if(has(args.borders)){var on=bool(args.borders),line=has(args.borderColor)?rgb(args.borderColor):[0,0,0];
+    g.SetBorders('All',on?'Thin':'None',C.CreateColorFromRGB(line[0],line[1],line[2]));}
+  if(has(args.wrap))g.SetWrap(bool(args.wrap));
+  // Every other row (the 2nd, 4th... of the range) lightly filled, the rest left as they are.
+  if(has(args.bandFill)){var t=rgb(args.bandFill);for(var br=box.r1+1;br<=box.r2;br+=2)
+    sh.GetRange(name(br,box.c1)+':'+name(br,box.c2)).SetFillColor(C.CreateColorFromRGB(t[0],t[1],t[2]));}
   return {cells:(box.r2-box.r1+1)*(box.c2-box.c1+1),range:name(box.r1,box.c1)+':'+name(box.r2,box.c2)};},'formatted');
+)JS";
+
+// Column widths to fit what is in them (ApiRange.AutoFit); a column that would grow wider
+// than about 50 characters stays at 50 and wraps its text instead.
+const char* const kCellsFitScript = R"JS(
+var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
+var ws=sh.worksheet,box=has(args.range)?area(args.range):usedOf(ws);if(!box){reply(false,'bad_address',{range:args.range});return;}
+edit(function(){if(has(args.sheet))sh.SetActive();sh.GetRange(boxName(box)).AutoFit(false,true);var capped=[];
+  for(var c=box.c1;c<=box.c2;c++){var w=ws.getColWidth(c);if(w>50){sh.SetColumnWidth(c,50);
+    sh.GetRange(name(box.r1,c)+':'+name(box.r2,c)).SetWrap(true);capped.push(letterOf(c));}}
+  return {range:boxName(box),columns:box.c2-box.c1+1,capped:capped};},'fitted');
 )JS";
 
 // Sorting rows by one column (ApiRange.SetSort, the way 数据 > 排序 does); a header row stays on top.
@@ -885,6 +905,8 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
         body = officeScript(kSheetHelpers, kCellsSetScript, arguments);
     } else if (name == QStringLiteral("cells.format")) {
         body = officeScript(kSheetHelpers, kCellsFormatScript, arguments);
+    } else if (name == QStringLiteral("cells.fit")) {
+        body = officeScript(kSheetHelpers, kCellsFitScript, arguments);
     } else if (name == QStringLiteral("cells.sort")) {
         body = officeScript(kSheetHelpers, kCellsSortScript, arguments);
     } else if (name == QStringLiteral("cells.filter")) {
@@ -1042,11 +1064,22 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
                                                                       value.value(QStringLiteral("order")).toString() == QStringLiteral("desc")
                                                                           ? QStringLiteral("从大到小") : QStringLiteral("从小到大"))
             .arg(value.value(QStringLiteral("rows")).toInt());
-    if (code == QStringLiteral("filtered"))
+    if (code == QStringLiteral("filtered")) {
+        if (value.value(QStringLiteral("shown")).toInt() == 0)
+            return QStringLiteral("已筛选，但一行都不符合，全部隐藏了（%1 行，没有删除）：可能选错了列，可以撤销。")
+                .arg(value.value(QStringLiteral("hidden")).toInt());
         return QStringLiteral("已筛选：显示 %1 行，隐藏 %2 行（没有删除），可以撤销。").arg(value.value(QStringLiteral("shown")).toInt())
             .arg(value.value(QStringLiteral("hidden")).toInt());
+    }
     if (code == QStringLiteral("unfiltered")) return QStringLiteral("已取消筛选，所有行都显示出来了，可以撤销。");
     if (code == QStringLiteral("no_filter")) return QStringLiteral("这个工作表没有筛选。");
+    if (code == QStringLiteral("fitted")) {
+        const QJsonArray capped = value.value(QStringLiteral("capped")).toArray();
+        QStringList letters;
+        for (const QJsonValue& letter : capped) letters << letter.toString();
+        return QStringLiteral("已把 %1 的列宽调整到能放下内容%2，可以撤销。").arg(value.value(QStringLiteral("range")).toString(),
+            letters.isEmpty() ? QString() : QStringLiteral("（%1 列太长，限宽后自动换行）").arg(letters.join(QStringLiteral("、"))));
+    }
     if (code == QStringLiteral("deduped"))
         return QStringLiteral("已删除 %1 行重复的（每组留第一行），可以撤销。").arg(value.value(QStringLiteral("removed")).toInt());
     if (code == QStringLiteral("no_duplicates")) return QStringLiteral("没有重复的行，没有改动。");

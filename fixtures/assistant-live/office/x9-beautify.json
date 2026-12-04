@@ -1,0 +1,43 @@
+{
+  "name": "表格：美化一下这个表格（用户 12-01 截图：边框只画了一部分、文字被挡住）",
+  "document": "fixtures/generated/books-list.xlsx",
+  "steps": [
+    {
+      "tool": "test.ask",
+      "args": {
+        "text": "美化一下这个表格"
+      },
+      "expect": {
+        "ok": true,
+        "buttonsInclude": [
+          "全部改正"
+        ]
+      }
+    },
+    {
+      "apply": true
+    },
+    {
+      "check": "sheetStyle",
+      "cell": "A1",
+      "bold": true,
+      "filled": true,
+      "border": true
+    },
+    {
+      "check": "sheetStyle",
+      "cell": "B5",
+      "border": true
+    },
+    {
+      "check": "sheetStyle",
+      "cell": "A5",
+      "minWidth": 10
+    },
+    {
+      "check": "sheetCell",
+      "cell": "A5",
+      "equals": "《白香词谱》"
+    }
+  ]
+}

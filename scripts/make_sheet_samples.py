@@ -7,6 +7,7 @@
 fixtures/generated/sales-regions.xlsx has two worksheets:
   - 销售明细: 区域, 月份, 销售额, 成本 over 8 rows (to sort, filter and chart);
   - 名单: 姓名, 部门, 工号 with two repeated rows (to remove duplicates).
+fixtures/generated/books-list.xlsx: 书目 (名称, 内容), the sheet of a 2026-12-01 screenshot.
 fixtures/generated/class-scores.xlsx (for the held-out scenarios, written after the rules):
   - 成绩: 姓名, 班级, 语文, 数学 over 7 rows;
   - 教师: 姓名, 科目.
@@ -62,7 +63,21 @@ SCORES = [
     ]),
 ]
 
-FILES = {"sales-regions.xlsx": SALES, "class-scores.xlsx": SCORES}
+# The sheet of the 2026-12-01 screenshot (美化 left text cut and borders half drawn).
+BOOKS = [
+    ("书目", [
+        ["名称", "内容"],
+        ["《史记》", "司马迁著（纪传体）"],
+        ["《诗经》", "第一部诗歌总集"],
+        ["《通典》", "郑樵著（纪事本末体）"],
+        ["《白香词谱》", "张宗子著（第一部词话）"],
+        ["《山海经》", "第一部童话集"],
+        ["《国语》", "左丘明著（国别体）"],
+        ["《资治通鉴》", "司马光著（断代史）"],
+    ]),
+]
+
+FILES = {"sales-regions.xlsx": SALES, "class-scores.xlsx": SCORES, "books-list.xlsx": BOOKS}
 
 HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"

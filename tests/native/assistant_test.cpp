@@ -693,6 +693,10 @@ private slots:
                  QStringLiteral("筛选：只显示 A 列是“华东”“华南”的行（其余的隐藏，不删除）"));
         QCOMPARE(said("cells.filter", {{QStringLiteral("column"), QStringLiteral("C")}, {QStringLiteral("condition"), QStringLiteral(">1000")}}),
                  QStringLiteral("筛选：只显示 C 列 >1000 的行（其余的隐藏，不删除）"));
+        QCOMPARE(said("cells.filter", {{QStringLiteral("column"), QStringLiteral("区域")}, {QStringLiteral("condition"), QStringLiteral("=华东")}}),
+                 QStringLiteral("筛选：只显示“区域”列是“华东”的行（其余的隐藏，不删除）"));
+        QCOMPARE(said("cells.filter", {{QStringLiteral("column"), QStringLiteral("A")}, {QStringLiteral("condition"), QStringLiteral("<>华北")}}),
+                 QStringLiteral("筛选：只显示 A 列不是“华北”的行（其余的隐藏，不删除）"));
         QCOMPARE(said("cells.filter", {{QStringLiteral("column"), QStringLiteral("C")}, {QStringLiteral("top"), 3}}),
                  QStringLiteral("筛选：只显示 C 列最大的 3 行（其余的隐藏，不删除）"));
         QCOMPARE(said("cells.removeDuplicates", {{QStringLiteral("columns"), QJsonArray{QStringLiteral("a"), QStringLiteral("B")}}}),
@@ -703,6 +707,53 @@ private slots:
         QCOMPARE(said("sheet.rename", {{QStringLiteral("name"), QStringLiteral("明细")}, {QStringLiteral("sheet"), QStringLiteral("销售明细")}}),
                  QStringLiteral("把工作表“销售明细”改名为“明细”"));
         QCOMPARE(said("cells.clearFilter", {}), QStringLiteral("取消筛选，显示所有行"));
+        // Widths that fit, wrapping, banded rows, borders in a colour (2026-12-01 screenshot).
+        QVERIFY(valid("cells.fit", {}) && valid("cells.fit", {{QStringLiteral("range"), QStringLiteral("A1:B8")}}));
+        QVERIFY(valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A1:B8")}, {QStringLiteral("wrap"), true}}));
+        QVERIFY(valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A2:B8")}, {QStringLiteral("bandFill"), QStringLiteral("#EEF3FA")}}));
+        QVERIFY(!valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A1:B8")}, {QStringLiteral("borderColor"), QStringLiteral("#BFBFBF")}})); // a colour of what?
+        QCOMPARE(said("cells.fit", {}), QStringLiteral("把整张表的列宽调整到能放下内容"));
+        QCOMPARE(said("cells.fit", {{QStringLiteral("range"), QStringLiteral("a1:b8")}}), QStringLiteral("把 A1:B8 的列宽调整到能放下内容"));
+        QCOMPARE(said("cells.format", {{QStringLiteral("range"), QStringLiteral("a1:b8")}, {QStringLiteral("borders"), true},
+                                       {QStringLiteral("borderColor"), QStringLiteral("#BFBFBF")}, {QStringLiteral("wrap"), true}}),
+                 QStringLiteral("A1:B8：加细边框（#BFBFBF）、自动换行"));
+        QCOMPARE(said("cells.format", {{QStringLiteral("range"), QStringLiteral("a2:b8")}, {QStringLiteral("bandFill"), QStringLiteral("#EEF3FA")}}),
+                 QStringLiteral("A2:B8：隔行底色 #EEF3FA"));
+        // "美化表格": the program's plan in the look the weights chose.
+        QJsonArray bookRows{QJsonArray{QStringLiteral("名称"), QStringLiteral("内容")}};
+        for (int i = 0; i < 7; ++i) bookRows.append(QJsonArray{QStringLiteral("《书%1》").arg(i), QStringLiteral("说明")});
+        const QJsonObject books{{QStringLiteral("sheet"), QStringLiteral("书目")}, {QStringLiteral("range"), QStringLiteral("A1:B8")},
+                                {QStringLiteral("used"), QStringLiteral("A1:B8")}, {QStringLiteral("rows"), bookRows}};
+        const DocumentStyle blue = documentStyle(*findStylePack(QStringLiteral("steady-blue"))); // solid header, banded
+        const QList<PlannedEdit> look = defaultSheetStyle(books, blue);
+        QCOMPARE(look.size(), 4);
+        QCOMPARE(look[0].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B8"));
+        QVERIFY(look[0].command.arguments.value(QStringLiteral("borders")).toBool());
+        QCOMPARE(look[0].command.arguments.value(QStringLiteral("borderColor")).toString(), blue.palette.border);
+        QCOMPARE(look[1].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B1"));
+        QCOMPARE(look[1].command.arguments.value(QStringLiteral("fill")).toString(), blue.palette.primary);
+        QCOMPARE(look[1].command.arguments.value(QStringLiteral("color")).toString(), QStringLiteral("#FFFFFF"));
+        QCOMPARE(look[2].command.arguments.value(QStringLiteral("bandFill")).toString(), blue.palette.tint);
+        QCOMPARE(look[2].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:B8"));
+        QCOMPARE(look[3].command.name, QStringLiteral("cells.fit"));
+        for (const PlannedEdit& edit : look) QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.place));
+        const QList<PlannedEdit> lines = defaultSheetStyle(books, documentStyle(*findStylePack(QStringLiteral("academic-three-line"))));
+        QCOMPARE(lines.size(), 3); // no banding
+        QVERIFY(!lines[1].command.arguments.contains(QStringLiteral("fill")) && lines[1].command.arguments.value(QStringLiteral("bold")).toBool());
+        QVERIFY(defaultSheetStyle({{QStringLiteral("used"), QStringLiteral("A1:A1")}, {QStringLiteral("rows"), QJsonArray{QJsonArray{QString()}}}},
+                                  blue).isEmpty()); // an empty sheet
+        // After a change: a sentence or two, never the table again.
+        QCOMPARE(briefRemark(QStringLiteral("已加边框和深灰色字体。\n\n| 名称 | 内容 |\n|---|---|\n| 《史记》 | 司马迁著 |\n\n（表格更清晰了。）")),
+                 QStringLiteral("已加边框和深灰色字体。\n（表格更清晰了。）"));
+        QCOMPARE(briefRemark(QStringLiteral("| a |\n|---|")), QStringLiteral("改好了，可以撤销。"));
+        QCOMPARE(filterValues({{QStringLiteral("condition"), QStringLiteral("=华东")}}), QStringList{QStringLiteral("华东")});
+        QCOMPARE(filterValues({{QStringLiteral("condition"), QStringLiteral("<> 华北")}}), QStringList{QStringLiteral("华北")});
+        QVERIFY(filterValues({{QStringLiteral("condition"), QStringLiteral(">1300")}}).isEmpty()
+                && filterValues({{QStringLiteral("condition"), QStringLiteral("=1200")}}).isEmpty());
+        QCOMPARE(filterValues({{QStringLiteral("values"), QJsonArray{QStringLiteral("华东"), QStringLiteral("华南")}}}),
+                 (QStringList{QStringLiteral("华东"), QStringLiteral("华南")}));
+        QVERIFY(lookRequest(QStringLiteral("美化一下这个表格")) && lookRequest(QStringLiteral("帮我把表格弄好看点"))
+                && lookRequest(QStringLiteral("优化一下样式")) && !lookRequest(QStringLiteral("按销售额排序")));
         QCOMPARE(describeCommand({QStringLiteral("slide.add"), {{QStringLiteral("title"), QStringLiteral("项目进度")},
                                                                {QStringLiteral("points"), QJsonArray{QStringLiteral("a"), QStringLiteral("b")}}},
                                   CommandSource::Assistant}),

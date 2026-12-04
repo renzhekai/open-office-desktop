@@ -585,6 +585,85 @@ QString chartRangeFor(const QString& request, const QJsonObject& read, const QSt
     return areas.join(QLatin1Char(','));
 }
 
+QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyle& style)
+{
+    static const QRegularExpression used(QStringLiteral("^([A-Z]{1,3})([0-9]+):([A-Z]{1,3})([0-9]+)$"));
+    const QRegularExpressionMatch range = used.match(read.value(QStringLiteral("used")).toString());
+    if (!range.hasMatch()) return {};
+    bool filled = false;
+    for (const QJsonValue& row : read.value(QStringLiteral("rows")).toArray())
+        for (const QJsonValue& cell : row.toArray()) filled = filled || !cell.toVariant().toString().trimmed().isEmpty();
+    if (!filled) return {};
+    const QString from = range.captured(1);
+    const QString to = range.captured(3);
+    const int top = range.captured(2).toInt();
+    const int bottom = range.captured(4).toInt();
+    const QString whole = QStringLiteral("%1%2:%3%4").arg(from).arg(top).arg(to).arg(bottom);
+    const QString header = QStringLiteral("%1%2:%3%4").arg(from).arg(top).arg(to).arg(top);
+    const QString body = QStringLiteral("%1%2:%3%4").arg(from).arg(top + 1).arg(to).arg(bottom);
+    const auto format = [](const QJsonObject& arguments) {
+        return AssistantCommand{QStringLiteral("cells.format"), arguments, CommandSource::Assistant};
+    };
+    const StylePalette& colours = style.palette;
+    QList<PlannedEdit> plan;
+    plan.append({QStringLiteral("整张表 ") + whole, QString(), QStringLiteral("浅色细边框"), QStringLiteral("每一格分得清，打印出来也有线"),
+                 format({{QStringLiteral("range"), whole}, {QStringLiteral("borders"), true}, {QStringLiteral("borderColor"), colours.border}})});
+    if (bottom > top) {
+        QJsonObject head{{QStringLiteral("range"), header}, {QStringLiteral("bold"), true}, {QStringLiteral("align"), QStringLiteral("center")}};
+        QString look = QStringLiteral("加粗居中");
+        if (style.pack.tableHeader == QStringLiteral("solid")) {
+            head.insert(QStringLiteral("fill"), colours.primary);
+            head.insert(QStringLiteral("color"), QStringLiteral("#FFFFFF"));
+            look += QStringLiteral("，深色底白字");
+        } else if (style.pack.tableHeader == QStringLiteral("tint")) {
+            head.insert(QStringLiteral("fill"), colours.tintStrong);
+            head.insert(QStringLiteral("color"), colours.primary);
+            look += QStringLiteral("，浅色底");
+        }
+        plan.append({QStringLiteral("表头 ") + header, QString(), look, QStringLiteral("一眼分出表头和数据"), format(head)});
+        if (style.pack.banded && bottom - top >= 3)
+            plan.append({QStringLiteral("数据 ") + body, QString(), QStringLiteral("隔行浅色底"), QStringLiteral("行多时不容易看串行"),
+                         format({{QStringLiteral("range"), body}, {QStringLiteral("bandFill"), colours.tint}})});
+    }
+    plan.append({QStringLiteral("列宽 %1–%2 列").arg(from, to), QString(), QStringLiteral("调整到能放下内容"), QStringLiteral("文字不再被挡住"),
+                 AssistantCommand{QStringLiteral("cells.fit"), {{QStringLiteral("range"), whole}}, CommandSource::Assistant}});
+    return plan;
+}
+
+bool lookRequest(const QString& request)
+{
+    static const QRegularExpression look(QStringLiteral(
+        "美化|美观|变(得)?好看|好看(一)?(点|些)|漂亮(一)?(点|些)|整齐(一)?(点|些)|\\b(beautify|make (it|this) (look )?(nicer|prettier))"),
+        QRegularExpression::CaseInsensitiveOption);
+    return vagueStyleRequest(request) || look.match(request).hasMatch();
+}
+
+QString briefRemark(const QString& answer)
+{
+    QStringList kept;
+    for (const QString& line : answer.split(QLatin1Char('\n'))) {
+        const QString text = line.trimmed();
+        if (text.isEmpty() || text.startsWith(QLatin1Char('|')) || text.startsWith(QStringLiteral("```"))) continue;
+        kept << text;
+        if (kept.size() == 2) break;
+    }
+    QString brief = kept.join(QLatin1Char('\n'));
+    if (brief.size() > 160) brief = brief.left(160) + QStringLiteral("…");
+    return brief.isEmpty() ? QStringLiteral("改好了，可以撤销。") : brief;
+}
+
+QStringList filterValues(const QJsonObject& arguments)
+{
+    QStringList values;
+    for (const QJsonValue& value : arguments.value(QStringLiteral("values")).toArray()) values << value.toVariant().toString();
+    static const QRegularExpression compared(QStringLiteral("^(=|<>)\\s*(.+)$"));
+    const QRegularExpressionMatch match = compared.match(arguments.value(QStringLiteral("condition")).toString().trimmed());
+    bool number = false;
+    if (match.hasMatch()) match.captured(2).trimmed().toDouble(&number);
+    if (match.hasMatch() && !number) values << match.captured(2).trimmed();
+    return values;
+}
+
 QStringList sheetsNamedIn(const QString& request, const QJsonObject& read)
 {
     QStringList named;

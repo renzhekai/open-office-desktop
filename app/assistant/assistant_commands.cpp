@@ -237,7 +237,15 @@ QList<CommandSpec> buildCatalog()
             {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}},
           A{QStringLiteral("numberFormat"), ArgumentType::String, false, 40,
             QStringLiteral("数字格式，例如 0.00（两位小数）、#,##0（千分位）、0%（百分比）、yyyy-mm-dd（日期）。")},
-          boolArgument(QStringLiteral("borders"), QStringLiteral("细边框（每一格四周）")), sheetArgument()},
+          boolArgument(QStringLiteral("borders"), QStringLiteral("细边框（每一格四周）")),
+          colorArgument(QStringLiteral("borderColor"), QStringLiteral("边框颜色（和 borders 一起用，默认黑色）"), false),
+          boolArgument(QStringLiteral("wrap"), QStringLiteral("自动换行")),
+          colorArgument(QStringLiteral("bandFill"), QStringLiteral("隔行底色（范围里第 2、4、6…行填这个颜色）"), false),
+          sheetArgument()},
+         CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
+        {QStringLiteral("cells.fit"), QStringLiteral("调整列宽"),
+         QStringLiteral("把 range（不给就是已用范围）各列的宽度调整到能放下内容；特别长的列限宽并自动换行。可用撤销恢复。"),
+         {addressArgument(QStringLiteral("range"), false, QStringLiteral("哪些列，例如 A1:D20；不给就是已用范围。")), sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
         {QStringLiteral("cells.sort"), QStringLiteral("排序"),
          QStringLiteral("把 range（不给就是整张表的已用范围）的行按 by 这一列排序：order 为 asc 从小到大（默认），desc 从大到小。"
@@ -510,7 +518,8 @@ CommandOutcome validateCommand(const AssistantCommand& command)
         return failure("missing_argument", QStringLiteral("没有说要设置哪种格式：至少给出 bold、italic、fontSize、color、align 等其中一项。"));
     static const QStringList cellFormats{QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("fontSize"),
                                          QStringLiteral("color"), QStringLiteral("fill"), QStringLiteral("align"),
-                                         QStringLiteral("numberFormat"), QStringLiteral("borders")};
+                                         QStringLiteral("numberFormat"), QStringLiteral("borders"), QStringLiteral("wrap"),
+                                         QStringLiteral("bandFill")};
     if (command.name == QStringLiteral("cells.format")
         && std::none_of(cellFormats.begin(), cellFormats.end(), [&command](const QString& key) { return command.arguments.contains(key); }))
         return failure("missing_argument", QStringLiteral("没有说要设置哪种格式：至少给出 bold、fill、align、numberFormat 等其中一项。"));
@@ -574,6 +583,11 @@ QString formatWords(const QJsonObject& arguments)
     if (arguments.contains(QStringLiteral("numberFormat")))
         words << QStringLiteral("数字格式 ") + arguments.value(QStringLiteral("numberFormat")).toString();
     flag("borders", QStringLiteral("加细边框"), QStringLiteral("去掉边框"));
+    if (arguments.contains(QStringLiteral("borderColor")) && !words.isEmpty() && words.last() == QStringLiteral("加细边框"))
+        words.last() += QStringLiteral("（") + arguments.value(QStringLiteral("borderColor")).toString() + QStringLiteral("）");
+    flag("wrap", QStringLiteral("自动换行"), QStringLiteral("取消自动换行"));
+    if (arguments.contains(QStringLiteral("bandFill")))
+        words << QStringLiteral("隔行底色 ") + arguments.value(QStringLiteral("bandFill")).toString();
     return words.join(QStringLiteral("、"));
 }
 
@@ -624,7 +638,16 @@ QString describeCommand(const AssistantCommand& command)
         } else if (a.contains(QStringLiteral("bottom"))) {
             which = QStringLiteral("%1最小的 %2 行").arg(column("column"), number("bottom"));
         } else {
-            which = QStringLiteral("%1 %2 的行").arg(column("column"), a.value(QStringLiteral("condition")).toString().trimmed());
+            // "=华东" reads as 是“华东”, "<>华东" as 不是“华东”; comparisons with numbers stay as written.
+            const QString condition = a.value(QStringLiteral("condition")).toString().trimmed();
+            static const QRegularExpression text(QStringLiteral("^(=|<>)\\s*(.+)$"));
+            const QRegularExpressionMatch match = text.match(condition);
+            bool number = false;
+            if (match.hasMatch()) match.captured(2).trimmed().toDouble(&number);
+            which = match.hasMatch() && !number
+                ? QStringLiteral("%1%2“%3”的行").arg(column("column"), match.captured(1) == QStringLiteral("=") ? QStringLiteral("是") : QStringLiteral("不是"),
+                                                     match.captured(2).trimmed())
+                : QStringLiteral("%1 %2 的行").arg(column("column"), condition);
         }
         return onSheet + QStringLiteral("筛选：只显示%1（其余的隐藏，不删除）").arg(which);
     }
@@ -646,6 +669,10 @@ QString describeCommand(const AssistantCommand& command)
         const QString title = a.value(QStringLiteral("title")).toString().trimmed();
         return onSheet + QStringLiteral("用 %1 的数据插一张%2%3").arg(range, kinds.value(a.value(QStringLiteral("type")).toString(), QStringLiteral("柱形图")),
                                                                   title.isEmpty() ? QString() : QStringLiteral("，标题“%1”").arg(title));
+    }
+    if (command.name == QStringLiteral("cells.fit")) {
+        const QString range = a.value(QStringLiteral("range")).toString().trimmed().toUpper();
+        return onSheet + QStringLiteral("把%1的列宽调整到能放下内容").arg(range.isEmpty() ? QStringLiteral("整张表") : QLatin1Char(' ') + range + QLatin1Char(' '));
     }
     if (command.name == QStringLiteral("sheet.add"))
         return QStringLiteral("新建工作表“%1”").arg(a.value(QStringLiteral("name")).toString().trimmed());

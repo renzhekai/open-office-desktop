@@ -255,6 +255,18 @@ QString sheetContext(const QJsonObject& read);
 // row. Otherwise the start as given.
 QString alignedFormulaStart(const QString& start, const QJsonArray& rows);
 QString slidesContext(const QJsonObject& read);
+struct DocumentStyle;
+// "美化表格" on a spreadsheet, by the program (sheet.read of the whole sheet): thin borders in the
+// style's line colour over the used range; the header row as the style's tables have it (solid:
+// filled with the primary colour, white bold text; tint: light fill, primary text; line: bold);
+// every other data row lightly filled when the style bands its tables; widths to fit. Empty
+// for an empty sheet.
+QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyle& style);
+// The closing words after a change to a sheet or slides: no table lines, at most two lines.
+QString briefRemark(const QString& answer);
+// A request about the look and nothing more precise ("美化一下这个表格", "好看点"): the vague
+// style requests, and 美化/好看/漂亮/整齐 on their own.
+bool lookRequest(const QString& request);
 // The column a sort or filter is meant for, from the person's own words and the sheet as read
 // (sheet.read of the whole sheet): small models miscount columns ("销售额" taken as D). With
 // values to keep (a filter): the model's column when it holds them all, else the one column that
@@ -265,6 +277,9 @@ QString sheetColumnFor(const QString& request, const QJsonObject& read, const QS
 // model's range has other columns, those headers' columns from the header row to the last row
 // ("A1:A9,C1:C9"). Otherwise the range as chosen.
 QString chartRangeFor(const QString& request, const QJsonObject& read, const QString& chosen);
+// The values a filter keeps or leaves out: its values, or a text its condition compares with
+// ("=华东", "<>华东"; the 4B wrote it so). A number compared ("<1000") names no value.
+QStringList filterValues(const QJsonObject& arguments);
 // The other worksheets the request names ("名单工作表里…"), so they are read too.
 QStringList sheetsNamedIn(const QString& request, const QJsonObject& read);
 // Proofreading fixes as cell edits: each cell that contains the wrong text and that the

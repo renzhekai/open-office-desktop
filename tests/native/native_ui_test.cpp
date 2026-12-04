@@ -155,7 +155,7 @@ public:
                                QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                               QStringLiteral("sheet.rename"),
+                               QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"),
                                QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     int editorCommandCalls = 0;
     bool answerReads = false; // answer document/selection reads automatically, outside editorCommandCalls
@@ -1284,7 +1284,7 @@ private slots:
         // Opening the ball finds the local AI, reads the selection and offers rework.
         panel->expand();
         QTRY_VERIFY(panel->quickActionIds().contains(QStringLiteral("polish")));
-        QVERIFY(panel->quickContext().contains(QStringLiteral("大家要准时来开会")));
+        QVERIFY2(panel->quickContext().contains(QStringLiteral("大家要准时来开会")), qPrintable(panel->quickContext()));
         panel->triggerQuickAction(QStringLiteral("polish"));
         QTRY_VERIFY(button(QStringLiteral("替换原文")) != nullptr);
         QCOMPARE(panel->lastMessageText(), QStringLiteral("请大家准时参加会议。")); // the intro line is gone
@@ -1462,7 +1462,7 @@ private slots:
 
         // It says what it can do here.
         panel->expand();
-        QTRY_COMPARE(panel->quickContext(), QStringLiteral("写公式、排序筛选、图表；改前先给你看")); // whole, not cut
+        QTRY_COMPARE(panel->quickContext(), QStringLiteral("公式、排序筛选、图表、美化")); // whole, beside the model button
         // A question: the sheet is read first and goes along; the model gets the sheet commands only.
         panel->submitText(QStringLiteral("合计怎么算的？"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("SUM")));
@@ -1505,6 +1505,23 @@ private slots:
         engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已在 E1 插入一张饼图，可以撤销。"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("图表插好了")));
         QTRY_VERIFY(!panel->working());
+        // "美化一下这个表格": the program's own plan, no model; 全部改正 runs it step by step.
+        const qsizetype modelCalls = fake.chatRequests().size();
+        engine.sheetValue.insert(QStringLiteral("used"), QStringLiteral("A1:C2"));
+        panel->submitText(QStringLiteral("美化一下这个表格"));
+        QTRY_VERIFY(button(QStringLiteral("全部改正")) != nullptr);
+        QVERIFY2(panel->lastMessageText().contains(QStringLiteral("风格，建议改 3 处")), qPrintable(panel->lastMessageText()));
+        QCOMPARE(fake.chatRequests().size(), modelCalls);
+        const int before = engine.editorCommandCalls;
+        button(QStringLiteral("全部改正"))->click();
+        const QStringList expected{QStringLiteral("cells.format"), QStringLiteral("cells.format"), QStringLiteral("cells.fit")};
+        for (int i = 0; i < expected.size(); ++i) {
+            QTRY_COMPARE(engine.editorCommandCalls, before + i + 1);
+            QCOMPARE(engine.lastCommandName, expected[i]);
+            engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已设置。"));
+        }
+        QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:C2"));
+        QTRY_VERIFY(!panel->working());
 
         // A presentation: its own commands; "加一页…" becomes a slide.
         window.selectDocument(QStringLiteral(PROJECT_FIXTURES_DIR "/text-shape.pptx"));
@@ -1512,7 +1529,7 @@ private slots:
         engine.complete(engine.lastId, openoffice::EngineOperation::Open, true, engine.lastPath, openoffice::DocumentKind::Presentation);
         QTRY_COMPARE(window.localAssistant()->documentKind(), QStringLiteral("presentation"));
         panel->expand(); // another document collapses the ball; opened again it offers what fits
-        QTRY_COMPARE(panel->quickContext(), QStringLiteral("读各页、加一页、改标题；改前先给你看"));
+        QTRY_COMPARE(panel->quickContext(), QStringLiteral("加一页、改标题和正文"));
         panel->submitText(QStringLiteral("加一页项目进度：需求已完成、开发进行中"));
         QTRY_VERIFY(button(QStringLiteral("执行")) != nullptr);
         QVERIFY(panel->lastMessageText().contains(QStringLiteral("<b>项目进度</b>")) && panel->lastMessageText().contains(QStringLiteral("<li>开发进行中</li>")));

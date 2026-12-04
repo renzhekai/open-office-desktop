@@ -56,6 +56,7 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
             "- 插图表：chart_add，range 包括表头和类别那一列，例如 A1:C9，不相邻的列用逗号分开，例如 A1:A9,C1:C9；"
             "type 用 column（柱形）、bar（条形）、line（折线）、pie（饼图）；title 写图表标题；\n"
             "- 删除重复的行：cells_removeDuplicates；新建工作表：sheet_add；工作表改名：sheet_rename；改别的工作表时给 sheet（工作表名称）；\n"
+            "- 文字被挡住、列太窄：cells_fit 调整列宽；加边框：cells_format 的 borders 用 true；\n"
             "- 撤销刚才的修改：edit_undo。\n")
             : QStringLiteral(
             "- 先看附带的幻灯片内容（不够时用 slides_read 读）；\n"
@@ -453,6 +454,7 @@ bool LocalAssistant::ask(const QString& text, const QString& documentContext)
     m_rounds = 0;
     m_pendingTool.clear();
     m_writtenThisTurn.clear();
+    m_changedThisTurn = false;
     emit replyStarted();
     send();
     return true;
@@ -544,9 +546,12 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
         if (lostEngine) refresh(); // the engine stopped meanwhile
         return;
     }
-    // The last answer of a turn that wrote into the document: no second copy of what was written.
-    const QString answer = toolCalls.isEmpty() && !m_writtenThisTurn.isEmpty()
+    // The last answer of a turn that wrote into the document: no second copy of what was written;
+    // after a change to a sheet or slides, a sentence or two, not the table again.
+    QString answer = toolCalls.isEmpty() && !m_writtenThisTurn.isEmpty()
         ? withoutEchoedText(content, m_writtenThisTurn) : content;
+    if (toolCalls.isEmpty() && m_changedThisTurn && (m_documentKind == QStringLiteral("spreadsheet") || m_documentKind == QStringLiteral("presentation")))
+        answer = briefRemark(answer);
     QJsonObject message{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), answer}};
     // One call runs at a time, so the history keeps that one (a service wants an answer to
     // every call it sees); past the round limit none runs, so none is kept.
@@ -627,6 +632,7 @@ void LocalAssistant::commandFinished(const AssistantCommand& command, const Comm
     if (command.source != CommandSource::Assistant || m_pendingTool.isEmpty()) return;
     if (outcome.ok && (command.name == QStringLiteral("text.insert") || command.name == QStringLiteral("selection.replace")))
         m_writtenThisTurn << command.arguments.value(QStringLiteral("text")).toString();
+    if (const CommandSpec* spec = findCommand(command.name); outcome.ok && spec && spec->changesDocument) m_changedThisTurn = true;
     const QJsonObject result{{QStringLiteral("ok"), outcome.ok}, {QStringLiteral("code"), outcome.code},
                              {QStringLiteral("message"), outcome.message}, {QStringLiteral("value"), outcome.value}};
     m_history.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("tool")},

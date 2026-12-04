@@ -167,6 +167,7 @@ private:
     QString m_documentKind;
     QString m_pendingTool;
     QStringList m_writtenThisTurn; // texts the model put into the document since the person's message
+    bool m_changedThisTurn = false; // a command changed the document since the person's message
     quint64 m_chatId = 0;
     int m_rounds = 0;
     QString m_downloadStatus;

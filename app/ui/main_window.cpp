@@ -1135,6 +1135,11 @@ void MainWindow::askLocalAi(const QString& text)
                 });
             };
             m_sheetRead = sheet && read.ok ? read.value : QJsonObject();
+            // "美化一下这个表格": the program's own plan, no model needed.
+            if (sheet && read.ok && lookRequest(text) && !namesAFormat(text) && !isQuestion(text)) {
+                offerSheetStyle(read.value);
+                return;
+            }
             // Another worksheet named in the request ("名单工作表里…") is read too and goes along.
             const QStringList others = sheet && read.ok ? sheetsNamedIn(text, read.value) : QStringList();
             if (others.isEmpty()) {
@@ -1249,8 +1254,8 @@ void MainWindow::refreshQuickActions()
     // A spreadsheet or presentation: the assistant changes it with the commands written for it.
     if (m_documentOpened && m_openedKind != DocumentKind::Text) {
         m_assistantBall->setQuickActions(m_openedKind == DocumentKind::Spreadsheet
-                                             ? QStringLiteral("写公式、排序筛选、图表；改前先给你看")
-                                             : QStringLiteral("读各页、加一页、改标题；改前先给你看"), // one line: longer is cut
+                                             ? QStringLiteral("公式、排序筛选、图表、美化")
+                                             : QStringLiteral("加一页、改标题和正文"), // one line, beside the model button
                                          {{QStringLiteral("draft"), QStringLiteral("起草…")}, {QStringLiteral("setup"), QStringLiteral("本地 AI")}});
         return;
     }
@@ -1670,6 +1675,34 @@ void MainWindow::offerDefaultStyle(const QJsonObject& outline, int table, bool a
         }, {{QStringLiteral("table"), number}});
     };
     (*next)();
+}
+
+void MainWindow::offerSheetStyle(const QJsonObject& read)
+{
+    // The look: the one this document already has, else the pack the weights put first for
+    // what the sheet is about (its name and headers) and the person's preferences, without
+    // the exploration draw (the same sheet gets the same look); 不用 packs are left out.
+    const StyleProfile profile = loadStyleProfile();
+    QString words = read.value(QStringLiteral("sheet")).toString();
+    const QJsonArray rows = read.value(QStringLiteral("rows")).toArray();
+    for (const QJsonValue& cell : rows.isEmpty() ? QJsonArray() : rows.first().toArray()) words += QLatin1Char(' ') + cell.toVariant().toString();
+    const QMap<QString, double> scenes = detectScenes(QString(), words);
+    const StylePack* pack = findStylePack(m_documentStyles.value(documentKey()));
+    if (pack && profile.manual.value(pack->id) < 0) pack = nullptr;
+    if (!pack) {
+        double best = -1;
+        for (const ScoredStyle& item : scoreStylePacks(builtinStylePacks(), scenes, stylePreferences(profile, scenes), [] { return 0.0; }))
+            if (profile.manual.value(item.pack->id) >= 0 && item.score > best) {
+                best = item.score;
+                pack = item.pack;
+            }
+    }
+    if (!pack && !builtinStylePacks().isEmpty()) pack = &builtinStylePacks().first();
+    if (!pack) return;
+    m_documentStyles.insert(documentKey(), pack->id);
+    const QList<PlannedEdit> plan = defaultSheetStyle(read, documentStyle(*pack));
+    showPlan(QStringLiteral("美化表格"), QStringLiteral("表格里还没有内容，没有可以美化的地方。"), plan,
+             QStringLiteral("按“%1”风格，建议改 %2 处。可以逐条改，也可以全部改正；改完都能撤销。").arg(pack->name).arg(plan.size()));
 }
 
 void MainWindow::updateModelList()
@@ -2129,8 +2162,7 @@ void MainWindow::handleProposedCommand(const AssistantCommand& proposed)
         const QString request = m_localAi->lastRequest();
         const char* key = command.name == QStringLiteral("cells.sort") ? "by" : command.name == QStringLiteral("cells.filter") ? "column" : nullptr;
         if (key) {
-            QStringList values;
-            for (const QJsonValue& value : command.arguments.value(QStringLiteral("values")).toArray()) values << value.toVariant().toString();
+            const QStringList values = filterValues(command.arguments);
             const QString chosen = command.arguments.value(QLatin1String(key)).toString();
             const QString meant = sheetColumnFor(request, m_sheetRead, chosen, values);
             if (meant != chosen) command.arguments.insert(QLatin1String(key), meant);

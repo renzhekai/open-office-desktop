@@ -207,6 +207,22 @@ def sheet_tools(mcp, value, step, work):
     read, _ = value("sheet.read", {"range": "B3"})
     step("cells.set refuses a wrong formula and writes nothing", error and content.get("code") == "bad_formula"
          and (read or {}).get("rows") in ([[""]], [[]]), message=content.get("message"))
+    # Borders on every side of every cell (one call: the editor replaces a cell's whole border).
+    done, content = value("cells.format", {"range": "A1:D9", "borders": True, "borderColor": "#BFBFBF", "sheet": "销售明细"})
+    read, _ = value("sheet.read", {"sheet": "销售明细", "range": "A1:D9"})
+    styles = (read or {}).get("styles", {})
+    step("cells.format borders on all sides", done is not None and all(styles.get(c, {}).get("border") for c in ("A1", "B5", "D9")),
+         message=content.get("message"), styles={c: styles.get(c) for c in ("A1", "B5", "D9")})
+    # Widths to fit; one far too long is held at 50 and wraps.
+    value("cells.set", {"sheet": "销售明细", "start": "F1", "rows": [["华东地区第一季度销售情况说明"], ["短"]]})
+    value("cells.set", {"sheet": "销售明细", "start": "G1", "rows": [["这一列的文字非常非常长，长到放在一行里会把整张表撑得很宽，所以列宽要有上限，超出的部分自动换行显示才看得清楚"]]})
+    before, _ = value("sheet.read", {"sheet": "销售明细", "range": "F1:G2"})
+    done, content = value("cells.fit", {"sheet": "销售明细", "range": "F1:G2"})
+    after, _ = value("sheet.read", {"sheet": "销售明细", "range": "F1:G2"})
+    wide = (after or {}).get("widths", {})
+    step("cells.fit widens to fit, caps a very long column", done is not None and wide.get("F", 0) > (before or {}).get("widths", {}).get("F", 0) + 4
+         and 40 <= wide.get("G", 0) <= 51 and done.get("capped") == ["G"], message=content.get("message"),
+         before=(before or {}).get("widths"), after=wide)
     done, content = value("sheet.rename", {"sheet": "汇总", "name": "区域汇总"})
     read, _ = value("sheet.read")
     step("sheet.rename", done is not None and "区域汇总" in (read or {}).get("sheets", []), message=content.get("message"))

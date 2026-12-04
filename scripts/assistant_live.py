@@ -20,7 +20,7 @@ Document checks: {"check": "paragraph", "paragraph": 1 | -1, or "contains"/"star
 Expectations: ok (true/false), code, saidIncludes (text in what the assistant said),
 buttonsInclude (button titles), valueIncludes (text in the JSON of the tool's value).
 Spreadsheets: {"check": "sheetCell", "cell": "C2", "equals": "...", "formulaHas": [...], "sheet": "..."},
-{"check": "sheetStyle", "cell": "A1", "bold": true, "filled": true} and {"check": "sheetInfo",
+{"check": "sheetStyle", "cell": "A1", "bold": true, "filled": true, "border": true, "minWidth": 10} and {"check": "sheetInfo",
 "sheetsHave": [...], "charts": 1 (at least), "hiddenRows": 5, "noFilter": true}.
 A step may also be {"check": "cell", "table": 1, "row": 2, "column": 3, "equals": "..."} or
 {"check": "unchangedExcept", "table": 1, "cells": ["R2C3"]} (compares with the table as it was
@@ -282,6 +282,12 @@ def run_document_check(mcp, step, entry, before):
                 problems.append(f"{step['cell']} is not bold")
             if step.get("filled") and not style.get("fill"):
                 problems.append(f"{step['cell']} has no fill")
+            if step.get("border") and not style.get("border"):
+                problems.append(f"{step['cell']} has no border on every side")
+            if "minWidth" in step:
+                width = read.get("widths", {}).get("".join(ch for ch in step["cell"].upper() if ch.isalpha()), 0)
+                if width < step["minWidth"]:
+                    problems.append(f"{step['cell']} column is {width} wide, expected at least {step['minWidth']}")
     elif step["check"] == "sheetInfo":
         # The workbook as a whole: its sheets, the charts and the filter of one sheet.
         content, error = mcp.call("sheet.read", {"range": "A1", **({"sheet": step["sheet"]} if "sheet" in step else {})})
