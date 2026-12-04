@@ -7,6 +7,7 @@
 #include "ui/mcp_server.h"
 #include "ui/relocation.h"
 #include "ui/spring_physics.h"
+#include "ui/motion_widgets.h"
 #include "ui/style_profile_dialog.h"
 
 #include "assistant/model_catalog.h"
@@ -37,6 +38,9 @@
 #include <QUuid>
 #include <QStackedWidget>
 #include <QTimer>
+#include <QToolBar>
+#include <QListWidget>
+#include <QCheckBox>
 #include <QtTest>
 #include <cmath>
 
@@ -404,6 +408,53 @@ private slots:
         spring.animateTo(QPointF(-5, 0));
         QCOMPARE(spring.value(), QPointF(-5, 0));
         QVERIFY(!spring.isActive());
+    }
+
+    // The current page's background is one shape that slides between entries
+    // (top bar, side rail, settings pages); the dark switch is still a check box.
+    void selectionHighlightsFollowTheCurrentPage()
+    {
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* toolbar = window.findChild<QToolBar*>(QStringLiteral("mainToolBar"));
+        QVERIFY(toolbar);
+        auto* home = toolbar->widgetForAction(window.findChild<QAction*>(QStringLiteral("homeAction")));
+        auto* railHome = window.findChild<QPushButton*>(QStringLiteral("homeNavButton"));
+        const auto highlights = window.findChildren<openoffice::SlidingHighlight*>();
+        QCOMPARE(highlights.size(), 2);
+        for (auto* highlight : highlights) {
+            QVERIFY(highlight->trackedWidget() == home || highlight->trackedWidget() == railHome);
+            QVERIFY(highlight->testAttribute(Qt::WA_TransparentForMouseEvents)); // never takes a click
+            const QWidget* target = highlight->trackedWidget();
+            QCOMPARE(highlight->highlightRect().toRect(),
+                     QRect(target->mapTo(highlight->parentWidget(), QPoint(0, 0)), target->size()));
+        }
+
+        auto* dialog = window.openAiSettings();
+        auto* list = dialog->findChild<QListWidget*>(QStringLiteral("settingsNav"));
+        auto* listHighlight = list->findChild<openoffice::ListHighlight*>();
+        QVERIFY(listHighlight);
+        dialog->showPage(2);
+        QCOMPARE(listHighlight->highlightRect().toRect(), list->visualItemRect(list->item(2)).adjusted(0, 1, 0, -1));
+
+        auto* dark = qobject_cast<openoffice::LiquidSwitch*>(dialog->findChild<QCheckBox*>(QStringLiteral("settingsDark")));
+        QVERIFY(dark);
+        dialog->showPage(0);
+        QVERIFY(!dark->isChecked());
+        QTest::mouseClick(dark, Qt::LeftButton, {}, QPoint(10, dark->height() / 2));
+        QVERIFY(dark->isChecked());
+        QCOMPARE(dark->knobPosition(), 1.0);
+        QVERIFY(window.darkTheme()); // the window follows
+        // Dragged back past the middle and let go: off.
+        QTest::mousePress(dark, Qt::LeftButton, {}, QPoint(30, dark->height() / 2));
+        QTest::mouseMove(dark, QPoint(4, dark->height() / 2));
+        QTest::mouseRelease(dark, Qt::LeftButton, {}, QPoint(4, dark->height() / 2));
+        QVERIFY(!dark->isChecked());
+        QCOMPARE(dark->knobPosition(), 0.0);
+        QVERIFY(!window.darkTheme());
+        dialog->close();
     }
 
     void theModelListSwitchesAndAsksOnceBeforeCloud()

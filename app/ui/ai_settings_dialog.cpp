@@ -3,6 +3,7 @@
 #include "assistant/engine_client.h"
 #include "assistant/local_assistant.h"
 #include "assistant/style_profile.h"
+#include "ui/motion_widgets.h"
 #include "ui/style_profile_dialog.h"
 #include "ui/theme_tokens.h"
 
@@ -68,6 +69,7 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
     m_nav->setFrameShape(QFrame::NoFrame);
     m_nav->addItems({QStringLiteral("常规与外观"), QStringLiteral("本机模型"), QStringLiteral("云端模型"),
                      QStringLiteral("Ollama"), QStringLiteral("排版风格档案")});
+    m_navHighlight = new ListHighlight(m_nav); // the current page's background slides to it
     outer->addWidget(m_nav);
     auto* right = new QVBoxLayout;
     right->setContentsMargins(26, 22, 26, 18);
@@ -99,7 +101,7 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
                                            "在助手输入框旁的模型列表里可以随时切换。"),
                             "aiSettingsIntro", this));
     general->addWidget(text(QStringLiteral("外观"), "aiSettingsHeading", this));
-    m_dark = new QCheckBox(QStringLiteral("深色外观（编辑器页面一起变暗）"), this);
+    m_dark = new LiquidSwitch(QStringLiteral("深色外观（编辑器页面一起变暗）"), this);
     m_dark->setObjectName(QStringLiteral("settingsDark"));
     connect(m_dark, &QCheckBox::toggled, this, [this](bool checked) {
         if (checked != m_isDark) emit darkRequested(checked);
@@ -198,6 +200,8 @@ void AiSettingsDialog::setDark(bool dark)
         m_dark->setChecked(dark);
     }
     const ThemeTokens& t = themeTokens(dark);
+    if (auto* toggle = dynamic_cast<LiquidSwitch*>(m_dark)) toggle->setDark(dark);
+    if (m_navHighlight) m_navHighlight->setColor(t.surface2);
     QString sheet = QStringLiteral(R"(
         QDialog#aiSettingsDialog { background: @surface0; }
         QWidget { font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 13px; color: @ink; }
@@ -205,7 +209,7 @@ void AiSettingsDialog::setDark(bool dark)
         QListWidget#settingsNav { background: @surface1; border: none; padding: 14px 8px; outline: none; }
         QListWidget#settingsNav::item { padding: 9px 12px; border-radius: 8px; color: @secondary; margin: 1px 0; }
         QListWidget#settingsNav::item:hover { background: @surface3; color: @ink; }
-        QListWidget#settingsNav::item:selected { background: @surface2; color: @ink; }
+        QListWidget#settingsNav::item:selected { background: transparent; color: @ink; }
         QLabel { background: transparent; }
         QLabel#settingsPageTitle { font-size: 20px; font-weight: @semibold; margin-bottom: 4px; }
         QLabel#aiSettingsHeading { font-weight: @semibold; margin-top: 8px; }

@@ -11,6 +11,7 @@
 #include "ui/assistant_art.h"
 #include "ui/assistant_ball.h"
 #include "ui/home_widgets.h"
+#include "ui/motion_widgets.h"
 #include "ui/theme_tokens.h"
 
 #include <QAction>
@@ -480,6 +481,10 @@ void MainWindow::buildActions()
     toolbar->addWidget(settingsButton);
     m_assistantAction->setText(QStringLiteral("AI 助手"));
     m_openDocumentAction->setVisible(true); // still the window's action (selection, then open)
+    // Which page is showing: one background that slides between 首页 and the document's pill.
+    m_topBar = toolbar;
+    m_topHighlight = new SlidingHighlight(toolbar);
+    m_topHighlight->setRadius(6);
 }
 
 void MainWindow::updateTopBar()
@@ -491,6 +496,12 @@ void MainWindow::updateTopBar()
     m_undoAction->setEnabled(m_documentOpened && !m_pendingRequestId);
     m_redoAction->setEnabled(m_documentOpened && !m_pendingRequestId);
     m_themeAction->setIcon(lineIcon(m_darkTheme ? Glyph::Moon : Glyph::Theme, QColor(m_darkTheme ? "#A1A9B8" : "#586274"), 18));
+    if (m_topHighlight && m_topBar) {
+        const bool editing = m_workspace && m_workspace->currentWidget() == m_editorPage;
+        QWidget* pill = m_topBar->widgetForAction(m_editorPageAction);
+        QWidget* home = m_topBar->widgetForAction(m_homeAction);
+        m_topHighlight->track(editing && pill && m_editorPageAction->isVisible() ? pill : home);
+    }
 }
 
 void MainWindow::buildInterface()
@@ -545,6 +556,10 @@ void MainWindow::buildInterface()
     localNote->setContentsMargins(10, 4, 0, 0);
     sideLayout->addWidget(localNote);
     m_railWideOnly << localNote;
+    m_railHighlight = new SlidingHighlight(sidebar); // slides to the current page's entry
+    m_railHighlight->setRadius(8);
+    for (QPushButton* button : m_railButtons)
+        if (button->property("navActive").toBool()) m_railHighlight->track(button, false);
     horizontal->addWidget(sidebar);
 
     m_workspace = new QStackedWidget(central);
@@ -698,6 +713,7 @@ void MainWindow::buildInterface()
                                                  || (name == QStringLiteral("editorNavButton") && editing));
             button->style()->unpolish(button);
             button->style()->polish(button);
+            if (button->property("navActive").toBool() && m_railHighlight) m_railHighlight->track(button);
         }
         if (!m_railChosen) setRailCollapsed(editing, true);
         if (!editing) refreshRecentDocuments();
@@ -2919,6 +2935,8 @@ void MainWindow::applyTheme()
     // never pure black; dark text a little lighter in weight.
     const ThemeTokens& t = themeTokens(m_darkTheme);
     const auto c = [](const QColor& colour) { return cssColor(colour); };
+    if (m_topHighlight) m_topHighlight->setColor(t.surface2);
+    if (m_railHighlight) m_railHighlight->setColor(t.surface2);
     QString sheet = QStringLiteral(R"(
         QMainWindow, QWidget#applicationSurface, QWidget#homeContent, QWidget#editorHostPage { background: @surface0; color: @ink; }
         QWidget { font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 13px; color: @ink; }
@@ -2954,7 +2972,7 @@ void MainWindow::applyTheme()
         QPushButton[railCollapsed="true"] { text-align: center; padding: 8px 0px; }
         QPushButton#homeNavButton:hover, QPushButton#localFilesNavButton:hover, QPushButton#editorNavButton:hover,
         QPushButton#aiSettingsNavButton:hover, QPushButton#railToggleButton:hover { background: @surface3; color: @ink; }
-        QPushButton#homeNavButton[navActive="true"], QPushButton#editorNavButton[navActive="true"] { background: @surface2; color: @ink; }
+        QPushButton#homeNavButton[navActive="true"], QPushButton#editorNavButton[navActive="true"] { background: transparent; color: @ink; }
         QPushButton#editorNavButton:disabled { color: @muted; background: transparent; }
         QPushButton#aiStatusPill { background: @surface2; color: @secondary; border-radius: 14px; padding: 6px 14px; font-size: 12px; font-weight: @regular; }
         QPushButton#aiStatusPill:hover { background: @surface3; color: @ink; }

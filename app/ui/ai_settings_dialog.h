@@ -14,6 +14,8 @@ class QVBoxLayout;
 
 namespace openoffice {
 
+class ListHighlight;
+
 class EngineClient;
 class LocalAssistant;
 
@@ -63,6 +65,7 @@ private:
     QCheckBox* m_ollama = nullptr;
     QLabel* m_styleSummary = nullptr;
     QListWidget* m_nav = nullptr;
+    ListHighlight* m_navHighlight = nullptr;
     QStackedWidget* m_pages = nullptr;
     QCheckBox* m_dark = nullptr;
     bool m_isDark = false;

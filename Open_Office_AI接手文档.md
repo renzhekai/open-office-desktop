@@ -1408,6 +1408,10 @@ python -B scripts/verify_full_source_docx_sample.py
     - **测试：** `native_ui_test` 新增 `springsSettleWithoutRunningAway`（各弹簧都停在目标上、过阻尼不越过目标、欠阻尼有回弹、卡顿一秒也不发散）和 `springAnimatorReachesItsTarget`。云端用 Linux 的 Qt 6.4.2 编译（只为验证：把 6.5 版本要求和两处 `QFont::setFeature` 在临时副本里去掉，仓库代码没改）：engine_contract 21/21，native_ui 50/53，assistant 55/57；失败的 5 项（云端模型 Key 加密 DPAPI、迁移快捷方式）只在 Windows 上能过，改动前也一样失败。**还没在用户本机用 `build_full_source_host.cmd` 完整编译、没截图看过**，动效需要用户实机点一点。
     - **未做：** 第 2–5 步。本机 Remote Control 12-04 连续 3 次启动失败（系统没给原因），所以这步在云端做。
 
+81. **补完新版前端（二）：滑动的选中底色和液态开关（2026-12-04，Claude Code，云端）：**
+    - **改动：** 新文件 `app/ui/motion_widgets.{h,cpp}`。`SlidingHighlight`：一块按 760/32 弹簧滑动的选中底色，放在按钮容器里、压在按钮下面、不接点击；顶栏在首页时垫在“首页”下，编辑时滑到当前文档那颗胶囊下（以前顶栏没有选中样式）；侧栏“开始/编辑器”的选中底色也改由它画（`navActive` 属性照旧设置，只是样式表里的底色改成透明）。`ListHighlight`：设置中心左侧分页的选中底色，画在列表视口上、文字下面（样式表 `::item:selected` 底色改成透明）。`LiquidSwitch`（仍是 `QCheckBox`，objectName `settingsDark` 不变）：深色外观开关，点一下滑过去，也能按住旋钮拖，松手停在离得近的一边；移动时旋钮略微拉长，按住时变宽一点；用 `checkStateSet`/`nextCheckState` 跟随状态，所以窗口那边切了深色（信号被挡住时）开关也会对上。
+    - **测试：** 新增 `selectionHighlightsFollowTheCurrentPage`（两块底色都对准当前页的按钮且不接点击；设置第 3 页时底色对准第 3 行；点开关→勾上、窗口变深色；拖回去松手→关、窗口变浅色）。云端 Linux Qt 6.4.2：engine_contract 21/21，native_ui 51/54，assistant 55/57，失败的仍是那 5 项只能在 Windows 上过的。offscreen 截了浅色/深色的首页和设置中心看过（底色位置、开关颜色正确）。**没在本机完整编译**；滑动的过程截图看不出来，需要用户实机点一点。
+
 ## 附录 A：requirements.md 完整原文
 
 以下代码块内容按原始字节嵌入，不加行号，不修改标点、编码或换行。

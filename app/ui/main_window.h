@@ -22,12 +22,14 @@ class QLabel;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
+class QToolBar;
 class QToolButton;
 class QVBoxLayout;
 
 namespace openoffice {
 
 class AssistantBall;
+class SlidingHighlight;
 class CreateCard;
 class AiSettingsDialog;
 class LocalAssistant;
@@ -168,6 +170,9 @@ private:
     QAction* m_redoAction = nullptr;
     QAction* m_settingsAction = nullptr;
     QToolButton* m_brandButton = nullptr;
+    QToolBar* m_topBar = nullptr;
+    SlidingHighlight* m_topHighlight = nullptr;   // under 首页 or the document's pill
+    SlidingHighlight* m_railHighlight = nullptr;  // under the side rail's current page
     void updateTopBar();
 
     OfficeEngine* m_engine;
