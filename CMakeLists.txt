@@ -101,6 +101,9 @@ add_library(office_ui STATIC app/ui/main_window.h app/ui/main_window.cpp
     app/ui/mcp_server.h app/ui/mcp_server.cpp)
 target_include_directories(office_ui PUBLIC app)
 target_link_libraries(office_ui PUBLIC office_engine office_assistant Qt6::Widgets)
+if(WIN32)
+    target_link_libraries(office_ui PRIVATE dwmapi) # the top bar in the title bar: the frame follows the theme
+endif()
 
 add_executable(OpenOffice WIN32 app/main.cpp)
 target_link_libraries(OpenOffice PRIVATE office_ui)

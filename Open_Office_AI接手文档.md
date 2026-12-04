@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新：2026-12-04（本机时间），更新者：Claude Code（Opus 5.5），第 79 条  
+最后更新：2026-12-04（本机时间），更新者：Antigravity（监督员）＋ codex-cli（gpt-6.2-astra / high），第 80 条  
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -1400,7 +1400,19 @@ python -B scripts/verify_full_source_docx_sample.py
     - **第三步（`30ac4a5`）助手：** 同一个助手窗口可以“停靠”到右侧（主窗口让出 400 像素，编辑器变窄而不被挡住；面板整高：顶部小球、“AI 助手”和“浮出”，中间对话，快捷操作，底部输入框；点别处不收起；选择记在设置 `ui/assistantDocked`），也可以“浮出”回悬浮球；悬浮面板上多了“停靠”。等回答第一个字时，三颗彩色小点依次跳动（落地压扁、起跳拉长，相隔 0.15 秒）和“正在思考 · 3.4 秒”（等宽数字），不编造思考内容；减弱动效时不动。
     - **第四步（`ba1105e`）设置中心：** 设置窗口改成左侧分页：常规与外观（新加深色外观开关，和窗口同步；引擎；软件位置和迁移）、本机模型、云端模型、Ollama、排版风格档案；跟随浅色/深色；面向用户的文字去掉了 DPAPI 这类底层词。
     - **测试和检查：** 每步都跑界面测试（offscreen，51 项全过）；完整构建 `live-44` CTest 129 项全过。新增 MCP 测试工具 `test.screenshot`（把窗口、助手、打开的对话框存成图片，可先切外观、切页面、触发动作）和 `test.dock`，每步的浅色/深色、首页、编辑页、停靠面板、思考动效、设置中心都实际截图看过（停靠面板挡住的区域、编辑器让位、等待时的小点和计秒、答案“《资治通鉴》是司马光写的”）。合并说明里的残留文字扫描：`app/ui` 0 处。真实编辑器回归：开发目录上 verify_office_kinds 46 步全过（kinds-dev-front1）；本机 1.7B 6 个场景全过（命令探测、坏表格插入、起草活动方案、美化表格、排序、加一页，front-17-1）。
-    - **还没合的（以后按需要做）：** 无边框一体化标题栏；原型里的流式文字逐字模糊渐入、弹簧物理（拖动 1:1 跟手、松手 1200/80）、果冻按压、滑动高亮胶囊；首页级联入场动画；编辑区里的“创作手感”（ONLYOFFICE 正文是 CEF 里的 canvas，原型的 DOM 脚本不能直接用，合并说明第 2.2 节）。
+    - **还没合的（以后按需要做）：** 原型里的流式文字逐字模糊渐入、弹簧物理（拖动 1:1 跟手、松手 1200/80、点赞勾选 380/18）、果冻按压、滑动高亮胶囊、复制勾选 2.5s 自动淡出、首页级联入场动画；编辑区里的“创作手感”（ONLYOFFICE 正文是 CEF 里的 canvas，原型的 DOM 脚本不能直接用，合并说明第 2.2 节）。（无边框/一体化标题栏已于第 80 条完成。）
+80. **确立监督员＋`codex-cli` 分工模式，完成 Windows 42px 一体化标题栏收尾（2026-12-04，Antigravity 监督审查，`codex-cli` `gpt-6.2-astra` / `high` 执行）：**
+    - **用户要求与协作规范：** 用户确立新协作机制——Antigravity 始终只任监督员（负责项目规划、需求梳理、视觉/美化/Bug 修复建议、审查代码 diff 与截图、维护交接文档），具体编程与执行任务统一交给 `codex-cli`（当前使用 `gpt-6.2-astra` 模型、`high` 思考强度），遇到模型不可用或环境阻塞时监督员绝不代工、直接向用户汇报；并确认按监督方案收尾工作区未提交的一体化标题栏改动。
+    - **改动文件：** `CMakeLists.txt`（Windows 链接 `dwmapi`）、`app/ui/main_window.h`、`app/ui/main_window.cpp`；同步清理了 `app/ui/mcp_server.cpp` 中的临时 safeArea/布局诊断字段（恢复至仓库基线 0 差异）。
+    - **核心实现与三轮监督把关：**
+      - **高度与层级：** 新增固定 42 逻辑像素的 `QWidget#integratedTitleBar`（`setMenuWidget(header)`），内放 `QToolBar#mainToolBar` 与右侧独立避让容器 `m_captionSpace`，将顶栏从基线 53px 收紧至精确 42 逻辑像素（150% DPI 实测 63 物理像素）；设置 `Qt::AA_DontCreateNativeWidgetSiblings` 与 `m_editorPage->setAttribute(Qt::WA_DontCreateNativeAncestors)`，避免嵌入 CEF 原生子窗口遮挡 Qt 分层标题三键。
+      - **拖动、双击最大化与缩放命中：** 移除按下即调 `startSystemMove()` 的草稿逻辑，改为 `MainWindow::nativeEvent` 处理 `WM_NCHITTEST`：普通窗口顶部/左右 5px 保留给系统缩放（`HTTOP`/`HTTOPLEFT`/`HTTOPRIGHT`/`HTLEFT`/`HTRIGHT`），右侧三键命中区（含最大化显示器溢出 `overhang`，本机实测 3 物理像素）交还 Qt/Windows，按钮区沿控件父链判定 `QAbstractButton` 返回 `HTCLIENT`，其余空白区（含设了 `WA_TransparentForMouseEvents` 的中间 `spacer`）返回 `HTCAPTION`，原生支持拖动、双击最大化/还原与拖顶贴靠。
+      - **浅/深色跟随与去重：** `applyTitleBar()` 对 `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` 按句柄和主题去重并移出高频 `resizeEvent`；监听 `DevicePixelRatioChange` / `WindowStateChange` / `ScreenChangeInternal` 更新三键避让宽度；浅/深色通过 `QGuiApplication::styleHints()->setColorScheme(...)` 驱动原生三键颜色（浅色黑键、深色白键）。
+      - **消除焦点蓝框：** 首轮截图发现点击主题按钮后右上角留蓝框，二轮改为 `Qt::TabFocus` 后蓝框转移至启动首焦点 `Open Office` 品牌按钮，三轮统一改为顶栏全部 `QToolButton` 使用 `Qt::NoFocus`，启动首帧与点击切换深/浅色均彻底无蓝框（首页/侧栏/编辑区键盘焦点不受影响）。
+    - **验证与已知限制：**
+      - **真机整窗截图（`build/wasm-source/tmp/titlebar-check/`）：** `startup-home-v3.png`、`light-home-v3.png`、`dark-home-v3.png`、`light-editor-docked.png`、`dark-editor.png`（配合 `light-editor-renderer.png`、`light-editor-docked-qt-assistant.png`）全部经监督员目视复核：顶栏精确 42px、浅/深色三键清晰对齐、零蓝框、无裁切；最大化三键边界实测 `[HTCAPTION(2), HTCLIENT(1), HTCLIENT(1)]`。
+      - **构建与 CTest（`build/full-source/host-evidence/titlebar-3/`）：** 编译通过，最新 `OpenOffice.exe`（SHA-256 `A2AA9E4C…2ED37AD`）已同步到 `build/full-source-run-dev/OpenOffice.exe`；`app/ui/` 残留展示文案扫描 **0 命中**，`git diff --check` 通过。初跑 `workspace-write` 沙盒下因禁止写 `HKCU\Software` 报 1 项迁移测试 `WinError 5`，经用户授权非受限模式复跑 `ctest --test-dir build/full-source-host`：**129/129 全过**（`engine_contract` 21/21、`native_ui` 51/51 含 `relocationHelperMovesTheFolderShortcutsAndUninstallEntry`、`assistant` 57/57）。真实桌面连续拖动与三键实点待用户在交互桌面亲手复核。
+    - **暂不出新版本：** 继续按用户 12-01 出版节奏，待后续批次完成后再统一装配出安装包。
 
 ## 附录 A：requirements.md 完整原文
 

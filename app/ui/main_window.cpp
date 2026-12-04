@@ -35,6 +35,8 @@
 #include <QRandomGenerator>
 #include <QKeySequence>
 #include <QLabel>
+#include <QAbstractButton>
+#include <QGuiApplication>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -52,6 +54,18 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWindow>
+#include <QStyleHints>
+#include <QtMath>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+#include <windowsx.h>
+#endif
 
 namespace openoffice {
 namespace {
@@ -271,6 +285,26 @@ MainWindow::MainWindow(OfficeEngine* engine, QWidget* parent)
 {
     setObjectName(QStringLiteral("openOfficeMainWindow"));
     setWindowTitle(QStringLiteral("Open Office"));
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    // The top bar is the title bar (Qt 6.9+): content reaches up under the caption buttons.
+    // OPEN_OFFICE_CLASSIC_TITLE keeps the system's own title bar (and is what tests use: the
+    // offscreen platform has no title bar).
+    m_integratedTitle = !qEnvironmentVariableIsSet("OPEN_OFFICE_CLASSIC_TITLE")
+        && QGuiApplication::platformName() == QStringLiteral("windows");
+    if (m_integratedTitle) {
+        // CEF needs a native editor subtree. Keep unrelated siblings (especially the
+        // header) in the backing store so they cannot cover Qt's layered caption HWND.
+        QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
+        // Qt draws this title bar itself: without the title and system-menu hints it leaves out
+        // the title text and the icon (the bar shows the document) and keeps the three buttons.
+        Qt::WindowFlags flags = windowFlags();
+        flags &= ~(Qt::WindowTitleHint | Qt::WindowSystemMenuHint);
+        flags |= Qt::CustomizeWindowHint | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint
+            | Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint;
+        setWindowFlags(flags);
+        setAttribute(Qt::WA_LayoutOnEntireRect, true);
+    }
+#endif
     setWindowIcon(lineIcon(Glyph::Document));
     setMinimumSize(960, 640);
     resize(1280, 800);
@@ -430,9 +464,33 @@ void MainWindow::buildActions()
     appMenu->addActions({railAction, m_assistantAction, m_themeAction, m_settingsAction, aboutAction});
     appMenu->addSeparator();
     appMenu->addAction(quitAction);
-    menuBar()->hide();
-
-    auto* toolbar = addToolBar(QStringLiteral("常用操作"));
+    auto* toolbar = new QToolBar(QStringLiteral("常用操作"), this);
+    m_topBar = toolbar;
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    if (m_integratedTitle) {
+        // Keep the caption reservation outside the toolbar's overflow layout.
+        auto* header = new QWidget(this);
+        header->setObjectName(QStringLiteral("integratedTitleBar"));
+        constexpr int titleHeight = 42;
+        header->setFixedHeight(titleHeight);
+        toolbar->setFixedHeight(titleHeight);
+        auto* row = new QHBoxLayout(header);
+        row->setContentsMargins(8, 0, 0, 0);
+        row->setSpacing(0);
+        row->addWidget(toolbar, 1);
+        m_captionSpace = new QWidget(header);
+        row->addWidget(m_captionSpace);
+        setMenuWidget(header);
+        for (QWidget* part : {static_cast<QWidget*>(this), header, static_cast<QWidget*>(toolbar)}) {
+            part->setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
+            part->setAttribute(Qt::WA_LayoutOnEntireRect);
+        }
+    } else
+#endif
+    {
+        menuBar()->hide();
+        addToolBar(toolbar);
+    }
     toolbar->setObjectName(QStringLiteral("mainToolBar"));
     toolbar->setMovable(false);
     toolbar->setFloatable(false);
@@ -446,7 +504,6 @@ void MainWindow::buildActions()
     m_brandButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_brandButton->setPopupMode(QToolButton::InstantPopup);
     m_brandButton->setMenu(appMenu);
-    m_brandButton->setFocusPolicy(Qt::NoFocus);
     toolbar->addWidget(m_brandButton);
     toolbar->addSeparator();
     m_homeAction->setText(QStringLiteral("首页"));
@@ -467,6 +524,7 @@ void MainWindow::buildActions()
         m_documentBarActions << toolbar->addWidget(button);
     }
     auto* spacer = new QWidget(toolbar);
+    spacer->setAttribute(Qt::WA_TransparentForMouseEvents);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolbar->addWidget(spacer);
     auto* themeButton = new QToolButton(toolbar);
@@ -478,8 +536,111 @@ void MainWindow::buildActions()
     settingsButton->setDefaultAction(m_settingsAction);
     settingsButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
     toolbar->addWidget(settingsButton);
+    for (QToolButton* button : toolbar->findChildren<QToolButton*>())
+        button->setFocusPolicy(Qt::NoFocus);
     m_assistantAction->setText(QStringLiteral("AI 助手"));
     m_openDocumentAction->setVisible(true); // still the window's action (selection, then open)
+}
+
+void MainWindow::applyTitleBar()
+{
+#ifdef Q_OS_WIN
+    if (!m_integratedTitle || !windowHandle()) return;
+    // QWidget puts the title and system-menu hints back for a window with minimize and maximize
+    // buttons; on the native window they can go, and Qt then draws only the three buttons.
+    QWindow* handle = windowHandle();
+    const Qt::WindowFlags titleHints = Qt::WindowTitleHint | Qt::WindowSystemMenuHint;
+    if (handle->flags() & titleHints) handle->setFlags(handle->flags() & ~titleHints);
+    const auto window = reinterpret_cast<HWND>(winId());
+    // Windows itself still sees a captioned window with a system menu: the minimize animation,
+    // Alt+Space, the taskbar's menu and the caption buttons' size keep working.
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    if ((style & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU)) {
+        SetWindowLongPtrW(window, GWL_STYLE, style | WS_CAPTION | WS_SYSMENU);
+        SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (m_frameHandle != winId() || m_frameDark != m_darkTheme) {
+        m_frameHandle = winId();
+        m_frameDark = m_darkTheme;
+        const BOOL dark = m_darkTheme; // the window's thin frame follows the theme
+        DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+    }
+    updateCaptionSpace();
+#endif
+}
+
+void MainWindow::updateCaptionSpace()
+{
+#ifdef Q_OS_WIN
+    if (!m_captionSpace || !internalWinId()) return;
+    const auto hwnd = reinterpret_cast<HWND>(internalWinId());
+    const UINT dpi = GetDpiForWindow(hwnd);
+    const int frame = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    // Qt's layered Windows title bar uses three buttons, each 1.5 caption heights wide.
+    m_captionHeightPx = GetSystemMetricsForDpi(SM_CYCAPTION, dpi) + frame;
+    const int captionWidthPx = 3 * (m_captionHeightPx * 3 / 2);
+    int overhang = 0;
+    if (IsZoomed(hwnd)) {
+        // A maximized client can extend past the monitor work area by a resize border.
+        RECT client{};
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        if (GetClientRect(hwnd, &client) && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            POINT right{client.right, 0};
+            if (ClientToScreen(hwnd, &right)) overhang = qMax(0L, right.x - monitor.rcWork.right);
+        }
+    }
+    m_captionHitWidthPx = isFullScreen() ? 0 : captionWidthPx + overhang;
+    const int width = m_captionHitWidthPx ? qCeil(m_captionHitWidthPx / devicePixelRatioF()) + 6 : 0;
+    if (m_captionSpace->width() != width || m_captionSpace->minimumWidth() != width)
+        m_captionSpace->setFixedWidth(width);
+#endif
+}
+
+#ifdef Q_OS_WIN
+bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* result)
+{
+    const auto* msg = static_cast<MSG*>(message);
+    if (m_integratedTitle && m_topBar && msg->message == WM_NCHITTEST && !isFullScreen()) {
+        POINT point{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
+        RECT client{};
+        GetClientRect(msg->hwnd, &client);
+        ScreenToClient(msg->hwnd, &point);
+        if (PtInRect(&client, point)) {
+            const qreal scale = devicePixelRatioF();
+            const QPoint pos(qFloor(point.x / scale), qFloor(point.y / scale));
+            if (pos.y() < m_topBar->height()) {
+                const int edge = IsZoomed(msg->hwnd) ? 0 : qCeil(5 * scale);
+                const bool left = point.x < edge, right = point.x >= client.right - edge;
+                if (point.y < edge) *result = left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
+                else if (left || right) *result = left ? HTLEFT : HTRIGHT;
+                else if (point.x >= client.right - m_captionHitWidthPx && point.y < m_captionHeightPx)
+                    return false; // Qt handles its own caption buttons, including restore.
+                else {
+                    *result = HTCAPTION;
+                    for (QWidget* child = childAt(pos); child && child != m_topBar && child != this; child = child->parentWidget()) {
+                        if (qobject_cast<QAbstractButton*>(child)) {
+                            *result = HTCLIENT;
+                            break;
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+    }
+    return QMainWindow::nativeEvent(type, message, result);
+}
+#endif
+
+bool MainWindow::event(QEvent* e)
+{
+    const bool handled = QMainWindow::event(e);
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    if (m_integratedTitle && (e->type() == QEvent::DevicePixelRatioChange || e->type() == QEvent::WindowStateChange
+                             || e->type() == QEvent::ScreenChangeInternal))
+        updateCaptionSpace();
+#endif
+    return handled;
 }
 
 void MainWindow::updateTopBar()
@@ -666,6 +827,8 @@ void MainWindow::buildInterface()
     m_workspace->addWidget(m_homePage);
 
     m_editorPage = new QWidget(m_workspace);
+    // Keep the embedded editor's native HWND subtree below the shared title bar.
+    if (m_integratedTitle) m_editorPage->setAttribute(Qt::WA_DontCreateNativeAncestors);
     m_editorPage->setObjectName(QStringLiteral("editorHostPage"));
     m_editorLayout = new QVBoxLayout(m_editorPage);
     m_editorLayout->setContentsMargins(0, 0, 0, 0);
@@ -2767,6 +2930,7 @@ void MainWindow::updateDocumentTitle()
 void MainWindow::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
+    applyTitleBar();
     // After the first layout pass, so the ball docks to the final geometry.
     QTimer::singleShot(0, this, [this] { updateAssistantVisibility(); });
 }
@@ -2969,6 +3133,8 @@ void MainWindow::applyTheme()
         QMenu::item:disabled { color: @muted; }
         QMenu::separator { height: 1px; background: @hairline; margin: 5px 8px; }
         QToolBar#mainToolBar { padding: 4px 10px; spacing: 4px; background: @surface1; }
+        QWidget#integratedTitleBar { background: @surface1; }
+        QWidget#integratedTitleBar QToolBar#mainToolBar { padding: 0; }
         QToolButton#brandButton { font-weight: @semibold; padding: 5px 10px; }
         QToolButton#brandButton::menu-indicator { image: none; }
         QToolBar::separator { background: @hairlineStrong; width: 1px; margin: 6px 7px; }
@@ -3007,6 +3173,13 @@ void MainWindow::applyTheme()
             if (auto* row = dynamic_cast<RecentRow*>(button)) row->setDark(m_darkTheme);
     if (m_assistantBall) m_assistantBall->setDarkTheme(m_darkTheme);
     if (m_aiSettings) m_aiSettings->setDark(m_darkTheme);
+    // Qt draws the caption buttons (and Fusion colours anything the sheet leaves alone) by the
+    // application's colour scheme, which otherwise follows Windows rather than this window.
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    if (m_integratedTitle)
+        QGuiApplication::styleHints()->setColorScheme(m_darkTheme ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+#endif
+    applyTitleBar();
     if (m_engine) m_engine->setEditorAppearance(m_darkTheme);
     if (m_assistantAction) m_assistantAction->setIcon(art::assistantIcon(18, m_darkTheme));
 }

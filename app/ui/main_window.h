@@ -22,6 +22,7 @@ class QLabel;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
+class QToolBar;
 class QToolButton;
 class QVBoxLayout;
 
@@ -169,6 +170,19 @@ private:
     QAction* m_settingsAction = nullptr;
     QToolButton* m_brandButton = nullptr;
     void updateTopBar();
+    bool m_integratedTitle = false;
+    QWidget* m_captionSpace = nullptr;
+    QToolBar* m_topBar = nullptr;
+    void applyTitleBar();
+    void updateCaptionSpace();
+    bool event(QEvent* event) override;
+#ifdef Q_OS_WIN
+    WId m_frameHandle = 0;
+    bool m_frameDark = false;
+    int m_captionHitWidthPx = 0;
+    int m_captionHeightPx = 0;
+    bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
+#endif
 
     OfficeEngine* m_engine;
     QAction* m_selectFileAction = nullptr;
