@@ -56,7 +56,7 @@
 namespace openoffice {
 namespace {
 
-enum class Glyph { Home, Folder, Document, Grid, Slides, Save, Theme, Arrow, Spark, Collapse, Expand };
+enum class Glyph { Home, Folder, Document, Grid, Slides, Save, Theme, Arrow, Spark, Collapse, Expand, Undo, Redo, Gear, Moon };
 
 QIcon lineIcon(Glyph glyph, const QColor& color = QColor("#5377D4"), int size = 22)
 {
@@ -128,7 +128,56 @@ QIcon lineIcon(Glyph glyph, const QColor& color = QColor("#5377D4"), int size = 
         painter.drawLine(QPointF(9, 4), QPointF(9, 20));
         painter.drawPolyline(QPolygonF{{13, 9}, {16, 12}, {13, 15}});
         break;
+    case Glyph::Undo:
+        painter.drawPolyline(QPolygonF{{9, 14}, {4, 9}, {9, 4}});
+        painter.drawArc(QRectF(8.5, 9, 11, 11), 90 * 16, -180 * 16);
+        painter.drawLine(QPointF(4, 9), QPointF(14, 9));
+        painter.drawLine(QPointF(14, 20), QPointF(11, 20));
+        break;
+    case Glyph::Redo:
+        painter.drawPolyline(QPolygonF{{15, 14}, {20, 9}, {15, 4}});
+        painter.drawArc(QRectF(4.5, 9, 11, 11), 90 * 16, 180 * 16);
+        painter.drawLine(QPointF(20, 9), QPointF(10, 9));
+        painter.drawLine(QPointF(10, 20), QPointF(13, 20));
+        break;
+    case Glyph::Gear:
+        painter.drawEllipse(QRectF(9, 9, 6, 6));
+        for (int angle = 0; angle < 360; angle += 60) {
+            painter.save();
+            painter.translate(12, 12);
+            painter.rotate(angle);
+            painter.drawLine(QPointF(0, -6.5), QPointF(0, -9.5));
+            painter.restore();
+        }
+        painter.drawEllipse(QRectF(5.5, 5.5, 13, 13));
+        break;
+    case Glyph::Moon:
+        painter.drawArc(QRectF(4, 4, 16, 16), 60 * 16, 270 * 16);
+        painter.drawArc(QRectF(9, 2, 13, 13), 200 * 16, 100 * 16);
+        break;
     }
+    return QIcon(image);
+}
+
+// The program's mark: a rounded square in two blues with three lines of text.
+QIcon brandIcon(int size = 18)
+{
+    QPixmap image(size * 2, size * 2);
+    image.setDevicePixelRatio(2);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(size / 24.0, size / 24.0);
+    QLinearGradient fill(3, 3, 21, 21);
+    fill.setColorAt(0, QColor("#2F6BFF"));
+    fill.setColorAt(1, QColor("#5E5CE6"));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fill);
+    painter.drawRoundedRect(QRectF(3, 3, 18, 18), 5, 5);
+    painter.setPen(QPen(Qt::white, 1.7, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(8.5, 9.2), QPointF(15.5, 9.2));
+    painter.drawLine(QPointF(8.5, 12.6), QPointF(15.5, 12.6));
+    painter.drawLine(QPointF(8.5, 16), QPointF(12.9, 16));
     return QIcon(image);
 }
 
@@ -221,7 +270,7 @@ MainWindow::MainWindow(OfficeEngine* engine, QWidget* parent)
       m_pendingOperation(EngineOperation::Open)
 {
     setObjectName(QStringLiteral("openOfficeMainWindow"));
-    setWindowTitle(QStringLiteral("Open Office · 开发原型"));
+    setWindowTitle(QStringLiteral("Open Office"));
     setWindowIcon(lineIcon(Glyph::Document));
     setMinimumSize(960, 640);
     resize(1280, 800);
@@ -335,27 +384,49 @@ void MainWindow::buildActions()
         applyTheme();
     });
 
-    auto* fileMenu = menuBar()->addMenu(QStringLiteral("文件(&F)"));
-    fileMenu->addAction(m_selectFileAction);
-    fileMenu->addAction(m_openDocumentAction);
-    fileMenu->addSeparator();
-    auto* newMenu = fileMenu->addMenu(QStringLiteral("新建"));
-    newMenu->addActions({m_createTextAction, m_createSpreadsheetAction, m_createPresentationAction});
-    fileMenu->addAction(m_saveDocumentAction);
-    fileMenu->addAction(m_saveAsAction);
-    fileMenu->addSeparator();
-    auto* quitAction = fileMenu->addAction(QStringLiteral("退出"));
-    quitAction->setShortcut(QKeySequence::Quit);
-    connect(quitAction, &QAction::triggered, this, &QWidget::close);
-    auto* viewMenu = menuBar()->addMenu(QStringLiteral("视图(&V)"));
-    viewMenu->addAction(m_homeAction);
-    viewMenu->addAction(m_editorPageAction);
-    viewMenu->addAction(m_assistantAction);
-    viewMenu->addAction(m_themeAction);
-    auto* helpMenu = menuBar()->addMenu(QStringLiteral("帮助(&H)"));
-    auto* aboutAction = helpMenu->addAction(QStringLiteral("关于 Open Office"));
+    // Undo and redo of the document (the editor's own, as its toolbar buttons do).
+    m_undoAction = new QAction(lineIcon(Glyph::Undo, QColor("#586274"), 18), QStringLiteral("撤销"), this);
+    m_undoAction->setObjectName(QStringLiteral("undoAction"));
+    m_undoAction->setToolTip(QStringLiteral("撤销（Ctrl+Z）"));
+    connect(m_undoAction, &QAction::triggered, this, [this] {
+        runAssistantCommand({QStringLiteral("edit.undo"), {}, CommandSource::User}, {}, true);
+    });
+    m_redoAction = new QAction(lineIcon(Glyph::Redo, QColor("#586274"), 18), QStringLiteral("重做"), this);
+    m_redoAction->setObjectName(QStringLiteral("redoAction"));
+    m_redoAction->setToolTip(QStringLiteral("重做（Ctrl+Y）"));
+    connect(m_redoAction, &QAction::triggered, this, [this] {
+        runAssistantCommand({QStringLiteral("edit.redo"), {}, CommandSource::User}, {}, true);
+    });
+    m_settingsAction = new QAction(lineIcon(Glyph::Gear, QColor("#586274"), 18), QStringLiteral("AI 与设置…"), this);
+    m_settingsAction->setObjectName(QStringLiteral("settingsAction"));
+    m_settingsAction->setToolTip(QStringLiteral("AI 模型与外观设置"));
+    connect(m_settingsAction, &QAction::triggered, this, [this] { openAiSettings(); });
+    auto* aboutAction = new QAction(QStringLiteral("关于 Open Office"), this);
     aboutAction->setObjectName(QStringLiteral("aboutAction"));
     connect(aboutAction, &QAction::triggered, this, &MainWindow::showAbout);
+    auto* quitAction = new QAction(QStringLiteral("退出"), this);
+    quitAction->setShortcut(QKeySequence::Quit);
+    connect(quitAction, &QAction::triggered, this, &QWidget::close);
+    auto* railAction = new QAction(QStringLiteral("展开 / 收起侧栏"), this);
+    connect(railAction, &QAction::triggered, this, [this] {
+        m_railChosen = true;
+        setRailCollapsed(!m_railCollapsed, true);
+    });
+    // Shortcuts work without a menu bar: the actions belong to the window.
+    addActions({m_selectFileAction, m_openDocumentAction, m_saveDocumentAction, m_saveAsAction, m_assistantAction, quitAction});
+
+    // The program's menu, under its name at the left of the top bar.
+    auto* appMenu = new QMenu(this);
+    appMenu->setObjectName(QStringLiteral("appMenu"));
+    appMenu->addSection(QStringLiteral("文件"));
+    appMenu->addActions({m_createTextAction, m_createSpreadsheetAction, m_createPresentationAction});
+    appMenu->addSeparator();
+    appMenu->addActions({m_selectFileAction, m_saveDocumentAction, m_saveAsAction});
+    appMenu->addSection(QStringLiteral("视图与设置"));
+    appMenu->addActions({railAction, m_assistantAction, m_themeAction, m_settingsAction, aboutAction});
+    appMenu->addSeparator();
+    appMenu->addAction(quitAction);
+    menuBar()->hide();
 
     auto* toolbar = addToolBar(QStringLiteral("常用操作"));
     toolbar->setObjectName(QStringLiteral("mainToolBar"));
@@ -363,18 +434,59 @@ void MainWindow::buildActions()
     toolbar->setFloatable(false);
     toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     toolbar->setIconSize(QSize(18, 18));
+    m_brandButton = new QToolButton(toolbar);
+    m_brandButton->setObjectName(QStringLiteral("brandButton"));
+    m_brandButton->setIcon(brandIcon(18));
+    m_brandButton->setText(QStringLiteral("Open Office"));
+    m_brandButton->setToolTip(QStringLiteral("主菜单（新建、打开、保存、设置）"));
+    m_brandButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_brandButton->setPopupMode(QToolButton::InstantPopup);
+    m_brandButton->setMenu(appMenu);
+    m_brandButton->setFocusPolicy(Qt::NoFocus);
+    toolbar->addWidget(m_brandButton);
+    toolbar->addSeparator();
+    m_homeAction->setText(QStringLiteral("首页"));
     toolbar->addAction(m_homeAction);
     toolbar->addAction(m_editorPageAction);
-    toolbar->addSeparator();
-    toolbar->addAction(m_selectFileAction);
-    toolbar->addAction(m_openDocumentAction);
-    toolbar->addAction(m_saveDocumentAction);
-    toolbar->addAction(m_saveAsAction);
+    // The document's own buttons, beside its name.
+    m_documentBarActions << toolbar->addSeparator();
+    for (QAction* action : {m_undoAction, m_redoAction}) {
+        auto* button = new QToolButton(toolbar);
+        button->setDefaultAction(action);
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        m_documentBarActions << toolbar->addWidget(button);
+    }
+    for (QAction* action : {m_saveDocumentAction, m_saveAsAction}) {
+        auto* button = new QToolButton(toolbar);
+        button->setDefaultAction(action);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        m_documentBarActions << toolbar->addWidget(button);
+    }
     auto* spacer = new QWidget(toolbar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolbar->addWidget(spacer);
+    auto* themeButton = new QToolButton(toolbar);
+    themeButton->setDefaultAction(m_themeAction);
+    themeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    toolbar->addWidget(themeButton);
     toolbar->addAction(m_assistantAction);
-    toolbar->addAction(m_themeAction);
+    auto* settingsButton = new QToolButton(toolbar);
+    settingsButton->setDefaultAction(m_settingsAction);
+    settingsButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    toolbar->addWidget(settingsButton);
+    m_assistantAction->setText(QStringLiteral("AI 助手"));
+    m_openDocumentAction->setVisible(true); // still the window's action (selection, then open)
+}
+
+void MainWindow::updateTopBar()
+{
+    // Undo, redo, save and save as belong to a document: only while one is open.
+    const bool document = m_documentOpened && m_workspace && m_workspace->currentWidget() == m_editorPage;
+    for (QAction* action : m_documentBarActions) action->setVisible(document);
+    m_editorPageAction->setVisible(m_documentOpened || m_pendingRequestId); // the document's pill
+    m_undoAction->setEnabled(m_documentOpened && !m_pendingRequestId);
+    m_redoAction->setEnabled(m_documentOpened && !m_pendingRequestId);
+    m_themeAction->setIcon(lineIcon(m_darkTheme ? Glyph::Moon : Glyph::Theme, QColor(m_darkTheme ? "#A1A9B8" : "#586274"), 18));
 }
 
 void MainWindow::buildInterface()
@@ -392,10 +504,6 @@ void MainWindow::buildInterface()
     auto* sideLayout = new QVBoxLayout(sidebar);
     sideLayout->setContentsMargins(10, 14, 10, 14);
     sideLayout->setSpacing(4);
-    auto* brand = textLabel(QStringLiteral("Open Office"), "brandLabel", sidebar);
-    brand->setContentsMargins(10, 0, 0, 10);
-    sideLayout->addWidget(brand);
-    m_railWideOnly << brand;
     const auto railButton = [this, sidebar](QAction* action, const QString& text, Glyph glyph, const char* name) {
         auto* button = new QPushButton(lineIcon(glyph, QColor("#7D8696"), 18), text, sidebar);
         button->setObjectName(QString::fromLatin1(name));
@@ -556,12 +664,12 @@ void MainWindow::buildInterface()
     m_editorPage = new QWidget(m_workspace);
     m_editorPage->setObjectName(QStringLiteral("editorHostPage"));
     m_editorLayout = new QVBoxLayout(m_editorPage);
-    m_editorLayout->setContentsMargins(16, 12, 16, 12);
+    m_editorLayout->setContentsMargins(0, 0, 0, 0);
+    m_editorLayout->setSpacing(0);
     m_editorTitleLabel = textLabel(QString(), "editorDocumentTitleLabel", m_editorPage);
+    m_editorTitleLabel->hide(); // the name is in the top bar
     m_editorLayout->addWidget(m_editorTitleLabel);
-    m_editorFeedbackLabel = textLabel(QString(), "editorActivityStatusLabel", m_editorPage);
-    m_editorFeedbackLabel->setWordWrap(true);
-    m_editorLayout->addWidget(m_editorFeedbackLabel);
+    m_editorFeedbackLabel = textLabel(QString(), "editorActivityStatusLabel", this); // in the status bar
     m_workspace->addWidget(m_editorPage);
     horizontal->addWidget(m_workspace, 1);
     setCentralWidget(central);
@@ -582,6 +690,7 @@ void MainWindow::buildInterface()
         }
         if (!m_railChosen) setRailCollapsed(editing, true);
         if (!editing) refreshRecentDocuments();
+        updateTopBar();
     });
 
     // The local AI is detected lazily: only when the person opens the ball.
@@ -695,6 +804,7 @@ void MainWindow::buildInterface()
     m_buildStatusLabel = textLabel(QString(), "statusPrototypeLabel", this);
     m_attributionLabel = textLabel(QString(), "attributionStatusLabel", this);
     statusBar()->addWidget(m_buildStatusLabel);
+    statusBar()->addWidget(m_editorFeedbackLabel, 1);
     statusBar()->addPermanentWidget(m_attributionLabel);
 }
 
@@ -2610,6 +2720,13 @@ void MainWindow::updateDocumentTitle()
         : !m_untitledTitle.isEmpty() ? m_untitledTitle
         : QStringLiteral("未命名.") + extensionFor(m_openedKind);
     m_editorTitleLabel->setText(name + (m_documentModified ? QStringLiteral(" · 未保存") : QString()));
+    m_editorPageAction->setText(name + (m_documentModified ? QStringLiteral(" ●") : QString()));
+    m_editorPageAction->setIcon(lineIcon(m_openedKind == DocumentKind::Spreadsheet ? Glyph::Grid
+                                         : m_openedKind == DocumentKind::Presentation ? Glyph::Slides : Glyph::Document,
+                                         QColor(m_openedKind == DocumentKind::Spreadsheet ? "#0F9D73"
+                                                : m_openedKind == DocumentKind::Presentation ? "#D97226" : "#2F6BFF"), 18));
+    m_editorPageAction->setToolTip(m_documentModified ? name + QStringLiteral("（有未保存的修改）") : name);
+    setWindowTitle((m_documentModified ? QStringLiteral("● ") : QString()) + name + QStringLiteral(" - Open Office"));
     setWindowModified(m_documentModified);
 }
 
@@ -2698,6 +2815,8 @@ void MainWindow::refreshCapabilities()
     m_saveDocumentAction->setEnabled(ready && idle && capabilities.save && m_documentOpened);
     m_saveAsAction->setEnabled(ready && idle && capabilities.saveAs && m_documentOpened);
     m_editorPageAction->setEnabled(m_documentOpened || m_pendingRequestId);
+    if (!m_documentOpened) m_editorPageAction->setText(QStringLiteral("编辑器"));
+    updateTopBar();
     const auto creatable = [this](DocumentKind kind) { return m_engine && m_engine->canCreate(kind); };
     m_createTextAction->setEnabled(ready && idle && creatable(DocumentKind::Text));
     m_createSpreadsheetAction->setEnabled(ready && idle && creatable(DocumentKind::Spreadsheet));
@@ -2813,7 +2932,9 @@ void MainWindow::applyTheme()
         QMenu::item:selected { background: @accentSoft; color: @ink; }
         QMenu::item:disabled { color: @muted; }
         QMenu::separator { height: 1px; background: @hairline; margin: 5px 8px; }
-        QToolBar { padding: 5px 12px; spacing: 6px; }
+        QToolBar#mainToolBar { padding: 4px 10px; spacing: 4px; background: @surface1; }
+        QToolButton#brandButton { font-weight: @semibold; padding: 5px 10px; }
+        QToolButton#brandButton::menu-indicator { image: none; }
         QToolBar::separator { background: @hairlineStrong; width: 1px; margin: 6px 7px; }
         QToolButton { border: none; border-radius: 6px; padding: 6px 9px; background: transparent; color: @ink; }
         QToolButton:hover { background: @surface3; }

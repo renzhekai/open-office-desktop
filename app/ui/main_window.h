@@ -22,6 +22,7 @@ class QLabel;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
+class QToolButton;
 class QVBoxLayout;
 
 namespace openoffice {
@@ -159,6 +160,13 @@ private:
     QFrame* m_selectionCard = nullptr;
     QFrame* m_engineBanner = nullptr;
     QPushButton* m_aiStatusPill = nullptr;
+    // The top bar: the document's own buttons show only while there is a document.
+    QList<QAction*> m_documentBarActions;
+    QAction* m_undoAction = nullptr;
+    QAction* m_redoAction = nullptr;
+    QAction* m_settingsAction = nullptr;
+    QToolButton* m_brandButton = nullptr;
+    void updateTopBar();
 
     OfficeEngine* m_engine;
     QAction* m_selectFileAction = nullptr;
