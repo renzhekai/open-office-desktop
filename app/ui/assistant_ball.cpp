@@ -1,6 +1,7 @@
 #include "assistant_ball.h"
 
 #include "assistant_art.h"
+#include "spring_physics.h"
 
 #include "assistant/markdown_html.h"
 
@@ -135,6 +136,84 @@ QEasingCurve springCurve()
     QEasingCurve curve;
     curve.setCustomType(&art::springEase);
     return curve;
+}
+
+// Copy feedback: a check mark pops in on an underdamped spring next to the
+// "done" label, holds for two and a half seconds, then the button fades back
+// to its resting label. Clicking again restarts it.
+void confirmCopied(QPushButton* button, const QString& resting, const QString& done)
+{
+    const int round = button->property("copyRound").toInt() + 1;
+    button->setProperty("copyRound", round);
+    button->setText(done);
+    const QColor ink = button->palette().color(QPalette::ButtonText);
+    const qreal ratio = button->devicePixelRatioF();
+    const int side = 14;
+    QPixmap check(QSize(side, side) * ratio);
+    check.setDevicePixelRatio(ratio);
+    check.fill(Qt::transparent);
+    {
+        QPainter painter(&check);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(ink, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPolyline(QPolygonF{{2.5, 7.5}, {5.8, 10.6}, {11.5, 3.8}});
+    }
+    button->setIcon(QIcon(check));
+    auto* effect = qobject_cast<QGraphicsOpacityEffect*>(button->graphicsEffect());
+    if (effect) effect->setOpacity(1.0);
+    if (art::prefersReducedMotion()) {
+        button->setIconSize(QSize(side, side));
+    } else {
+        auto* pop = new SpringAnimator(springs::pop, 0.01, button);
+        pop->setValue(0.45);
+        QObject::connect(pop, &SpringAnimator::valueChanged, button, [button, side](const QPointF& value) {
+            const int size = qMax(1, qRound(side * value.x()));
+            button->setIconSize(QSize(size, size));
+        });
+        QObject::connect(pop, &SpringAnimator::settled, pop, &QObject::deleteLater);
+        pop->animateTo(1.0);
+    }
+    QTimer::singleShot(2500, button, [button, resting, round] {
+        if (button->property("copyRound").toInt() != round) return;
+        const auto restore = [button, resting] {
+            button->setIcon(QIcon());
+            button->setText(resting);
+        };
+        if (art::prefersReducedMotion()) {
+            restore();
+            return;
+        }
+        auto* fade = qobject_cast<QGraphicsOpacityEffect*>(button->graphicsEffect());
+        if (!fade) {
+            fade = new QGraphicsOpacityEffect(button);
+            button->setGraphicsEffect(fade);
+        }
+        auto* out = new QVariantAnimation(button);
+        out->setDuration(380);
+        out->setKeyValueAt(0, 1.0);
+        out->setKeyValueAt(0.5, 0.0);
+        out->setKeyValueAt(1, 1.0);
+        out->setEasingCurve(QEasingCurve::InOutSine);
+        bool swapped = false;
+        QObject::connect(out, &QVariantAnimation::valueChanged, button,
+                         [button, fade, out, restore, round, swapped](const QVariant& value) mutable {
+            if (button->property("copyRound").toInt() != round) {
+                fade->setOpacity(1.0);
+                out->stop();
+                return;
+            }
+            fade->setOpacity(value.toReal());
+            if (!swapped && out->currentTime() >= out->duration() / 2) {
+                swapped = true;
+                restore();
+            }
+        });
+        QObject::connect(out, &QVariantAnimation::finished, button, [button, fade, restore, round] {
+            fade->setOpacity(1.0);
+            if (button->property("copyRound").toInt() == round) restore();
+        });
+        out->start(QAbstractAnimation::DeleteWhenStopped);
+    });
 }
 
 // A floating window activates normally; this also covers the case where Qt
@@ -300,6 +379,8 @@ private:
 } // namespace
 
 // Circular send button with an up arrow; dips when pressed, springs back.
+// While the AI answers it turns into a stop button: the arrow shrinks away and
+// a rounded square pops in on an underdamped spring.
 class SendButton final : public QAbstractButton {
 public:
     explicit SendButton(QWidget* parent) : QAbstractButton(parent)
@@ -308,13 +389,20 @@ public:
         setCursor(Qt::PointingHandCursor);
         setAccessibleName(QStringLiteral("发送"));
         setToolTip(QStringLiteral("发送（Enter）"));
-        m_press = new QVariantAnimation(this);
-        connect(m_press, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-            m_scale = value.toReal();
+        m_press = new SpringAnimator(springs::bounce, 0.002, this);
+        m_press->setValue(1.0);
+        connect(m_press, &SpringAnimator::valueChanged, this, [this](const QPointF& value) {
+            m_scale = value.x();
             update();
         });
-        connect(this, &QAbstractButton::pressed, this, [this] { animateTo(0.86, 90, QEasingCurve(QEasingCurve::OutCubic)); });
-        connect(this, &QAbstractButton::released, this, [this] { animateTo(1.0, 420, springCurve()); });
+        m_morph = new SpringAnimator(springs::pop, 0.002, this);
+        m_morph->setValue(0.0);
+        connect(m_morph, &SpringAnimator::valueChanged, this, [this](const QPointF& value) {
+            m_stopAmount = value.x();
+            update();
+        });
+        connect(this, &QAbstractButton::pressed, this, [this] { animateTo(0.86); });
+        connect(this, &QAbstractButton::released, this, [this] { animateTo(1.0); });
     }
     void setColors(const Colors& colors)
     {
@@ -327,6 +415,8 @@ public:
         m_stop = stop;
         setAccessibleName(stop ? QStringLiteral("停止") : QStringLiteral("发送"));
         setToolTip(stop ? QStringLiteral("停止本地 AI") : QStringLiteral("发送（Enter）"));
+        if (art::prefersReducedMotion() || !isVisible()) m_morph->setValue(stop ? 1.0 : 0.0);
+        else m_morph->animateTo(stop ? 1.0 : 0.0);
         update();
     }
 
@@ -349,32 +439,41 @@ protected:
             painter.setBrush(m_colors.disabled);
         }
         painter.drawEllipse(QRectF(rect()).adjusted(1, 1, -1, -1));
-        if (m_stop) {
+        // The spring may overshoot a little past either end; that is the bounce.
+        const qreal stop = m_stopAmount;
+        const qreal arrow = qBound<qreal>(0, 1 - stop * 1.6, 1);
+        if (stop > 0.01) {
+            const qreal side = 11 * qMax<qreal>(0, stop);
             painter.setBrush(Qt::white);
-            painter.drawPath(art::continuousRoundedRect(QRectF(c.x() - 5.5, c.y() - 5.5, 11, 11), 2.5));
-            return;
+            painter.drawPath(art::continuousRoundedRect(QRectF(c.x() - side / 2, c.y() - side / 2, side, side),
+                                                        2.5 * qMin<qreal>(1, qMax<qreal>(0, stop))));
         }
-        painter.setPen(QPen(Qt::white, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        painter.drawLine(QPointF(c.x(), c.y() + 6.5), QPointF(c.x(), c.y() - 6));
-        painter.drawPolyline(QPolygonF{{c.x() - 5, c.y() - 1}, {c.x(), c.y() - 6}, {c.x() + 5, c.y() - 1}});
+        if (arrow > 0.01) {
+            painter.save();
+            painter.translate(c);
+            painter.scale(arrow, arrow);
+            painter.translate(-c);
+            painter.setOpacity(arrow);
+            painter.setPen(QPen(Qt::white, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawLine(QPointF(c.x(), c.y() + 6.5), QPointF(c.x(), c.y() - 6));
+            painter.drawPolyline(QPolygonF{{c.x() - 5, c.y() - 1}, {c.x(), c.y() - 6}, {c.x() + 5, c.y() - 1}});
+            painter.restore();
+        }
     }
 
 private:
-    void animateTo(qreal target, int duration, const QEasingCurve& curve)
+    void animateTo(qreal target)
     {
         if (art::prefersReducedMotion()) return;
-        m_press->stop();
-        m_press->setStartValue(m_scale);
-        m_press->setEndValue(target);
-        m_press->setDuration(duration);
-        m_press->setEasingCurve(curve);
-        m_press->start();
+        m_press->animateTo(target);
     }
 
     Colors m_colors = colorsFor(false);
     bool m_stop = false;
     qreal m_scale = 1.0;
-    QVariantAnimation* m_press = nullptr;
+    qreal m_stopAmount = 0.0;
+    SpringAnimator* m_press = nullptr;
+    SpringAnimator* m_morph = nullptr;
 };
 
 AssistantBall::AssistantBall(QWidget* anchor)
@@ -532,13 +631,17 @@ AssistantBall::AssistantBall(QWidget* anchor)
         layoutContent();
         update();
     });
-    m_scaleAnimation = new QVariantAnimation(this);
-    connect(m_scaleAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-        m_scale = value.toReal();
-        update();
+    // Press, hover and release scale the ball on a bouncy spring.
+    m_scaleSpring = new SpringAnimator(springs::bounce, 0.002, this);
+    m_scaleSpring->setValue(1.0);
+    connect(m_scaleSpring, &SpringAnimator::valueChanged, this, [this](const QPointF& value) {
+        m_scale = value.x();
+        update(ballBox().adjusted(-12, -12, 12, 12).toAlignedRect());
     });
-    m_snapAnimation = new QVariantAnimation(this);
-    connect(m_snapAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+    // A ball dropped outside the page returns to its edge on an overdamped
+    // spring: quick, and it never overshoots.
+    m_snapSpring = new SpringAnimator(springs::drag, 0.35, this);
+    connect(m_snapSpring, &SpringAnimator::valueChanged, this, [this](const QPointF& value) {
         move(value.toPoint());
     });
 
@@ -716,7 +819,7 @@ void AssistantBall::setDocked(bool docked)
     m_dockHeader->setVisible(docked);
     m_dockButton->setVisible(!docked);
     m_expandAnimation->stop();
-    m_snapAnimation->stop();
+    m_snapSpring->stop();
     m_content->setGraphicsEffect(nullptr);
     if (docked) {
         m_expanded = true;
@@ -776,7 +879,7 @@ void AssistantBall::followAnchor()
         return;
     }
     if (!isVisible() || m_dragging) return;
-    m_snapAnimation->stop();
+    m_snapSpring->stop();
     placeAround(restingCentre());
 }
 
@@ -891,18 +994,14 @@ void AssistantBall::tick()
     update(ballBox().toAlignedRect());
 }
 
-void AssistantBall::animateScale(qreal target, int duration, bool spring)
+void AssistantBall::animateScale(qreal target)
 {
     if (art::prefersReducedMotion()) {
         m_scale = 1.0;
         return;
     }
-    m_scaleAnimation->stop();
-    m_scaleAnimation->setStartValue(m_scale);
-    m_scaleAnimation->setEndValue(target);
-    m_scaleAnimation->setDuration(duration);
-    m_scaleAnimation->setEasingCurve(spring ? springCurve() : QEasingCurve(QEasingCurve::OutCubic));
-    m_scaleAnimation->start();
+    if (!m_scaleSpring->isActive()) m_scaleSpring->setValue(m_scale);
+    m_scaleSpring->animateTo(target);
 }
 
 void AssistantBall::paintEvent(QPaintEvent* event)
@@ -985,8 +1084,8 @@ void AssistantBall::mousePressEvent(QMouseEvent* event)
     m_dragging = false;
     m_pressGlobal = event->globalPosition().toPoint();
     m_pressOffset = m_pressGlobal - mapToGlobal(ballBox().center().toPoint());
-    m_snapAnimation->stop();
-    animateScale(0.9, 110, false);
+    m_snapSpring->stop();
+    animateScale(0.9);
 }
 
 void AssistantBall::mouseMoveEvent(QMouseEvent* event)
@@ -997,7 +1096,7 @@ void AssistantBall::mouseMoveEvent(QMouseEvent* event)
         if (onBall != m_hover) {
             m_hover = onBall;
             setCursor(onBall ? Qt::PointingHandCursor : Qt::ArrowCursor);
-            animateScale(onBall ? 1.07 : 1.0, 420, true);
+            animateScale(onBall ? 1.07 : 1.0);
         }
         return;
     }
@@ -1021,7 +1120,7 @@ void AssistantBall::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     m_pressed = false;
-    animateScale(m_hover ? 1.07 : 1.0, 460, true);
+    animateScale(m_hover ? 1.07 : 1.0);
     if (!m_dragging) {
         if (m_expanded) collapse();
         else expand();
@@ -1043,12 +1142,8 @@ void AssistantBall::mouseReleaseEvent(QMouseEvent* event)
         move(target);
         return;
     }
-    m_snapAnimation->stop();
-    m_snapAnimation->setStartValue(pos());
-    m_snapAnimation->setEndValue(target);
-    m_snapAnimation->setDuration(520);
-    m_snapAnimation->setEasingCurve(springCurve());
-    m_snapAnimation->start();
+    m_snapSpring->setValue(QPointF(pos()));
+    m_snapSpring->animateTo(QPointF(target));
 }
 
 void AssistantBall::leaveEvent(QEvent* event)
@@ -1057,7 +1152,7 @@ void AssistantBall::leaveEvent(QEvent* event)
     if (m_hover && !m_pressed) {
         m_hover = false;
         setCursor(Qt::ArrowCursor);
-        animateScale(1.0, 420, true);
+        animateScale(1.0);
     }
 }
 
@@ -1375,9 +1470,10 @@ void AssistantBall::addButtons(const QList<ReplyAction>& actions)
                     if (other) other->setEnabled(false); // replace, insert, retry: one of them
             } else {
                 // Repeatable (copy): confirm in place, then return to the resting label.
-                const QString title = button->text();
-                button->setText(QStringLiteral("✓ ") + title);
-                QTimer::singleShot(1500, button, [button, title] { button->setText(title); });
+                const QString title = button->property("restingText").toString().isEmpty()
+                    ? button->text() : button->property("restingText").toString();
+                button->setProperty("restingText", title);
+                confirmCopied(button, title, title);
             }
             if (action.run) action.run();
         });
@@ -1818,8 +1914,7 @@ void AssistantBall::addAssistantMessage(const QString& title, const QString& tex
         connect(copy, &QPushButton::clicked, copy, [copy, quote] {
             // Copy feedback: confirm in place, then return to the resting label.
             QGuiApplication::clipboard()->setText(quote);
-            copy->setText(QStringLiteral("✓ 已拷贝"));
-            QTimer::singleShot(1600, copy, [copy] { copy->setText(QStringLiteral("拷贝")); });
+            confirmCopied(copy, QStringLiteral("拷贝"), QStringLiteral("已拷贝"));
         });
         inner->addWidget(copy, 0, Qt::AlignLeft);
     }

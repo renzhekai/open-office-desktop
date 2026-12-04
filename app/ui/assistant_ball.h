@@ -23,6 +23,8 @@ class QVariantAnimation;
 
 namespace openoffice {
 
+class SpringAnimator;
+
 class SendButton;
 
 // The assistant is a floating ball: a small translucent window owned by the
@@ -196,7 +198,7 @@ private:
     void layoutContent();
     void tick();
     void ensureTimer();
-    void animateScale(qreal target, int duration, bool spring);
+    void animateScale(qreal target);
     void submit();
     void addUserMessage(const QString& text);
     void addAssistantMessage(const QString& title, const QString& text, bool ok, const QString& quote = {}, bool rich = false);
@@ -254,8 +256,8 @@ private:
     QTimer* m_timer = nullptr;
     QElapsedTimer m_clock;
     QVariantAnimation* m_expandAnimation = nullptr;
-    QVariantAnimation* m_scaleAnimation = nullptr;
-    QVariantAnimation* m_snapAnimation = nullptr;
+    SpringAnimator* m_scaleSpring = nullptr;
+    SpringAnimator* m_snapSpring = nullptr;
     QMetaObject::Connection m_expandFinished;
 
     bool m_docked = false;

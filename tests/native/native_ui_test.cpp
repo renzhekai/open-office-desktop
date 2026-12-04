@@ -6,6 +6,7 @@
 #include "ui/main_window.h"
 #include "ui/mcp_server.h"
 #include "ui/relocation.h"
+#include "ui/spring_physics.h"
 #include "ui/style_profile_dialog.h"
 
 #include "assistant/model_catalog.h"
@@ -37,6 +38,7 @@
 #include <QStackedWidget>
 #include <QTimer>
 #include <QtTest>
+#include <cmath>
 
 // Test-only event driver. It exercises UI lifecycle rules, never opens an
 // Office document, and is not built into the application or engine adapter.
@@ -339,6 +341,69 @@ private slots:
         // Settings go to a file of the tests' own, never the person's.
         QVERIFY(m_settings.isValid());
         qputenv("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(m_settings.filePath(QStringLiteral("settings.ini"))));
+    }
+
+    // Interface springs: they settle exactly on target, an overdamped spring
+    // never passes its target, an underdamped one bounces past it once and
+    // comes back, and a long frame gap cannot fling a stiff spring.
+    void springsSettleWithoutRunningAway()
+    {
+        bool finite = true;
+        const auto run = [&finite](const openoffice::SpringConfig& config, double precision, double* furthest) -> int {
+            openoffice::SpringState state;
+            state.value = QPointF(0, 0);
+            state.target = QPointF(100, -40);
+            *furthest = 0;
+            for (int frame = 0; frame < 600; ++frame) { // ten seconds at 60 Hz
+                const bool rest = openoffice::stepSpring(state, config, 1.0 / 60, precision);
+                *furthest = qMax(*furthest, state.value.x());
+                finite = finite && std::isfinite(state.value.x()) && std::isfinite(state.value.y());
+                if (rest) return frame;
+            }
+            return -1;
+        };
+        double furthest = 0;
+        const int dragFrames = run(openoffice::springs::drag, 0.35, &furthest);
+        QVERIFY(dragFrames > 0 && dragFrames < 60); // under a second
+        QVERIFY(furthest <= 100.0 + 1e-9);         // overdamped: no overshoot
+        const int popFrames = run(openoffice::springs::pop, 0.35, &furthest);
+        QVERIFY(popFrames > 0 && popFrames < 120);
+        QVERIFY(furthest > 101.0);                 // underdamped: a visible bounce
+        for (const auto& config : {openoffice::springs::bounce, openoffice::springs::slide, openoffice::springs::jelly})
+            QVERIFY(run(config, 0.35, &furthest) > 0);
+        QVERIFY2(finite, "a spring diverged");
+
+        // Rest means exactly on target with no speed left.
+        openoffice::SpringState state{QPointF(3, 4), QPointF(), QPointF(3, 4)};
+        QVERIFY(openoffice::stepSpring(state, openoffice::springs::pop, 1.0 / 60, 0.35));
+        QCOMPARE(state.value, QPointF(3, 4));
+        QCOMPARE(state.velocity, QPointF());
+
+        // A stalled frame (a whole second) is capped and stays stable.
+        openoffice::SpringState stalled{QPointF(0, 0), QPointF(), QPointF(500, 0)};
+        openoffice::stepSpring(stalled, openoffice::springs::drag, 1.0, 0.35);
+        QVERIFY(stalled.value.x() > 0 && stalled.value.x() < 500);
+    }
+
+    void springAnimatorReachesItsTarget()
+    {
+        qunsetenv("OPEN_OFFICE_REDUCED_MOTION");
+        const bool reduced = openoffice::art::prefersReducedMotion();
+        openoffice::SpringAnimator spring(openoffice::springs::slide, 0.35);
+        spring.setValue(QPointF(10, 10));
+        int updates = 0;
+        connect(&spring, &openoffice::SpringAnimator::valueChanged, &spring, [&updates] { ++updates; });
+        QSignalSpy settled(&spring, &openoffice::SpringAnimator::settled);
+        spring.animateTo(QPointF(200, 10));
+        QVERIFY(settled.wait(3000) || settled.count() == 1);
+        QCOMPARE(spring.value(), QPointF(200, 10));
+        QVERIFY(!spring.isActive());
+        if (!reduced) QVERIFY(updates > 2); // it moved through frames, not one jump
+        qputenv("OPEN_OFFICE_REDUCED_MOTION", "1");
+        // With reduced motion it jumps straight to the target.
+        spring.animateTo(QPointF(-5, 0));
+        QCOMPARE(spring.value(), QPointF(-5, 0));
+        QVERIFY(!spring.isActive());
     }
 
     void theModelListSwitchesAndAsksOnceBeforeCloud()
