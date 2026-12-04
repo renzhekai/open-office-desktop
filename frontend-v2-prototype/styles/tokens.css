@@ -1,0 +1,365 @@
+/* ==========================================================================
+   Open Office · Frontend v2 Design Tokens & 10-Rule Visual Polish System
+   - Strictly implements all 10 visual requirements from requirements.md
+   - Pure 1%–3% luminance step layering (borderless), never pure #000000
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* 1. Luminance-step surfaces (Light: 1%–3% calm neutral slate-alabaster) */
+  --surface-0: hsl(220, 22%, 95.5%);      /* App base canvas */
+  --surface-1: hsl(220, 20%, 93.5%);      /* Rail & titlebar (-2%) */
+  --surface-2: hsl(220, 30%, 98.5%);      /* Elevated cards, ribbon, docked panel (+3%) */
+  --surface-3: hsl(220, 18%, 90.8%);      /* Hover / interactive pill / inset tray */
+  --surface-paper: #ffffff;               /* Document sheet */
+  --surface-glass: rgba(250, 251, 254, 0.86);
+  --surface-glass-strong: rgba(252, 253, 255, 0.94);
+
+  /* Typography colors (no pure black) */
+  --ink-primary: hsl(222, 28%, 16%);      /* #1D2434 */
+  --ink-secondary: hsl(220, 14%, 40%);    /* #586274 */
+  --ink-muted: hsl(220, 11%, 54%);        /* #7D8696 */
+  --ink-inverse: #ffffff;
+
+  /* Whisper separators (used only where strictly structural, never heavy boxes) */
+  --hairline: rgba(25, 38, 64, 0.06);
+  --hairline-strong: rgba(25, 38, 64, 0.11);
+
+  /* Brand & Office discipline accents */
+  --accent: hsl(221, 86%, 54%);           /* #2663EB */
+  --accent-hover: hsl(221, 86%, 48%);
+  --accent-soft: hsla(221, 86%, 54%, 0.10);
+  --accent-soft-hover: hsla(221, 86%, 54%, 0.16);
+  --accent-b: hsl(244, 72%, 60%);         /* Subtle indigo companion for orb/user bubble */
+
+  --doc-blue: #2F6BFF;
+  --doc-blue-soft: rgba(47, 107, 255, 0.10);
+  --sheet-green: #0F9D73;
+  --sheet-green-soft: rgba(15, 157, 115, 0.10);
+  --slide-amber: #D97226;
+  --slide-amber-soft: rgba(217, 114, 38, 0.11);
+
+  --status-ok: #1E9E5A;
+  --status-warn: #D97706;
+  --status-danger: #D64545;
+
+  /* 2. Double-ring focus shadow (no native outline) */
+  --focus-inner: hsla(221, 86%, 54%, 0.85);
+  --focus-outer: hsla(221, 86%, 54%, 0.18);
+  --focus-ring: 0 0 0 1.5px var(--focus-inner), 0 0 0 4.5px var(--focus-outer);
+
+  /* Soft ambient elevation shadows (replaces hard borders) */
+  --shadow-xs: 0 1px 2px rgba(18, 28, 45, 0.035);
+  --shadow-sm: 0 1px 2px rgba(18, 28, 45, 0.04), 0 6px 18px -10px rgba(18, 28, 45, 0.08);
+  --shadow-md: 0 2px 6px rgba(18, 28, 45, 0.05), 0 14px 34px -14px rgba(18, 28, 45, 0.14);
+  --shadow-lg: 0 4px 12px rgba(18, 28, 45, 0.07), 0 24px 56px -18px rgba(18, 28, 45, 0.22);
+  --shadow-paper: 0 1px 3px rgba(18, 28, 45, 0.05), 0 16px 40px -20px rgba(18, 28, 45, 0.14);
+
+  /* 3. Font family & weight ladder (Light baseline) */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Inter", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Inter", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* Radius & spacing scale */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  --titlebar-h: 42px;
+  --rail-expanded-w: 200px;
+  --rail-collapsed-w: 52px;
+  --copilot-w: 368px;
+
+  /* Expressive motion curves (spring-inspired CSS fallbacks alongside JS 2nd-order springs) */
+  --ease-spring-soft: cubic-bezier(0.34, 1.42, 0.64, 1);
+  --ease-spring-jelly: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Dark theme: strictly NO pure black; 1%–3% luminance steps; font-weight -40 */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 1. Luminance-step surfaces (Dark: 10% -> 12% -> 14.5% -> 17.2%, never #000) */
+  --surface-0: hsl(222, 16%, 10.0%);      /* #16181F */
+  --surface-1: hsl(222, 15%, 12.2%);      /* #1A1E26 (+2.2%) */
+  --surface-2: hsl(222, 14%, 14.8%);      /* #20252F (+2.6%) */
+  --surface-3: hsl(222, 13%, 17.6%);      /* #272D39 (+2.8%) */
+  --surface-paper: hsl(222, 13%, 15.8%);  /* Dimmed dark document surface */
+  --surface-glass: rgba(30, 34, 43, 0.86);
+  --surface-glass-strong: rgba(34, 39, 49, 0.94);
+
+  --ink-primary: hsl(220, 22%, 92%);      /* #E6EAF1 */
+  --ink-secondary: hsl(220, 12%, 67%);    /* #A1A9B8 */
+  --ink-muted: hsl(220, 10%, 49%);        /* #717A8A */
+  --ink-inverse: #ffffff;
+
+  --hairline: rgba(230, 238, 255, 0.06);
+  --hairline-strong: rgba(230, 238, 255, 0.11);
+
+  --accent: hsl(217, 94%, 64%);           /* #4E8DFB */
+  --accent-hover: hsl(217, 94%, 70%);
+  --accent-soft: hsla(217, 94%, 64%, 0.15);
+  --accent-soft-hover: hsla(217, 94%, 64%, 0.22);
+  --accent-b: hsl(245, 80%, 69%);
+
+  --doc-blue: #6396FF;
+  --doc-blue-soft: rgba(99, 150, 255, 0.15);
+  --sheet-green: #2ECC96;
+  --sheet-green-soft: rgba(46, 204, 150, 0.14);
+  --slide-amber: #F29B56;
+  --slide-amber-soft: rgba(242, 155, 86, 0.15);
+
+  --status-ok: #38D37D;
+  --status-warn: #FBBF24;
+  --status-danger: #F87171;
+
+  /* 2. Double-ring focus shadow (Dark) */
+  --focus-inner: hsla(217, 94%, 66%, 0.90);
+  --focus-outer: hsla(217, 94%, 64%, 0.24);
+  --focus-ring: 0 0 0 1.5px var(--focus-inner), 0 0 0 4.5px var(--focus-outer);
+
+  --shadow-xs: 0 1px 2px rgba(4, 6, 12, 0.24);
+  --shadow-sm: 0 2px 6px rgba(4, 6, 12, 0.26), 0 10px 24px -12px rgba(4, 6, 12, 0.42);
+  --shadow-md: 0 4px 10px rgba(4, 6, 12, 0.30), 0 18px 40px -14px rgba(4, 6, 12, 0.56);
+  --shadow-lg: 0 8px 18px rgba(4, 6, 12, 0.36), 0 28px 64px -18px rgba(4, 6, 12, 0.72);
+  --shadow-paper: 0 2px 6px rgba(4, 6, 12, 0.30), 0 20px 48px -20px rgba(4, 6, 12, 0.62);
+
+  /* 3. Dark mode font weight reduced by 40 */
+  --fw-regular: 360;
+  --fw-medium: 460;
+  --fw-semibold: 560;
+  --fw-bold: 660;
+}
+
+/* Base Reset & Typographic Polish */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.55;
+  font-weight: var(--fw-regular);
+  font-variation-settings: "wght" var(--fw-regular);
+  color: var(--ink-primary);
+  background: var(--surface-0);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+/* 8. Pretty text wrapping across prose and descriptions */
+p, li, .pretty-text, .card-desc, .msg-body, .hint-text, .empty-desc {
+  text-wrap: pretty;
+}
+
+h1, h2, h3, h4, .heading-balance {
+  font-family: var(--font-display);
+  text-wrap: balance;
+  margin: 0;
+}
+
+/* 5. Icon vertical alignment: strictly -0.125em */
+.icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-sm { font-size: 14px; }
+.icon-md { font-size: 16px; }
+.icon-lg { font-size: 20px; }
+
+/* 6. Tabular numerals everywhere numbers appear */
+.tabular,
+.num,
+.metric-val,
+.zoom-val,
+.sheet-cell,
+.timer-readout {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 2. Global double-ring focus shadow (no outline anywhere) */
+:focus {
+  outline: none;
+}
+
+input:focus,
+textarea:focus,
+select:focus,
+.focus-ring:focus-visible,
+.input-shell:focus-within,
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 7. Grid 0fr -> 1fr smooth collapse animation */
+.collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.collapse-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapse-grid > .collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* 4. Streaming text blur fade-in: 90ms per character, staggered 30ms by JS */
+@keyframes streamCharBlurIn {
+  0% {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(1px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+.stream-char {
+  display: inline-block;
+  white-space: pre;
+  animation: streamCharBlurIn 90ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, filter, transform;
+}
+
+/* 10. Copy button checkmark auto-fadeout helper */
+.copy-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.copy-btn .copy-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+}
+
+.copy-btn .copy-icon-default,
+.copy-btn .copy-icon-check {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 260ms ease;
+}
+
+.copy-btn .copy-icon-check {
+  opacity: 0;
+  color: var(--status-ok);
+  pointer-events: none;
+}
+
+.copy-btn[data-copied="true"] .copy-icon-default {
+  opacity: 0;
+}
+
+.copy-btn[data-copied="true"] .copy-icon-check {
+  opacity: 1;
+}
+
+.copy-btn[data-fading="true"] .copy-icon-check {
+  opacity: 0;
+  transition: opacity 380ms ease;
+}
+
+.copy-btn[data-fading="true"] .copy-icon-default {
+  opacity: 1;
+  transition: opacity 380ms ease;
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .stream-char {
+    animation: none !important;
+    filter: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .collapse-grid {
+    transition: none !important;
+  }
+}
+
+[data-reduced-motion="true"] .stream-char {
+  animation: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+[data-reduced-motion="true"] .collapse-grid,
+[data-reduced-motion="true"] * {
+  transition-duration: 0.01ms !important;
+}
+
+/* Minimal custom scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 134, 158, 0.24);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 134, 158, 0.42);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}

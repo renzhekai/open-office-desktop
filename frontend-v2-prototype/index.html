@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open Office · 新版前端视觉原型</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='3' width='18' height='18' rx='5' fill='%232F6BFF'/%3E%3Cpath d='M8.5 9.2h7M8.5 12.6h7M8.5 16h4.4' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles/tokens.css" />
+  <link rel="stylesheet" href="styles/app.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+
+    <!-- ================================================================
+         1. Unified 42px Frameless Titlebar
+         ================================================================ -->
+    <header class="titlebar" role="banner">
+      <div class="titlebar-left">
+        <button class="brand-menu-btn" id="appMenuBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="主菜单（文件 / 视图 / 帮助）">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="3" width="18" height="18" rx="5" fill="url(#brandGrad)" />
+              <path d="M8.5 9.2h7M8.5 12.6h7M8.5 16h4.4" stroke="#fff" stroke-width="1.7" stroke-linecap="round" />
+              <defs>
+                <linearGradient id="brandGrad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#2F6BFF" />
+                  <stop offset="1" stop-color="#5E5CE6" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </span>
+          <span>Open Office</span>
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+
+        <nav class="titlebar-nav" aria-label="工作区视图">
+          <button class="nav-pill" id="pillHome" type="button" data-active="true">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z" /></svg>
+            <span>首页</span>
+          </button>
+          <button class="nav-pill" id="pillDoc" type="button" hidden>
+            <span class="doc-kind-dot" id="pillDocDot" data-kind="text"></span>
+            <span class="pill-name" id="pillDocName"></span>
+            <span class="dirty-dot" id="pillDirtyDot" data-dirty="false" title="有未保存修改"></span>
+          </button>
+        </nav>
+
+        <div class="titlebar-doc-actions" id="titlebarDocActions" hidden>
+          <button class="tb-btn icon-only" id="tbUndoBtn" type="button" title="撤销（Ctrl+Z）">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+          </button>
+          <button class="tb-btn icon-only" id="tbRedoBtn" type="button" title="重做（Ctrl+Y）">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>
+          </button>
+          <button class="tb-btn" id="tbSaveBtn" type="button" title="保存（Ctrl+S）">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><path d="M17 21v-8H7v8M7 3v5h8" /></svg>
+            <span>保存</span>
+          </button>
+          <button class="tb-btn" id="tbSaveAsBtn" type="button" title="另存为 / 导出副本（Ctrl+Shift+S）">
+            <span>另存为</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="titlebar-right">
+        <button class="tb-btn" id="specToggleBtn" type="button" title="打开 10 条视觉打磨规范检验抽屉">
+          <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" /></svg>
+          <span>视觉规范</span>
+        </button>
+
+        <button class="tb-btn icon-only" id="themeToggleBtn" type="button" title="切换浅色 / 深色外观">
+          <svg class="icon icon-md" id="themeIconSun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>
+          <svg class="icon icon-md" id="themeIconMoon" viewBox="0 0 24 24" hidden><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+        </button>
+
+        <button class="tb-btn tb-ai-btn" id="aiToggleBtn" type="button" title="显示 / 切换 AI 助手（Ctrl+Shift+A）">
+          <span class="mini-orb-badge" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24">
+              <circle cx="12" cy="7.5" r="4" fill="#2F6BFF" opacity="0.85" />
+              <circle cx="8" cy="14.5" r="4" fill="#FF8633" opacity="0.85" />
+              <circle cx="16" cy="14.5" r="4" fill="#0FB383" opacity="0.85" />
+              <circle cx="12" cy="12" r="2.2" fill="#FFFFFF" />
+            </svg>
+          </span>
+          <span>AI 助手</span>
+        </button>
+
+        <button class="tb-btn icon-only" id="settingsBtn" type="button" title="AI 与外观设置">
+          <svg class="icon icon-md" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z" /></svg>
+        </button>
+
+        <div class="window-controls" aria-label="窗口控制（视觉原型展示）">
+          <button class="win-ctrl" type="button" data-win-ctrl="min" title="最小化（桌面端生效）">
+            <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.2" /></svg>
+          </button>
+          <button class="win-ctrl" type="button" data-win-ctrl="max" title="最大化 / 还原（桌面端生效）">
+            <svg width="11" height="11" viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1" stroke="currentColor" stroke-width="1.15" fill="none" /></svg>
+          </button>
+          <button class="win-ctrl close" type="button" data-win-ctrl="close" title="关闭窗口（桌面端生效）">
+            <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2.5 2.5 9.5 9.5M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- App Popover Menu -->
+    <div class="popover-menu" id="appMenu" role="menu" hidden>
+      <div class="menu-group-label">文件</div>
+      <button class="menu-item" type="button" data-menu-action="new-text">
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h5" /></svg>新建文档（DOCX）</span>
+      </button>
+      <button class="menu-item" type="button" data-menu-action="new-spreadsheet">
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M3 15h18M9 3v18" /></svg>新建表格（XLSX）</span>
+      </button>
+      <button class="menu-item" type="button" data-menu-action="new-presentation">
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg>新建演示（PPTX）</span>
+      </button>
+      <div class="menu-sep"></div>
+      <button class="menu-item" type="button" data-menu-action="open-local">
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>打开本地文件…</span>
+        <span class="menu-kbd">Ctrl+O</span>
+      </button>
+      <button class="menu-item" type="button" id="menuSave" data-menu-action="save" disabled>
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><path d="M17 21v-8H7v8" /></svg>保存</span>
+        <span class="menu-kbd">Ctrl+S</span>
+      </button>
+      <button class="menu-item" type="button" id="menuSaveAs" data-menu-action="save-as" disabled>
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>另存为…</span>
+        <span class="menu-kbd">Ctrl+Shift+S</span>
+      </button>
+      <div class="menu-sep"></div>
+      <div class="menu-group-label">视图与设置</div>
+      <button class="menu-item" type="button" data-menu-action="toggle-rail">
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18" /></svg>展开 / 收起左侧导览轨</span>
+      </button>
+      <button class="menu-item" type="button" data-menu-action="toggle-ai-mode">
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18" /></svg>切换 AI 形态（悬浮球 ⇄ 右侧栏）</span>
+      </button>
+      <button class="menu-item" type="button" data-menu-action="open-settings">
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" /></svg>AI 模型与外观设置…</span>
+      </button>
+      <button class="menu-item" type="button" data-menu-action="open-about">
+        <span class="menu-item-left"><svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" /></svg>关于 Open Office</span>
+      </button>
+    </div>
+
+    <!-- ================================================================
+         2. Main Body: Smart Collapsible Rail + Workspace + Docked Copilot
+         ================================================================ -->
+    <div class="app-body">
+      <aside class="left-rail" id="leftRail" data-collapsed="false" aria-label="主导航">
+        <button class="rail-btn" id="railHome" type="button" data-active="true" title="开始工作台">
+          <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1z" /></svg>
+          <span class="rail-label">开始</span>
+        </button>
+
+        <button class="rail-btn" id="railOpen" type="button" title="打开本地文件（Ctrl+O）">
+          <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>
+          <span class="rail-label">打开文件</span>
+        </button>
+
+        <button class="rail-btn" id="railEditor" type="button" disabled title="回到当前文档">
+          <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h5" /></svg>
+          <span class="rail-label">编辑器</span>
+        </button>
+
+        <div class="rail-section-label">扩展与偏好</div>
+
+        <button class="rail-btn" id="railStyleProfile" type="button" title="排版风格档案">
+          <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" /></svg>
+          <span class="rail-label">排版风格档案</span>
+        </button>
+
+        <button class="rail-btn" id="railSettings" type="button" title="设置中心">
+          <svg class="icon icon-md" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z" /></svg>
+          <span class="rail-label">AI 与设置</span>
+        </button>
+
+        <div class="rail-spacer"></div>
+
+        <div class="rail-footer">
+          <button class="rail-btn" id="railCollapseBtn" type="button" title="展开 / 收起左侧栏">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18" /></svg>
+            <span class="rail-label">收起侧栏</span>
+          </button>
+          <div class="rail-attribution">
+            本地优先 · Windows 桌面端<br />
+            基于 ONLYOFFICE 开源底座
+          </div>
+        </div>
+      </aside>
+
+      <!-- Workspace Stage (Home or Immersive Editor + Floating AI Layer) -->
+      <main class="workspace-stage" id="workspaceStage">
+
+        <!-- ==============================================================
+             3. Home Workbench (Zero Fake Data)
+             ============================================================== -->
+        <section class="home-view" id="homeView" aria-label="开始工作台">
+          <div class="home-container">
+            <div class="home-hero">
+              <div>
+                <h1 class="home-title">从一份文档开始</h1>
+                <p class="home-subtitle pretty-text">经典 Office 操作手感与现代无边框工作空间，所有编辑与本地 AI 均优先在本机完成。</p>
+              </div>
+              <div class="home-hero-actions">
+                <button class="btn btn-primary" id="homeOpenBtn" type="button">
+                  <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>
+                  <span>打开本地文件</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 3 Creation Cards -->
+            <div class="create-grid" role="list">
+              <button class="create-card" type="button" data-kind="text" data-create="text" role="listitem">
+                <div class="card-preview">
+                  <div class="card-preview-head">
+                    <span class="card-badge">DOCX</span>
+                  </div>
+                  <div class="geo-lines" aria-hidden="true">
+                    <div class="geo-bar accent-doc"></div>
+                    <div class="geo-bar w80"></div>
+                    <div class="geo-bar w60"></div>
+                  </div>
+                </div>
+                <div class="card-meta">
+                  <div>
+                    <div class="card-title">新建文档</div>
+                    <div class="card-desc">文字、长文排版与智能样式</div>
+                  </div>
+                  <span class="card-plus" aria-hidden="true">
+                    <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+                  </span>
+                </div>
+              </button>
+
+              <button class="create-card" type="button" data-kind="spreadsheet" data-create="spreadsheet" role="listitem">
+                <div class="card-preview">
+                  <div class="card-preview-head">
+                    <span class="card-badge">XLSX</span>
+                  </div>
+                  <div class="geo-grid" aria-hidden="true">
+                    <div class="geo-cell head"></div><div class="geo-cell head"></div><div class="geo-cell head"></div><div class="geo-cell head"></div>
+                    <div class="geo-cell"></div><div class="geo-cell"></div><div class="geo-cell"></div><div class="geo-cell"></div>
+                    <div class="geo-cell"></div><div class="geo-cell"></div><div class="geo-cell"></div><div class="geo-cell"></div>
+                  </div>
+                </div>
+                <div class="card-meta">
+                  <div>
+                    <div class="card-title">新建表格</div>
+                    <div class="card-desc">公式计算、筛选排序与图表美化</div>
+                  </div>
+                  <span class="card-plus" aria-hidden="true">
+                    <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+                  </span>
+                </div>
+              </button>
+
+              <button class="create-card" type="button" data-kind="presentation" data-create="presentation" role="listitem">
+                <div class="card-preview">
+                  <div class="card-preview-head">
+                    <span class="card-badge">PPTX</span>
+                  </div>
+                  <div class="geo-slide" aria-hidden="true">
+                    <div class="geo-slide-box"></div>
+                    <div class="geo-lines" style="flex: 1;">
+                      <div class="geo-bar w80"></div>
+                      <div class="geo-bar w60"></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="card-meta">
+                  <div>
+                    <div class="card-title">新建演示</div>
+                    <div class="card-desc">清晰结构与演示文稿表达</div>
+                  </div>
+                  <span class="card-plus" aria-hidden="true">
+                    <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+                  </span>
+                </div>
+              </button>
+            </div>
+
+            <!-- Real Recent Files & Drag-and-Drop Zone (EMPTY BY DEFAULT, ZERO FAKE DATA) -->
+            <div class="workbench-section">
+              <div class="section-header">
+                <h2 class="section-title">最近使用</h2>
+                <button class="btn btn-ghost btn-sm" id="clearRecentBtn" type="button" hidden>清空记录</button>
+              </div>
+              <div class="dropzone-card" id="homeDropzone" data-dragover="false">
+                <div class="empty-recent" id="recentEmptyState">
+                  <div class="empty-icon-ring" aria-hidden="true">
+                    <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></svg>
+                  </div>
+                  <div class="empty-title">暂无最近打开的文件</div>
+                  <p class="empty-desc">
+                    拖入本机 DOCX、XLSX、PPTX、PDF 或文本文件，或点击上方新建卡片开始。此处仅记录真实打开过的文档，不填充任何示例假数据。
+                  </p>
+                </div>
+                <div class="recent-list" id="recentList" hidden></div>
+              </div>
+            </div>
+
+            <footer class="home-footer">
+              <button class="status-capsule" id="homeAiCapsule" type="button" title="点击打开 AI 设置中心">
+                <span class="status-dot" data-tone="accent"></span>
+                <span id="homeAiCapsuleText">前端视觉原型 · 未连接桌面推理引擎（点击查看模型与风格设置）</span>
+              </button>
+              <span class="attribution-text">基于 ONLYOFFICE · 原开发者 Ascensio System SIA · AGPL-3.0</span>
+            </footer>
+          </div>
+        </section>
+
+        <!-- ==============================================================
+             4. Immersive Editor Shell (Word / Excel / PowerPoint)
+             ============================================================== -->
+        <section class="editor-view" id="editorView" hidden aria-label="文档编辑器">
+          <!-- Modern Borderless Classic-Office Ribbon -->
+          <div class="ribbon-shell">
+            <div class="ribbon-tabs-row">
+              <div class="ribbon-tabs" id="ribbonTabs" role="tablist">
+                <button class="ribbon-tab" type="button" role="tab" data-tab="home" data-active="true">开始</button>
+                <button class="ribbon-tab" type="button" role="tab" data-tab="insert">插入</button>
+                <button class="ribbon-tab" type="button" role="tab" data-tab="layout">布局</button>
+                <button class="ribbon-tab" type="button" role="tab" data-tab="review">审阅</button>
+                <button class="ribbon-tab" type="button" role="tab" data-tab="view">视图</button>
+              </div>
+              <div class="ribbon-right-meta">
+                <select class="style-pill-select" id="editorStyleSelect" title="应用项目内置排版风格包（来自 style_packs.json）">
+                  <option value="">默认排版风格</option>
+                </select>
+              </div>
+            </div>
+            <div class="ribbon-bar" id="ribbonBar"></div>
+          </div>
+
+          <!-- Active Canvas Container -->
+          <div class="editor-canvas-wrap" id="editorCanvasWrap">
+            <div class="canvas-shimmer-veil" id="canvasShimmerVeil" aria-hidden="true"></div>
+            <button class="block-plus-handle" id="blockPlusHandle" type="button" data-visible="false" title="快速插入块（标题 / 表格 / 引用 / 分隔线）">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+            <!-- Word Canvas -->
+            <div class="word-stage" id="wordStage" hidden>
+              <div class="word-paper" id="wordPaper" contenteditable="true" spellcheck="false"
+                   data-placeholder="在此直接输入正文（支持 # 标题、- 列表、> 引用等 Markdown 快转），长按左键拖选可体验平滑选区与浮动格式条…"></div>
+            </div>
+
+            <!-- Spreadsheet Canvas -->
+            <div class="sheet-stage" id="sheetStage" hidden>
+              <div class="formula-bar">
+                <div class="cell-ref-box tabular" id="cellRefBox">A1</div>
+                <input class="formula-input" id="formulaInput" type="text" placeholder="输入内容或公式（例如 =SUM(A1:A5)），方向键/Tab/拖选均可平滑移动" />
+              </div>
+              <div class="sheet-scroll" id="sheetScroll">
+                <div class="sheet-sel-frame" id="sheetSelFrame" data-visible="false" aria-hidden="true">
+                  <span class="sheet-fill-handle"></span>
+                </div>
+                <table class="sheet-table" id="sheetTable"></table>
+              </div>
+            </div>
+
+            <!-- Presentation Canvas -->
+            <div class="slide-stage" id="slideStage" hidden>
+              <div class="slide-thumbs" id="slideThumbs"></div>
+              <div class="slide-canvas-area">
+                <div class="slide-board" id="slideBoard">
+                  <div class="slide-title-edit" id="slideTitleEdit" contenteditable="true" data-placeholder="单击此处输入幻灯片标题"></div>
+                  <div class="slide-body-edit" id="slideBodyEdit" contenteditable="true" data-placeholder="单击此处输入正文要点"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Slim Editor Bottom Status Strip -->
+          <div class="editor-bottom-bar">
+            <div class="editor-bottom-left">
+              <span id="editorKindBadge">DOCX 文档</span>
+              <span class="tabular" id="editorLiveMetrics">0 字</span>
+              <span id="editorSaveState">尚未保存</span>
+            </div>
+            <div class="editor-bottom-right">
+              <button class="bottom-pill-btn" id="focusModeQuickBtn" type="button" data-active="false" title="专注段落聚光灯（高亮当前段落、柔化上下文）">
+                <span>专注写作</span>
+              </button>
+              <button class="bottom-pill-btn" id="creationPrefsBtn" type="button" data-active="false" title="自定义关键帧出字、平滑选区、滑动光标等创作手感">
+                <span>创作手感</span>
+              </button>
+              <div class="zoom-control">
+                <span>缩放</span>
+                <input class="zoom-slider" id="zoomSlider" type="range" min="70" max="150" step="5" value="100" />
+                <span class="zoom-val tabular" id="zoomValue">100%</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==============================================================
+             5A. Floating AI Assistant Layer (Overdamped 1200/80 Drag Orb)
+             ============================================================== -->
+        <div class="assistant-float-layer" id="assistantFloatLayer" hidden>
+          <div class="assistant-float-card" id="assistantFloatCard" hidden></div>
+          <div class="assistant-orb-anchor" id="assistantOrbAnchor">
+            <button class="glass-orb-btn" id="glassOrbBtn" type="button" title="点击展开 AI 助手；拖动可任意摆放（1200/80 过阻尼弹簧）">
+              <canvas class="orb-canvas" id="orbCanvas" width="140" height="140"></canvas>
+            </button>
+          </div>
+        </div>
+      </main>
+
+      <!-- ================================================================
+           5B. Docked Right Copilot Sidebar (Zero Obstruction Mode)
+           ================================================================ -->
+      <aside class="copilot-dock" id="copilotDock" hidden aria-label="AI 助手侧栏"></aside>
+    </div>
+
+    <!-- Reusable Assistant Panel DOM (Moved cleanly between Floating Card & Docked Sidebar) -->
+    <div id="assistantPanelMount" hidden>
+      <div class="assistant-panel" id="assistantPanel">
+        <div class="assistant-header">
+          <div class="assistant-header-left">
+            <span class="mini-orb-badge" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24">
+                <circle cx="12" cy="7.5" r="4" fill="#2F6BFF" opacity="0.85" />
+                <circle cx="8" cy="14.5" r="4" fill="#FF8633" opacity="0.85" />
+                <circle cx="16" cy="14.5" r="4" fill="#0FB383" opacity="0.85" />
+                <circle cx="12" cy="12" r="2.2" fill="#FFFFFF" />
+              </svg>
+            </span>
+            <span class="assistant-title">AI 办公助手</span>
+          </div>
+          <div class="assistant-header-actions">
+            <button class="tb-btn icon-only" id="aiNewChatBtn" type="button" title="新对话（/新对话）">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+            </button>
+            <button class="tb-btn icon-only" id="aiHistoryBtn" type="button" title="历史对话（/历史）">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+            </button>
+            <button class="tb-btn icon-only" id="aiDockSwitchBtn" type="button" title="切换停靠右侧栏 / 浮出为悬浮球">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18" /></svg>
+            </button>
+            <button class="tb-btn icon-only" id="aiCloseBtn" type="button" title="收起助手">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Stream / History Container -->
+        <div class="assistant-stream" id="assistantStream"></div>
+
+        <!-- Context & Quick Chips -->
+        <div class="assistant-quickbar">
+          <div class="quickbar-top">
+            <span class="quickbar-context" id="quickbarContext">输入 / 查看命令，或直接键入需求</span>
+            <button class="model-switch-btn" id="modelSwitchBtn" type="button" title="切换模型">
+              <span class="model-switch-label" id="modelSwitchLabel">Qwen3 4B</span>
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+          </div>
+          <div class="chip-row" id="quickChipRow"></div>
+        </div>
+
+        <!-- Multi-line Composer + Slash Command Popup -->
+        <div class="assistant-composer-wrap">
+          <div class="slash-popup" id="slashPopup" hidden role="listbox"></div>
+          <div class="input-shell">
+            <textarea class="composer-input" id="composerInput" rows="1"
+                      placeholder="输入需求，或键入 / 选命令（Shift+Enter 换行）"></textarea>
+            <button class="send-orb-btn" id="sendBtn" type="button" disabled title="发送（Enter）" data-mode="send">
+              <span class="send-glyph-arrow"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg></span>
+              <span class="send-glyph-stop"><svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none" /></svg></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Model Switcher Popover (Floating-orb aesthetic) -->
+    <div class="popover-menu" id="modelMenu" role="menu" hidden></div>
+
+    <!-- ================================================================
+         6. Settings Center & Style Profile Modal (Full Light/Dark Parity)
+         ================================================================ -->
+    <div class="modal-backdrop" id="settingsBackdrop" hidden>
+      <div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
+        <nav class="settings-nav" aria-label="设置分类">
+          <div class="settings-nav-title">设置中心</div>
+          <button class="settings-nav-btn" type="button" data-settings-tab="general" data-active="true">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></svg>
+            <span>常规与外观</span>
+          </button>
+          <button class="settings-nav-btn" type="button" data-settings-tab="local">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M9 9h6v6H9z" /></svg>
+            <span>本机模型</span>
+          </button>
+          <button class="settings-nav-btn" type="button" data-settings-tab="cloud">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" /></svg>
+            <span>云端模型</span>
+          </button>
+          <button class="settings-nav-btn" type="button" data-settings-tab="ollama">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8" /></svg>
+            <span>Ollama</span>
+          </button>
+          <button class="settings-nav-btn" type="button" data-settings-tab="styles">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" /></svg>
+            <span>排版风格档案</span>
+          </button>
+        </nav>
+
+        <div class="settings-content">
+          <div class="settings-header">
+            <h2 class="settings-heading" id="settingsHeading">常规与外观</h2>
+            <button class="tb-btn icon-only" id="settingsCloseBtn" type="button" title="关闭设置">
+              <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+            </button>
+          </div>
+          <div class="settings-scroll" id="settingsBody"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Add Cloud Provider Sub-Modal -->
+    <div class="modal-backdrop" id="cloudBackdrop" hidden>
+      <div class="cloud-modal" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">
+        <div class="setting-row">
+          <h3 class="settings-heading" id="cloudModalTitle">添加云端模型</h3>
+          <button class="tb-btn icon-only" id="cloudCloseBtn" type="button">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="cloudNameInput">服务名称</label>
+          <input class="text-field" id="cloudNameInput" type="text" placeholder="例如 DeepSeek / 通义千问 / OpenAI" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="cloudUrlInput">接口地址（Base URL，需兼容 OpenAI）</label>
+          <input class="text-field" id="cloudUrlInput" type="url" placeholder="https://api.example.com/v1" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="cloudKeyInput">API Key（桌面端使用 Windows DPAPI 加密保存）</label>
+          <input class="text-field" id="cloudKeyInput" type="password" placeholder="在此输入 API Key（原型不会发起网络请求）" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="cloudModelsInput">模型名称（多个用逗号隔开）</label>
+          <input class="text-field" id="cloudModelsInput" type="text" placeholder="例如 deepseek-chat" />
+        </div>
+        <p class="setting-desc pretty-text" id="cloudFormError" style="color: var(--status-danger);" hidden></p>
+        <div class="setting-row" style="justify-content: flex-end; gap: 8px; margin-top: 4px;">
+          <button class="btn btn-secondary btn-sm" id="cloudCancelBtn" type="button">取消</button>
+          <button class="btn btn-primary btn-sm" id="cloudSaveBtn" type="button">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- About Dialog (Compliant ONLYOFFICE Attribution) -->
+    <div class="modal-backdrop" id="aboutBackdrop" hidden>
+      <div class="about-modal" role="dialog" aria-modal="true" aria-labelledby="aboutHeading">
+        <div class="setting-row">
+          <h2 class="settings-heading" id="aboutHeading">关于 Open Office</h2>
+          <button class="tb-btn icon-only" id="aboutCloseBtn" type="button">
+            <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </div>
+        <p class="pretty-text" style="margin: 0; font-size: 13px; color: var(--ink-secondary);">
+          当前打开的是 <strong>Open Office 新版前端 HTML 视觉原型</strong>（独立位于 <code>frontend-v2-prototype/</code>，未改动任何老代码）。
+        </p>
+        <div class="setting-card" style="font-size: 12.5px; color: var(--ink-secondary); gap: 6px;">
+          <div>桌面端基于 ONLYOFFICE 开源编辑底座（AGPL-3.0）。</div>
+          <div>ONLYOFFICE 原开发者：Ascensio System SIA。</div>
+          <div>ONLYOFFICE is a trademark of Ascensio System SIA.</div>
+          <div>本项目不是 ONLYOFFICE 或 Apache OpenOffice 的官方发行版本。</div>
+        </div>
+        <div class="setting-row" style="justify-content: flex-end;">
+          <button class="btn btn-primary btn-sm" id="aboutOkBtn" type="button">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================
+         7. Interactive 10-Rule Visual Spec Inspector Drawer
+         ================================================================ -->
+    <aside class="spec-drawer" id="specDrawer" hidden aria-label="10 条视觉规范实时检验面板">
+      <div class="spec-header">
+        <div>
+          <div class="assistant-title">10 条视觉打磨规范 · 现场检验</div>
+          <div class="setting-desc">对应 requirements.md 第二节，点击即可逐条交互体验</div>
+        </div>
+        <button class="tb-btn icon-only" id="specCloseBtn" type="button" title="关闭面板">
+          <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div class="spec-body">
+        <!-- Bonus Live Playground: AI Thinking + QQ-Bouncy Controls -->
+        <div class="spec-card" style="background: var(--surface-2);">
+          <div class="spec-card-head">
+            <span><span class="spec-num">✨</span><span class="spec-title">AI 思考态 & Q 弹丝滑微交互</span></span>
+            <button class="btn btn-primary btn-sm" id="specThinkingBtn" type="button">开启思考态</button>
+          </div>
+          <div class="thinking-box" id="specThinkingPreview" hidden style="padding: 8px 10px; border-radius: 10px; background: var(--surface-0);">
+            <div class="thinking-row">
+              <div class="jelly-dots" aria-hidden="true">
+                <span class="jelly-dot"></span><span class="jelly-dot"></span><span class="jelly-dot"></span>
+              </div>
+              <span class="thinking-shimmer-text">正在思考 · <span class="tabular" id="specThinkSec">0.0s</span></span>
+            </div>
+            <div class="thinking-breath-bars" aria-hidden="true">
+              <div class="thinking-bar"></div>
+              <div class="thinking-bar short"></div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="segmented" id="specSlidingSeg">
+              <button class="seg-opt" type="button" data-active="true">轻盈</button>
+              <button class="seg-opt" type="button">丝滑</button>
+              <button class="seg-opt" type="button">Q 弹</button>
+            </div>
+            <button class="switch-btn" id="specLiquidSwitch" type="button" role="switch" aria-checked="true" title="液态弹簧开关">
+              <span class="switch-knob"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Rule 1 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">1</span><span class="spec-title">1%–3% 明度阶梯 · 无边框分层（无纯黑）</span></span>
+            <button class="btn btn-secondary btn-sm" id="specSwitchTheme" type="button">切换深/浅</button>
+          </div>
+          <div class="ladder-row">
+            <div class="ladder-cell tabular" style="background: var(--surface-0);"><span>L0 画布</span><span id="specL0"></span></div>
+            <div class="ladder-cell tabular" style="background: var(--surface-1);"><span>L1 侧轨</span><span id="specL1"></span></div>
+            <div class="ladder-cell tabular" style="background: var(--surface-2);"><span>L2 卡片</span><span id="specL2"></span></div>
+            <div class="ladder-cell tabular" style="background: var(--surface-3);"><span>L3 悬浮</span><span id="specL3"></span></div>
+          </div>
+        </div>
+
+        <!-- Rule 2 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">2</span><span class="spec-title">聚焦双层环形阴影（无 outline）</span></span>
+          </div>
+          <input class="text-field" type="text" placeholder="点击此处聚焦，观察内外双层环形阴影" />
+        </div>
+
+        <!-- Rule 3 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">3</span><span class="spec-title">深色模式字重降低 40</span></span>
+            <span class="metric-val tabular" id="specWeightReadout" style="font-size: 12px; color: var(--accent);"></span>
+          </div>
+          <div style="font-size: 13px; color: var(--ink-secondary);">
+            正文 <span style="font-weight: var(--fw-regular);">Regular</span> ·
+            中等 <span style="font-weight: var(--fw-medium);">Medium</span> ·
+            强调 <span style="font-weight: var(--fw-semibold);">SemiBold</span>（切换深色自动 −40）
+          </div>
+        </div>
+
+        <!-- Rule 4 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">4</span><span class="spec-title">流式模糊渐入（90ms/字，错开 30ms）</span></span>
+            <button class="btn btn-secondary btn-sm" id="specStreamBtn" type="button">播放演示</button>
+          </div>
+          <div class="pretty-text" id="specStreamTarget" style="min-height: 40px; padding: 8px 10px; border-radius: 8px; background: var(--surface-0); font-size: 12.5px; color: var(--ink-secondary);">点击「播放演示」观察逐字 90ms 模糊渐入与 30ms 错开节奏。</div>
+        </div>
+
+        <!-- Rule 5 & 6 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">5·6</span><span class="spec-title">图标 −0.125em 对齐 & 等宽数字</span></span>
+          </div>
+          <div class="setting-row">
+            <span class="icon-ruler-line">
+              <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /></svg>
+              <span>基线对齐示例</span>
+            </span>
+            <span class="timer-readout tabular" id="specClock" style="font-size: 14px; font-weight: var(--fw-semibold); color: var(--accent);">00:00.00</span>
+          </div>
+        </div>
+
+        <!-- Rule 7 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">7</span><span class="spec-title">Grid 0fr → 1fr 平滑折叠动画</span></span>
+            <button class="btn btn-secondary btn-sm" id="specCollapseBtn" type="button" aria-expanded="false">展开</button>
+          </div>
+          <div class="collapse-grid" id="specCollapseGrid" data-open="false">
+            <div class="collapse-inner">
+              <div style="padding: 8px 10px; border-radius: 8px; background: var(--surface-0); font-size: 12.5px; color: var(--ink-secondary);">
+                使用 CSS Grid 的 <code>grid-template-rows: 0fr</code> 到 <code>1fr</code> 过渡，无需硬编码固定高度，对任意行数内容都能丝滑展开与收起。
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Rule 8 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">8</span><span class="spec-title">text-wrap: pretty 优雅折行</span></span>
+            <input id="specWrapSlider" type="range" min="180" max="360" value="320" style="width: 96px; accent-color: var(--accent);" />
+          </div>
+          <p class="pretty-text" id="specWrapDemo" style="margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-0); font-size: 12.5px; color: var(--ink-secondary); width: 320px; max-width: 100%;">
+            拖动上方滑块调整容器宽度，观察段落末尾自动平衡行长并减少孤立单字出现。
+          </p>
+        </div>
+
+        <!-- Rule 9 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">9</span><span class="spec-title">弹簧物理：拖拽 1200/80 · 点赞勾选 380/18</span></span>
+          </div>
+          <div class="spring-pad" id="specSpringPad">
+            <div class="spring-puck" id="specSpringPuck" title="拖动后松手观察 1200/80 过阻尼归位">
+              <svg class="icon icon-md" viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20" /></svg>
+            </div>
+          </div>
+          <div class="setting-row">
+            <span class="setting-desc">拖动圆钮松手（过阻尼无回弹）；点击右侧按钮（欠阻尼回弹）</span>
+            <div style="display: flex; gap: 6px;">
+              <button class="msg-action-btn" id="specLikeBtn" type="button" data-liked="false">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" /></svg>
+                <span>点赞</span>
+              </button>
+              <button class="msg-action-btn" id="specCheckBtn" type="button" data-liked="false">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>
+                <span>勾选</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Rule 10 -->
+        <div class="spec-card">
+          <div class="spec-card-head">
+            <span><span class="spec-num tabular">10</span><span class="spec-title">复制成功勾选 2.5 秒自动淡出</span></span>
+            <button class="btn btn-secondary btn-sm copy-btn" id="specCopyBtn" type="button">
+              <span class="copy-icon-wrap">
+                <span class="copy-icon-default"><svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg></span>
+                <span class="copy-icon-check"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg></span>
+              </span>
+              <span>点击复制</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Floating Mini Formatting + AI Toolbar on Text Selection -->
+    <div class="floating-format-bar" id="floatingFormatBar" hidden role="toolbar" aria-label="选区快捷格式">
+      <button class="ff-btn" type="button" data-fmt="bold" title="加粗" style="font-weight:700;">B</button>
+      <button class="ff-btn" type="button" data-fmt="italic" title="斜体" style="font-style:italic;">I</button>
+      <button class="ff-btn" type="button" data-fmt="underline" title="下划线" style="text-decoration:underline;">U</button>
+      <span class="ff-sep"></span>
+      <button class="ff-btn" type="button" data-fmt="h1" title="一级标题">H1</button>
+      <button class="ff-btn" type="button" data-fmt="h2" title="二级标题">H2</button>
+      <button class="ff-btn" type="button" data-fmt="center" title="居中对齐">居中</button>
+      <button class="ff-btn" type="button" data-fmt="highlight" title="荧光高亮">高亮</button>
+      <span class="ff-sep"></span>
+      <button class="ff-btn ff-ai" type="button" data-fmt="ai" title="把选中文字交给 AI 助手">✨ 问 AI</button>
+    </div>
+
+    <!-- Margin '+' Block Insert Popover -->
+    <div class="popover-menu" id="blockInsertMenu" role="menu" hidden style="min-width: 186px;">
+      <div class="menu-group-label">快速插入</div>
+      <button class="menu-item" type="button" data-block-insert="h1"><span class="menu-item-left">一级标题（# 空格）</span></button>
+      <button class="menu-item" type="button" data-block-insert="h2"><span class="menu-item-left">二级标题（## 空格）</span></button>
+      <button class="menu-item" type="button" data-block-insert="quote"><span class="menu-item-left">引用块（&gt; 空格）</span></button>
+      <button class="menu-item" type="button" data-block-insert="ul"><span class="menu-item-left">项目列表（- 空格）</span></button>
+      <button class="menu-item" type="button" data-block-insert="table"><span class="menu-item-left">空白 3×3 表格</span></button>
+      <button class="menu-item" type="button" data-block-insert="hr"><span class="menu-item-left">分隔线（--- 回车）</span></button>
+    </div>
+
+    <!-- Creation Feel Settings Popover -->
+    <div class="creation-popover" id="creationPrefsPopover" hidden role="dialog" aria-label="创作手感设置">
+      <div class="setting-row">
+        <span class="setting-title">创作手感引擎</span>
+        <span class="setting-desc">实时生效 · 零污染文档</span>
+      </div>
+      <div class="creation-pref-row">
+        <div><div class="creation-pref-name">关键帧出字 & 轻烟退格</div><div class="creation-pref-sub">中英文输入法安全，100ms 柔焦浮现</div></div>
+        <button class="switch-btn" type="button" role="switch" data-writing-pref="keyframeTyping" aria-checked="true"><span class="switch-knob"></span></button>
+      </div>
+      <div class="creation-pref-row">
+        <div><div class="creation-pref-name">长按拖动平滑选区</div><div class="creation-pref-sub">多行液态荧光插值，消除整字硬跳</div></div>
+        <button class="switch-btn" type="button" role="switch" data-writing-pref="smoothSelection" aria-checked="true"><span class="switch-knob"></span></button>
+      </div>
+      <div class="creation-pref-row">
+        <div><div class="creation-pref-name">液态滑动光标</div><div class="creation-pref-sub">平滑滑行跟随 + 柔和呼吸闪烁</div></div>
+        <button class="switch-btn" type="button" role="switch" data-writing-pref="smoothCaret" aria-checked="true"><span class="switch-knob"></span></button>
+      </div>
+      <div class="creation-pref-row">
+        <div><div class="creation-pref-name">选区浮动格式条</div><div class="creation-pref-sub">拖选后就近弹出格式与「问 AI」</div></div>
+        <button class="switch-btn" type="button" role="switch" data-writing-pref="floatingToolbar" aria-checked="true"><span class="switch-knob"></span></button>
+      </div>
+      <div class="creation-pref-row">
+        <div><div class="creation-pref-name">Markdown 无感快转</div><div class="creation-pref-sub"># / ## / - / &gt; / --- 与成对引号</div></div>
+        <button class="switch-btn" type="button" role="switch" data-writing-pref="markdownShortcuts" aria-checked="true"><span class="switch-knob"></span></button>
+      </div>
+      <div class="creation-pref-row">
+        <div><div class="creation-pref-name">专注段落聚光灯</div><div class="creation-pref-sub">高亮当前段落，柔和淡化上下文</div></div>
+        <button class="switch-btn" type="button" role="switch" data-writing-pref="focusSpotlight" aria-checked="false"><span class="switch-knob"></span></button>
+      </div>
+      <div class="creation-pref-row">
+        <div><div class="creation-pref-name">打字机居中滚动</div><div class="creation-pref-sub">写作行始终保持在视野中上部</div></div>
+        <button class="switch-btn" type="button" role="switch" data-writing-pref="typewriterScroll" aria-checked="false"><span class="switch-knob"></span></button>
+      </div>
+    </div>
+
+    <!-- Floating Zoom HUD Pill -->
+    <div class="zoom-hud-pill tabular" id="zoomHudPill" hidden>100%</div>
+
+    <!-- Hidden native file input for opening real local files -->
+    <input type="file" id="hiddenFileInput" accept=".docx,.xlsx,.pptx,.pdf,.txt,.md,.csv" hidden />
+
+    <!-- Floating Toast Rack -->
+    <div class="toast-rack" id="toastRack" aria-live="polite"></div>
+  </div>
+
+  <script src="js/physics.js"></script>
+  <script src="js/catalog.js"></script>
+  <script src="js/writing_fx.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
