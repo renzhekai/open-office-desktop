@@ -4,6 +4,7 @@
 #include "assistant/local_assistant.h"
 #include "assistant/style_profile.h"
 #include "ui/style_profile_dialog.h"
+#include "ui/theme_tokens.h"
 
 #include <QCheckBox>
 #include <QFormLayout>
@@ -15,6 +16,10 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QListWidget>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QUrl>
@@ -51,24 +56,60 @@ bool onSystemDrive(const QString& folder)
 AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) : QDialog(parent), m_ai(assistant)
 {
     setObjectName(QStringLiteral("aiSettingsDialog"));
-    setWindowTitle(QStringLiteral("AI 模型设置"));
-    setMinimumWidth(580);
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(22, 20, 22, 18);
-    layout->setSpacing(10);
+    setWindowTitle(QStringLiteral("设置"));
+    setMinimumSize(780, 560);
+    // Pages down the left, the page on the right: one subject at a time.
+    auto* outer = new QHBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    m_nav = new QListWidget(this);
+    m_nav->setObjectName(QStringLiteral("settingsNav"));
+    m_nav->setFixedWidth(176);
+    m_nav->setFrameShape(QFrame::NoFrame);
+    m_nav->addItems({QStringLiteral("常规与外观"), QStringLiteral("本机模型"), QStringLiteral("云端模型"),
+                     QStringLiteral("Ollama"), QStringLiteral("排版风格档案")});
+    outer->addWidget(m_nav);
+    auto* right = new QVBoxLayout;
+    right->setContentsMargins(26, 22, 26, 18);
+    right->setSpacing(12);
+    outer->addLayout(right, 1);
+    m_pages = new QStackedWidget(this);
+    right->addWidget(m_pages, 1);
+    const auto page = [this](const QString& title) {
+        auto* scroll = new QScrollArea(m_pages);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto* content = new QWidget(scroll);
+        content->setObjectName(QStringLiteral("settingsPage"));
+        auto* layout = new QVBoxLayout(content);
+        layout->setContentsMargins(0, 0, 8, 0);
+        layout->setSpacing(10);
+        layout->addWidget(text(title, "settingsPageTitle", content));
+        scroll->setWidget(content);
+        m_pages->addWidget(scroll);
+        return layout;
+    };
+    connect(m_nav, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
 
-    auto* intro = text(QStringLiteral("本机模型在这台电脑上运行，对话和文档内容不会发到网上；云端模型由你填写的服务商运行，"
-                                      "用它时提问和相关的文档内容会发给服务商。模型都是可选的：不用模型也能正常使用办公功能。"
-                                      "在助手输入框旁的模型列表里可以随时切换。"),
-                       "aiSettingsIntro", this);
-    layout->addWidget(intro);
-
-    layout->addWidget(text(QStringLiteral("引擎"), "aiSettingsHeading", this));
+    // 常规与外观: the engine, where the program is (moving it moves the models), the look.
+    QVBoxLayout* general = page(QStringLiteral("常规与外观"));
+    general->addWidget(text(QStringLiteral("本机模型在这台电脑上运行，对话和文档内容不会发到网上；云端模型由你填写的服务商运行，"
+                                           "用它时提问和相关的文档内容会发给服务商。模型都是可选的：不用模型也能正常使用办公功能。"
+                                           "在助手输入框旁的模型列表里可以随时切换。"),
+                            "aiSettingsIntro", this));
+    general->addWidget(text(QStringLiteral("外观"), "aiSettingsHeading", this));
+    m_dark = new QCheckBox(QStringLiteral("深色外观（编辑器页面一起变暗）"), this);
+    m_dark->setObjectName(QStringLiteral("settingsDark"));
+    connect(m_dark, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked != m_isDark) emit darkRequested(checked);
+    });
+    general->addWidget(m_dark);
+    general->addWidget(text(QStringLiteral("引擎"), "aiSettingsHeading", this));
     m_engine = text(QString(), "aiSettingsEngine", this);
-    layout->addWidget(m_engine);
-
+    general->addWidget(m_engine);
     // Models live in the program folder; to put them elsewhere the whole program moves.
-    layout->addWidget(text(QStringLiteral("软件位置"), "aiSettingsHeading", this));
+    general->addWidget(text(QStringLiteral("软件位置"), "aiSettingsHeading", this));
     auto* folderRow = new QHBoxLayout;
     m_folder = text(QString(), "aiSettingsFolder", this);
     m_folder->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -81,69 +122,122 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
     auto* move = button(QStringLiteral("迁移到其他位置…"), "aiSettingsRelocate", this);
     connect(move, &QPushButton::clicked, this, &AiSettingsDialog::relocateRequested);
     folderRow->addWidget(move);
-    layout->addLayout(folderRow);
+    general->addLayout(folderRow);
     m_folderNote = text(QString(), "aiSettingsFolderNote", this);
-    layout->addWidget(m_folderNote);
+    general->addWidget(m_folderNote);
+    general->addStretch(1);
 
-    layout->addWidget(text(QStringLiteral("本机模型（来自魔搭 ModelScope，Qwen 官方发布）"), "aiSettingsHeading", this));
+    QVBoxLayout* local = page(QStringLiteral("本机模型"));
+    local->addWidget(text(QStringLiteral("来自魔搭 ModelScope，Qwen 官方发布；下载后放在程序文件夹里，只在这台电脑上运行。"), "aiSettingsNote", this));
     m_rows = new QVBoxLayout;
     m_rows->setSpacing(8);
-    layout->addLayout(m_rows);
+    local->addLayout(m_rows);
     m_progress = text(QString(), "aiSettingsProgress", this);
-    layout->addWidget(m_progress);
+    local->addWidget(m_progress);
+    local->addStretch(1);
 
     // Cloud services: anything with an OpenAI-compatible API.
-    layout->addWidget(text(QStringLiteral("云端模型（API Key）"), "aiSettingsHeading", this));
-    layout->addWidget(text(QStringLiteral("填写服务商的接口地址（Base URL）和 API Key，就能在模型列表里用它的模型，例如 DeepSeek、通义千问、"
-                                          "Kimi、OpenAI 等兼容 OpenAI 接口的服务。用云端模型时，你的提问、选中的文字和相关的文档内容会发给该服务商；"
-                                          "第一次切换到某个服务商时会再问你一次。API Key 用 Windows 数据保护加密，保存在这台电脑上你的账户里。"),
-                           "aiSettingsNote", this));
+    QVBoxLayout* cloud = page(QStringLiteral("云端模型"));
+    cloud->addWidget(text(QStringLiteral("填写服务商的接口地址（Base URL）和 API Key，就能在模型列表里用它的模型，例如 DeepSeek、通义千问、"
+                                         "Kimi、OpenAI 等兼容 OpenAI 接口的服务。用云端模型时，你的提问、选中的文字和相关的文档内容会发给该服务商；"
+                                         "第一次切换到某个服务商时会再问你一次。API Key 加密保存在这台电脑上你的账户里。"),
+                          "aiSettingsNote", this));
     m_cloudRows = new QVBoxLayout;
     m_cloudRows->setSpacing(8);
-    layout->addLayout(m_cloudRows);
+    cloud->addLayout(m_cloudRows);
     auto* addCloudRow = new QHBoxLayout;
     auto* addCloud = button(QStringLiteral("添加云端模型…"), "aiSettingsAddCloud", this);
     connect(addCloud, &QPushButton::clicked, this, [this] { editCloud(QString()); });
     addCloudRow->addWidget(addCloud);
     addCloudRow->addStretch(1);
-    layout->addLayout(addCloudRow);
+    cloud->addLayout(addCloudRow);
+    cloud->addStretch(1);
 
-    layout->addWidget(text(QStringLiteral("Ollama"), "aiSettingsHeading", this));
+    QVBoxLayout* ollama = page(QStringLiteral("Ollama"));
     m_ollama = new QCheckBox(QStringLiteral("在模型列表里显示本机 Ollama 的模型（要另外安装 Ollama，模型也要在 Ollama 里下载）"), this);
     m_ollama->setObjectName(QStringLiteral("aiSettingsUseOllama"));
     connect(m_ollama, &QCheckBox::toggled, this, [this](bool checked) {
         if (checked == useOllama()) return;
         m_ai->setOllamaEnabled(checked);
     });
-    layout->addWidget(m_ollama);
+    ollama->addWidget(m_ollama);
+    ollama->addStretch(1);
 
     // What the assistant learned about the looks of drafts, and what the person set.
-    layout->addWidget(text(QStringLiteral("排版风格档案"), "aiSettingsHeading", this));
+    QVBoxLayout* styleProfile = page(QStringLiteral("排版风格档案"));
+    styleProfile->addWidget(text(QStringLiteral("只在这台电脑上记录你喜欢的排版风格，不记录文档正文。"), "aiSettingsNote", this));
     auto* styleRow = new QHBoxLayout;
     m_styleSummary = text(QString(), "aiSettingsNote", this);
     styleRow->addWidget(m_styleSummary, 1);
     auto* styles = button(QStringLiteral("查看和修改…"), "aiSettingsStyleProfile", this);
     connect(styles, &QPushButton::clicked, this, &AiSettingsDialog::openStyleProfile);
     styleRow->addWidget(styles);
-    layout->addLayout(styleRow);
+    styleProfile->addLayout(styleRow);
+    styleProfile->addStretch(1);
 
     auto* buttons = new QHBoxLayout;
     buttons->addStretch(1);
     auto* close = button(QStringLiteral("关闭"), "aiSettingsClose", this);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     buttons->addWidget(close);
-    layout->addLayout(buttons);
-
-    setStyleSheet(QStringLiteral(
-        "QLabel#aiSettingsHeading { font-weight: 600; margin-top: 6px; }"
-        "QLabel#aiSettingsIntro, QLabel#aiSettingsFolderNote, QLabel#aiSettingsNote, QLabel#aiSettingsProgress { color: #6E6E73; }"
-        "QFrame#aiSettingsModel { border: 1px solid rgba(0,0,0,0.12); border-radius: 10px; }"
-        "QLabel#aiSettingsBadge { color: #0A84FF; font-weight: 600; }"));
+    right->addLayout(buttons);
+    m_nav->setCurrentRow(0);
+    setDark(false);
 
     connect(m_ai, &LocalAssistant::modelsChanged, this, &AiSettingsDialog::rebuild);
     connect(m_ai, &LocalAssistant::stateChanged, this, &AiSettingsDialog::rebuild);
     connect(m_ai, &LocalAssistant::downloadProgress, this, &AiSettingsDialog::updateProgress);
     rebuild();
+}
+
+void AiSettingsDialog::setDark(bool dark)
+{
+    m_isDark = dark;
+    if (m_dark && m_dark->isChecked() != dark) {
+        const QSignalBlocker quiet(m_dark);
+        m_dark->setChecked(dark);
+    }
+    const ThemeTokens& t = themeTokens(dark);
+    QString sheet = QStringLiteral(R"(
+        QDialog#aiSettingsDialog { background: @surface0; }
+        QWidget { font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 13px; color: @ink; }
+        QScrollArea, QWidget#settingsPage { background: transparent; }
+        QListWidget#settingsNav { background: @surface1; border: none; padding: 14px 8px; outline: none; }
+        QListWidget#settingsNav::item { padding: 9px 12px; border-radius: 8px; color: @secondary; margin: 1px 0; }
+        QListWidget#settingsNav::item:hover { background: @surface3; color: @ink; }
+        QListWidget#settingsNav::item:selected { background: @surface2; color: @ink; }
+        QLabel { background: transparent; }
+        QLabel#settingsPageTitle { font-size: 20px; font-weight: @semibold; margin-bottom: 4px; }
+        QLabel#aiSettingsHeading { font-weight: @semibold; margin-top: 8px; }
+        QLabel#aiSettingsIntro, QLabel#aiSettingsFolderNote, QLabel#aiSettingsNote, QLabel#aiSettingsProgress, QLabel#aiSettingsEngine { color: @secondary; }
+        QFrame#aiSettingsModel, QFrame#aiSettingsCloud { background: @surface2; border: none; border-radius: 12px; }
+        QLabel#aiSettingsBadge { color: @accent; font-weight: @semibold; }
+        QPushButton { background: @surface2; color: @ink; border: none; border-radius: 8px; padding: 7px 14px; }
+        QPushButton:hover { background: @surface3; }
+        QPushButton:disabled { color: @muted; background: @surface1; }
+        QCheckBox { spacing: 8px; }
+        QScrollBar:vertical { width: 8px; background: transparent; }
+        QScrollBar::handle:vertical { min-height: 28px; background: rgba(120, 134, 158, 0.30); border-radius: 4px; }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+    )");
+    const QList<QPair<QString, QString>> values{
+        {QStringLiteral("@surface0"), cssColor(t.surface0)}, {QStringLiteral("@surface1"), cssColor(t.surface1)},
+        {QStringLiteral("@surface2"), cssColor(t.surface2)}, {QStringLiteral("@surface3"), cssColor(t.surface3)},
+        {QStringLiteral("@secondary"), cssColor(t.inkSecondary)}, {QStringLiteral("@muted"), cssColor(t.inkMuted)},
+        {QStringLiteral("@ink"), cssColor(t.inkPrimary)}, {QStringLiteral("@accent"), cssColor(t.accent)},
+        {QStringLiteral("@semibold"), QString::number(t.weightSemibold)}};
+    for (const auto& [name, value] : values) sheet.replace(name, value);
+    setStyleSheet(sheet);
+}
+
+void AiSettingsDialog::showPage(int index)
+{
+    m_nav->setCurrentRow(qBound(0, index, m_nav->count() - 1));
+}
+
+int AiSettingsDialog::currentPage() const
+{
+    return m_nav->currentRow();
 }
 
 QString AiSettingsDialog::engineText() const { return m_engine->text(); }

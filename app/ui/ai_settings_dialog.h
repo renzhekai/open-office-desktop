@@ -5,6 +5,8 @@
 #include <QDialog>
 
 class QCheckBox;
+class QListWidget;
+class QStackedWidget;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -34,9 +36,15 @@ public:
     QStringList cloudRowTexts() const;
     QString styleSummaryText() const;
     void openStyleProfile(); // what 查看和修改… does
+    // The window's appearance: the dialog follows it, and its switch reflects it.
+    void setDark(bool dark);
+    // The pages on the left: 常规与外观, 本机模型, 云端模型, Ollama, 排版风格档案.
+    void showPage(int index);
+    int currentPage() const;
 
 signals:
     void relocateRequested(); // 迁移到其他位置…: the main window closes and moves the program
+    void darkRequested(bool dark); // the 深色外观 switch
 
 private:
     void rebuild();
@@ -54,6 +62,10 @@ private:
     QVBoxLayout* m_cloudRows = nullptr;
     QCheckBox* m_ollama = nullptr;
     QLabel* m_styleSummary = nullptr;
+    QListWidget* m_nav = nullptr;
+    QStackedWidget* m_pages = nullptr;
+    QCheckBox* m_dark = nullptr;
+    bool m_isDark = false;
 };
 
 // Adds or changes one cloud service: name, base URL, API key (kept encrypted;

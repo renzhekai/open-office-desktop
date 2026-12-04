@@ -8,6 +8,7 @@
 
 #include <QAction>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -343,7 +344,8 @@ QJsonArray McpServer::tools() const
                          QStringLiteral("测试用：把程序窗口（和打开着的助手）存成 PNG 图片；嵌入的编辑器区域可能是空白。"),
                          {{QStringLiteral("path"), stringProperty(QStringLiteral("图片的完整路径，.png 结尾。"))},
                           {QStringLiteral("theme"), stringProperty(QStringLiteral("可选：light 或 dark，先换成这个外观再截。"))},
-                          {QStringLiteral("page"), stringProperty(QStringLiteral("可选：home 或 editor，先切到这一页再截。"))}},
+                          {QStringLiteral("page"), stringProperty(QStringLiteral("可选：home 或 editor，先切到这一页再截。"))},
+                          {QStringLiteral("trigger"), stringProperty(QStringLiteral("可选：先触发这个 QAction（objectName），例如 settingsAction。"))}},
                          {QStringLiteral("path")}));
     return list;
 }
@@ -432,6 +434,9 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
         if (!theme.isEmpty())
             if (auto* action = m_window->findChild<QAction*>(QStringLiteral("themeAction")); action && action->isChecked() != (theme == QStringLiteral("dark")))
                 action->trigger();
+        const QString trigger = arguments.value(QStringLiteral("trigger")).toString();
+        if (!trigger.isEmpty())
+            if (auto* action = m_window->findChild<QAction*>(trigger)) action->trigger();
         const QString page = arguments.value(QStringLiteral("page")).toString();
         if (!page.isEmpty())
             if (auto* action = m_window->findChild<QAction*>(page == QStringLiteral("editor") ? QStringLiteral("editorPageAction") : QStringLiteral("homeAction")))
@@ -445,6 +450,12 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
                 const QString ballPath = QString(path).replace(QRegularExpression(QStringLiteral("\\.png$"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("-assistant.png"));
                 if (ball->grab().save(ballPath, "PNG")) report.insert(QStringLiteral("assistant"), ballPath);
             }
+            for (QDialog* dialog : m_window->findChildren<QDialog*>())
+                if (dialog->isVisible()) {
+                    const QString dialogPath = QString(path).replace(QRegularExpression(QStringLiteral("\\.png$"), QRegularExpression::CaseInsensitiveOption),
+                                                                     QStringLiteral("-") + dialog->objectName() + QStringLiteral(".png"));
+                    if (dialog->grab().save(dialogPath, "PNG")) report.insert(dialog->objectName(), dialogPath);
+                }
             done(toolResult(report, !saved));
         });
         return;

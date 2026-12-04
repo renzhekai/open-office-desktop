@@ -2093,7 +2093,11 @@ AiSettingsDialog* MainWindow::openAiSettings()
         m_aiSettings = new AiSettingsDialog(m_localAi, this);
         m_aiSettings->setAttribute(Qt::WA_DeleteOnClose);
         connect(m_aiSettings, &AiSettingsDialog::relocateRequested, this, &MainWindow::relocateApplication);
+        connect(m_aiSettings, &AiSettingsDialog::darkRequested, this, [this](bool dark) {
+            if (m_themeAction->isChecked() != dark) m_themeAction->trigger();
+        });
     }
+    m_aiSettings->setDark(m_darkTheme);
     m_aiSettings->show();
     m_aiSettings->raise();
     m_aiSettings->activateWindow();
@@ -3002,6 +3006,7 @@ void MainWindow::applyTheme()
         for (QAbstractButton* button : m_recentBox->findChildren<QAbstractButton*>())
             if (auto* row = dynamic_cast<RecentRow*>(button)) row->setDark(m_darkTheme);
     if (m_assistantBall) m_assistantBall->setDarkTheme(m_darkTheme);
+    if (m_aiSettings) m_aiSettings->setDark(m_darkTheme);
     if (m_engine) m_engine->setEditorAppearance(m_darkTheme);
     if (m_assistantAction) m_assistantAction->setIcon(art::assistantIcon(18, m_darkTheme));
 }
