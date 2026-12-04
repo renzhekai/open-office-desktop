@@ -15,6 +15,9 @@
 
 class QAction;
 class QCloseEvent;
+class QDragEnterEvent;
+class QDropEvent;
+class QFrame;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
@@ -24,6 +27,7 @@ class QVBoxLayout;
 namespace openoffice {
 
 class AssistantBall;
+class CreateCard;
 class AiSettingsDialog;
 class LocalAssistant;
 class OfficeEngine;
@@ -82,6 +86,9 @@ public:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    // A document dropped on the window (outside the editor) opens.
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
     // The assistant ball is a separate floating window: keep it with this one.
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
@@ -138,6 +145,20 @@ private:
     void applyTheme();
     void showFeedback(const QString& message, bool error = false);
     void showAbout();
+    void refreshRecentDocuments(); // the home page's 最近使用: real documents only
+    void setRailCollapsed(bool collapsed, bool animate);
+    QFrame* m_sidebar = nullptr;
+    QList<QPushButton*> m_railButtons; // text when wide, icon only when narrow
+    QList<QWidget*> m_railWideOnly;    // brand, section label, footnote
+    QPushButton* m_railToggle = nullptr;
+    bool m_railCollapsed = false;
+    bool m_railChosen = false; // the person collapsed or widened it: no more automatic changes
+    QList<CreateCard*> m_createCards;
+    QWidget* m_recentBox = nullptr;
+    QVBoxLayout* m_recentLayout = nullptr;
+    QFrame* m_selectionCard = nullptr;
+    QFrame* m_engineBanner = nullptr;
+    QPushButton* m_aiStatusPill = nullptr;
 
     OfficeEngine* m_engine;
     QAction* m_selectFileAction = nullptr;

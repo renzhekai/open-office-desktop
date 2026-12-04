@@ -10,6 +10,8 @@
 #include "ui/ai_settings_dialog.h"
 #include "ui/assistant_art.h"
 #include "ui/assistant_ball.h"
+#include "ui/home_widgets.h"
+#include "ui/theme_tokens.h"
 
 #include <QAction>
 #include <QApplication>
@@ -17,6 +19,11 @@
 #include <QCloseEvent>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QParallelAnimationGroup>
+#include <QPropertyAnimation>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -49,7 +56,7 @@
 namespace openoffice {
 namespace {
 
-enum class Glyph { Home, Folder, Document, Grid, Slides, Save, Theme, Arrow };
+enum class Glyph { Home, Folder, Document, Grid, Slides, Save, Theme, Arrow, Spark, Collapse, Expand };
 
 QIcon lineIcon(Glyph glyph, const QColor& color = QColor("#5377D4"), int size = 22)
 {
@@ -107,6 +114,19 @@ QIcon lineIcon(Glyph glyph, const QColor& color = QColor("#5377D4"), int size = 
     case Glyph::Arrow:
         painter.drawLine(QPointF(4, 12), QPointF(20, 12));
         painter.drawPolyline(QPolygonF{{14, 6}, {20, 12}, {14, 18}});
+        break;
+    case Glyph::Spark: // the assistant and its settings: a four-pointed star
+        painter.drawPolygon(QPolygonF{{12, 3}, {14, 10}, {21, 12}, {14, 14}, {12, 21}, {10, 14}, {3, 12}, {10, 10}});
+        break;
+    case Glyph::Collapse:
+        painter.drawRoundedRect(QRectF(3, 4, 18, 16), 3, 3);
+        painter.drawLine(QPointF(9, 4), QPointF(9, 20));
+        painter.drawPolyline(QPolygonF{{16, 9}, {13, 12}, {16, 15}});
+        break;
+    case Glyph::Expand:
+        painter.drawRoundedRect(QRectF(3, 4, 18, 16), 3, 3);
+        painter.drawLine(QPointF(9, 4), QPointF(9, 20));
+        painter.drawPolyline(QPolygonF{{13, 9}, {16, 12}, {13, 15}});
         break;
     }
     return QIcon(image);
@@ -252,6 +272,8 @@ MainWindow::MainWindow(OfficeEngine* engine, QWidget* parent)
     }
     refreshCapabilities();
     applyTheme();
+    refreshRecentDocuments();
+    if (m_aiStatusPill) m_aiStatusPill->setText(QStringLiteral("本地 AI：打开助手时检测"));
 }
 
 void MainWindow::buildActions()
@@ -260,10 +282,10 @@ void MainWindow::buildActions()
     m_homeAction->setObjectName(QStringLiteral("homeAction"));
     connect(m_homeAction, &QAction::triggered, this, [this] { m_workspace->setCurrentWidget(m_homePage); });
 
-    m_selectFileAction = new QAction(lineIcon(Glyph::Folder), QStringLiteral("选择本地文件"), this);
+    m_selectFileAction = new QAction(lineIcon(Glyph::Folder), QStringLiteral("打开本地文件"), this);
     m_selectFileAction->setObjectName(QStringLiteral("selectFileAction"));
     m_selectFileAction->setShortcut(QKeySequence::Open);
-    m_selectFileAction->setToolTip(QStringLiteral("选择文件并查看基本信息（Ctrl+O）"));
+    m_selectFileAction->setToolTip(QStringLiteral("选择一个文件并打开（Ctrl+O）"));
     connect(m_selectFileAction, &QAction::triggered, this, &MainWindow::chooseDocument);
 
     m_openDocumentAction = new QAction(lineIcon(Glyph::Arrow), QStringLiteral("打开所选文件"), this);
@@ -364,25 +386,53 @@ void MainWindow::buildInterface()
     horizontal->setSpacing(0);
 
     auto* sidebar = new QFrame(central);
+    m_sidebar = sidebar;
     sidebar->setObjectName(QStringLiteral("sidebar"));
-    sidebar->setFixedWidth(204);
+    sidebar->setFixedWidth(200);
     auto* sideLayout = new QVBoxLayout(sidebar);
-    sideLayout->setContentsMargins(20, 28, 20, 20);
-    sideLayout->setSpacing(12);
-    sideLayout->addWidget(textLabel(QStringLiteral("OPEN OFFICE"), "brandLabel", sidebar));
-    sideLayout->addWidget(textLabel(QStringLiteral("你的桌面工作空间"), "mutedLabel", sidebar));
-    sideLayout->addSpacing(26);
-    auto* homeButton = actionButton(m_homeAction, "homeNavButton", sidebar);
-    homeButton->setProperty("navActive", true);
-    sideLayout->addWidget(homeButton);
-    auto* localButton = actionButton(m_selectFileAction, "localFilesNavButton", sidebar);
-    localButton->setText(QStringLiteral("本地文件"));
-    sideLayout->addWidget(localButton);
-    sideLayout->addWidget(actionButton(m_editorPageAction, "editorNavButton", sidebar));
+    sideLayout->setContentsMargins(10, 14, 10, 14);
+    sideLayout->setSpacing(4);
+    auto* brand = textLabel(QStringLiteral("Open Office"), "brandLabel", sidebar);
+    brand->setContentsMargins(10, 0, 0, 10);
+    sideLayout->addWidget(brand);
+    m_railWideOnly << brand;
+    const auto railButton = [this, sidebar](QAction* action, const QString& text, Glyph glyph, const char* name) {
+        auto* button = new QPushButton(lineIcon(glyph, QColor("#7D8696"), 18), text, sidebar);
+        button->setObjectName(QString::fromLatin1(name));
+        button->setProperty("fullText", text);
+        button->setIconSize(QSize(18, 18));
+        button->setCursor(Qt::PointingHandCursor);
+        button->setToolTip(text);
+        button->setEnabled(!action || action->isEnabled());
+        if (action) {
+            connect(button, &QPushButton::clicked, action, &QAction::trigger);
+            connect(action, &QAction::changed, button, [button, action] { button->setEnabled(action->isEnabled()); });
+        }
+        m_railButtons << button;
+        return button;
+    };
+    sideLayout->addWidget(railButton(m_homeAction, QStringLiteral("开始"), Glyph::Home, "homeNavButton"));
+    m_railButtons.last()->setProperty("navActive", true); // the home page shows first
+    sideLayout->addWidget(railButton(m_selectFileAction, QStringLiteral("打开文件"), Glyph::Folder, "localFilesNavButton"));
+    sideLayout->addWidget(railButton(m_editorPageAction, QStringLiteral("编辑器"), Glyph::Document, "editorNavButton"));
+    auto* section = textLabel(QStringLiteral("扩展与偏好"), "railSectionLabel", sidebar);
+    section->setContentsMargins(10, 10, 0, 2);
+    sideLayout->addWidget(section);
+    m_railWideOnly << section;
+    auto* settingsButton = railButton(nullptr, QStringLiteral("AI 与设置"), Glyph::Spark, "aiSettingsNavButton");
+    connect(settingsButton, &QPushButton::clicked, this, [this] { openAiSettings(); });
+    sideLayout->addWidget(settingsButton);
     sideLayout->addStretch();
-    auto* localNote = textLabel(QStringLiteral("本地优先\nWindows 桌面应用"), "sidebarFootnote", sidebar);
-    localNote->setWordWrap(true);
+    m_railToggle = railButton(nullptr, QStringLiteral("收起侧栏"), Glyph::Collapse, "railToggleButton");
+    connect(m_railToggle, &QPushButton::clicked, this, [this] {
+        m_railChosen = true;
+        setRailCollapsed(!m_railCollapsed, true);
+    });
+    sideLayout->addWidget(m_railToggle);
+    auto* localNote = textLabel(QStringLiteral("基于 ONLYOFFICE"), "sidebarFootnote", sidebar);
+    localNote->setContentsMargins(10, 4, 0, 0);
     sideLayout->addWidget(localNote);
+    m_railWideOnly << localNote;
     horizontal->addWidget(sidebar);
 
     m_workspace = new QStackedWidget(central);
@@ -397,18 +447,21 @@ void MainWindow::buildInterface()
     auto* content = new QWidget(scroll);
     content->setObjectName(QStringLiteral("homeContent"));
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(32, 22, 32, 18);
-    layout->setSpacing(14);
+    layout->setContentsMargins(40, 32, 40, 24);
+    layout->setSpacing(22);
 
-    auto* headingLayout = new QVBoxLayout;
-    headingLayout->setSpacing(6);
+    auto* hero = new QHBoxLayout;
+    hero->setSpacing(10);
     auto* heading = textLabel(QStringLiteral("从一份文档开始"), "pageHeading", content);
-    headingLayout->addWidget(heading);
-    auto* intro = textLabel(QStringLiteral("为文档、表格和演示准备的桌面工作空间。"), "mutedLabel", content);
-    headingLayout->addWidget(intro);
-    layout->addLayout(headingLayout);
+    hero->addWidget(heading, 1, Qt::AlignBottom);
+    auto* selectButton = actionButton(m_selectFileAction, "selectFileButton", content);
+    selectButton->setProperty("primary", true);
+    selectButton->setIcon(lineIcon(Glyph::Folder, QColor("#FFFFFF"), 18));
+    hero->addWidget(selectButton, 0, Qt::AlignBottom);
+    layout->addLayout(hero);
 
     auto* engineBanner = new QFrame(content);
+    m_engineBanner = engineBanner;
     engineBanner->setObjectName(QStringLiteral("engineBanner"));
     auto* bannerLayout = new QVBoxLayout(engineBanner);
     bannerLayout->setContentsMargins(18, 12, 18, 12);
@@ -422,46 +475,26 @@ void MainWindow::buildInterface()
     layout->addWidget(engineBanner);
 
     auto* cardsLayout = new QHBoxLayout;
-    cardsLayout->setSpacing(14);
-    const auto addCard = [&](const QString& title, const QString& details, Glyph glyph,
-                             const QColor& color, QAction* action, const char* name) {
-        auto* card = new QFrame(content);
-        card->setObjectName(QStringLiteral("documentCard"));
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(18, 18, 18, 16);
-        cardLayout->setSpacing(10);
-        auto* titleLayout = new QHBoxLayout;
-        titleLayout->setSpacing(11);
-        auto* icon = new QLabel(card);
-        icon->setPixmap(lineIcon(glyph, color, 26).pixmap(26, 26));
-        icon->setFixedSize(28, 28);
-        icon->setAccessibleName(title);
-        titleLayout->addWidget(icon);
-        titleLayout->addWidget(textLabel(title, "cardHeading", card));
-        titleLayout->addStretch();
-        cardLayout->addLayout(titleLayout);
-        cardLayout->addWidget(textLabel(details, "mutedLabel", card));
-        cardLayout->addWidget(actionButton(action, name, card));
+    cardsLayout->setSpacing(10);
+    const auto addCard = [&](CreateCard::Kind kind, const QString& title, const QString& details, QAction* action, const char* name) {
+        auto* card = new CreateCard(kind, title, details, content);
+        card->setObjectName(QString::fromLatin1(name));
+        card->setEnabled(action->isEnabled());
+        connect(card, &QAbstractButton::clicked, action, &QAction::trigger);
+        connect(action, &QAction::changed, card, [card, action] { card->setEnabled(action->isEnabled()); });
         cardsLayout->addWidget(card, 1);
+        m_createCards << card;
     };
-    addCard(QStringLiteral("文档"), QStringLiteral("文字与排版 · DOCX"), Glyph::Document,
-            QColor("#5377D4"), m_createTextAction, "createTextButton");
-    addCard(QStringLiteral("表格"), QStringLiteral("数据与计算 · XLSX"), Glyph::Grid,
-            QColor("#378A6C"), m_createSpreadsheetAction, "createSpreadsheetButton");
-    addCard(QStringLiteral("演示"), QStringLiteral("思路与表达 · PPTX"), Glyph::Slides,
-            QColor("#B97843"), m_createPresentationAction, "createPresentationButton");
+    addCard(CreateCard::Kind::Text, QStringLiteral("新建文档"), QStringLiteral("文字、长文排版与样式"), m_createTextAction, "createTextButton");
+    addCard(CreateCard::Kind::Spreadsheet, QStringLiteral("新建表格"), QStringLiteral("公式计算、排序筛选与图表"),
+            m_createSpreadsheetAction, "createSpreadsheetButton");
+    addCard(CreateCard::Kind::Presentation, QStringLiteral("新建演示"), QStringLiteral("清晰的结构与表达"),
+            m_createPresentationAction, "createPresentationButton");
     layout->addLayout(cardsLayout);
 
-    auto* selectionHeader = new QHBoxLayout;
-    selectionHeader->addWidget(textLabel(QStringLiteral("本地文件"), "sectionHeading", content));
-    selectionHeader->addStretch();
-    auto* selectButton = actionButton(m_selectFileAction, "selectFileButton", content);
-    selectButton->setProperty("primary", true);
-    selectButton->setIcon(lineIcon(Glyph::Folder, QColor("#FFFFFF")));
-    selectionHeader->addWidget(selectButton);
-    layout->addLayout(selectionHeader);
-
+    // The file picked but not opened (when it cannot be opened here yet).
     auto* selectionCard = new QFrame(content);
+    m_selectionCard = selectionCard;
     selectionCard->setObjectName(QStringLiteral("selectionCard"));
     auto* selectionLayout = new QVBoxLayout(selectionCard);
     selectionLayout->setContentsMargins(20, 16, 20, 16);
@@ -488,13 +521,34 @@ void MainWindow::buildInterface()
     selectionBottom->addWidget(m_openButton);
     selectionLayout->addLayout(selectionBottom);
     layout->addWidget(selectionCard);
+    selectionCard->hide();
+
+    // 最近使用: the documents opened or saved here; empty until there is one. A document can be
+    // dropped anywhere on the window.
+    layout->addWidget(textLabel(QStringLiteral("最近使用"), "sectionHeading", content));
+    m_recentBox = new QFrame(content);
+    m_recentBox->setObjectName(QStringLiteral("recentCard"));
+    m_recentLayout = new QVBoxLayout(m_recentBox);
+    m_recentLayout->setContentsMargins(12, 12, 12, 12);
+    m_recentLayout->setSpacing(0);
+    layout->addWidget(m_recentBox);
+    setAcceptDrops(true);
 
     m_feedbackLabel = textLabel(m_engine && m_engine->capabilities().available
-        ? QStringLiteral("选择本地文件后，点击打开进入编辑器。")
-        : QStringLiteral("文件编辑能力接入后，将在此窗口内打开文档。"), "activityStatusLabel", content);
+        ? QString() : QStringLiteral("文件编辑能力接入后，将在此窗口内打开文档。"), "activityStatusLabel", content);
     m_feedbackLabel->setWordWrap(true);
     layout->addWidget(m_feedbackLabel);
     layout->addStretch(1);
+    // What the local AI is doing, at the foot of the page; a click opens its settings.
+    m_aiStatusPill = new QPushButton(content);
+    m_aiStatusPill->setObjectName(QStringLiteral("aiStatusPill"));
+    m_aiStatusPill->setCursor(Qt::PointingHandCursor);
+    m_aiStatusPill->setIcon(lineIcon(Glyph::Spark, QColor("#7D8696"), 16));
+    connect(m_aiStatusPill, &QPushButton::clicked, this, [this] { openAiSettings(); });
+    auto* footer = new QHBoxLayout;
+    footer->addWidget(m_aiStatusPill);
+    footer->addStretch();
+    layout->addLayout(footer);
     scroll->setWidget(content);
     pageLayout->addWidget(scroll);
     m_workspace->addWidget(m_homePage);
@@ -516,7 +570,19 @@ void MainWindow::buildInterface()
     m_assistantBall->setArea(m_editorPage); // it belongs to the document page
     connect(m_assistantBall, &AssistantBall::commandSubmitted, this,
             [this](const AssistantCommand& command) { runAssistantCommand(command); });
-    connect(m_workspace, &QStackedWidget::currentChanged, this, [this] { updateAssistantVisibility(); });
+    connect(m_workspace, &QStackedWidget::currentChanged, this, [this] {
+        updateAssistantVisibility();
+        const bool editing = m_workspace->currentWidget() == m_editorPage;
+        for (QPushButton* button : m_railButtons) {
+            const QString name = button->objectName();
+            button->setProperty("navActive", (name == QStringLiteral("homeNavButton") && !editing)
+                                                 || (name == QStringLiteral("editorNavButton") && editing));
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+        }
+        if (!m_railChosen) setRailCollapsed(editing, true);
+        if (!editing) refreshRecentDocuments();
+    });
 
     // The local AI is detected lazily: only when the person opens the ball.
     m_localAi = new LocalAssistant(this);
@@ -560,6 +626,7 @@ void MainWindow::buildInterface()
         const LocalAiState state = m_localAi->state();
         updateModelList();
         m_assistantBall->setStatus(m_localAi->statusText(), state == LocalAiState::Ready || state == LocalAiState::Thinking);
+        if (m_aiStatusPill) m_aiStatusPill->setText(m_localAi->statusText().section(QLatin1Char('\n'), 0, 0).left(40));
         updateAssistantWorking();
         if (state == LocalAiState::Checking || state == LocalAiState::Thinking) return;
         if (state == LocalAiState::Downloading) return;
@@ -635,7 +702,99 @@ void MainWindow::chooseDocument()
 {
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("选择本地办公文件"), QString(),
         QStringLiteral("办公文件 (*.docx *.xlsx *.pptx *.pdf);;Word 文档 (*.docx);;Excel 表格 (*.xlsx);;PowerPoint 演示 (*.pptx);;PDF 文档 (*.pdf)"));
-    if (!path.isEmpty()) selectDocument(path);
+    if (path.isEmpty()) return;
+    selectDocument(path);
+    const auto capabilities = m_engine ? m_engine->capabilities() : EngineCapabilities{};
+    if (sameFile(m_selectedPath, path) && capabilities.available && capabilities.open && m_openDocumentAction->isEnabled())
+        openSelectedDocument();
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* event)
+{
+    const QList<QUrl> urls = event->mimeData()->urls();
+    if (urls.size() == 1 && urls.first().isLocalFile() && classifyDocument(urls.first().toLocalFile()) != DocumentKind::Unknown)
+        event->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent* event)
+{
+    const QList<QUrl> urls = event->mimeData()->urls();
+    if (urls.size() != 1 || !urls.first().isLocalFile()) return;
+    event->acceptProposedAction();
+    const QString path = urls.first().toLocalFile();
+    selectDocument(path);
+    if (sameFile(m_selectedPath, path) && m_openDocumentAction->isEnabled()) openSelectedDocument();
+}
+
+void MainWindow::refreshRecentDocuments()
+{
+    if (!m_recentLayout) return;
+    while (QLayoutItem* item = m_recentLayout->takeAt(0)) {
+        if (QWidget* widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
+        delete item;
+    }
+    const QList<RecentDocument> documents = recentDocuments();
+    if (documents.isEmpty()) {
+        auto* empty = new QWidget(m_recentBox);
+        auto* column = new QVBoxLayout(empty);
+        column->setContentsMargins(16, 22, 16, 22);
+        column->setSpacing(6);
+        auto* title = textLabel(QStringLiteral("暂无最近打开的文件"), "emptyTitle", empty);
+        title->setAlignment(Qt::AlignCenter);
+        auto* hint = textLabel(QStringLiteral("拖入 DOCX、XLSX、PPTX 或 PDF 文件，或点击上方新建。"), "mutedLabel", empty);
+        hint->setAlignment(Qt::AlignCenter);
+        column->addWidget(title);
+        column->addWidget(hint);
+        m_recentLayout->addWidget(empty);
+        return;
+    }
+    for (const RecentDocument& document : documents.mid(0, 8)) {
+        auto* row = new RecentRow(document, m_recentBox);
+        row->setDark(m_darkTheme);
+        connect(row, &QAbstractButton::clicked, this, [this, path = document.path] {
+            selectDocument(path);
+            if (sameFile(m_selectedPath, path) && m_openDocumentAction->isEnabled()) openSelectedDocument();
+        });
+        m_recentLayout->addWidget(row);
+    }
+}
+
+void MainWindow::setRailCollapsed(bool collapsed, bool animate)
+{
+    if (!m_sidebar) return;
+    m_railCollapsed = collapsed;
+    const int target = collapsed ? 52 : 200;
+    for (QWidget* widget : m_railWideOnly) widget->setVisible(!collapsed);
+    for (QPushButton* button : m_railButtons) {
+        button->setText(collapsed ? QString() : button->property("fullText").toString());
+        button->setProperty("railCollapsed", collapsed);
+        button->style()->unpolish(button);
+        button->style()->polish(button);
+    }
+    if (m_railToggle) {
+        m_railToggle->setProperty("fullText", collapsed ? QStringLiteral("展开侧栏") : QStringLiteral("收起侧栏"));
+        m_railToggle->setToolTip(m_railToggle->property("fullText").toString());
+        if (!collapsed) m_railToggle->setText(m_railToggle->property("fullText").toString());
+        m_railToggle->setIcon(lineIcon(collapsed ? Glyph::Expand : Glyph::Collapse, QColor("#7D8696"), 18));
+    }
+    if (!animate || art::prefersReducedMotion() || !isVisible()) {
+        m_sidebar->setFixedWidth(target);
+        return;
+    }
+    // 170 ms, a smooth stop: the editor beside it widens with it.
+    auto* group = new QParallelAnimationGroup(m_sidebar);
+    for (const QByteArray& property : {QByteArray("minimumWidth"), QByteArray("maximumWidth")}) {
+        auto* animation = new QPropertyAnimation(m_sidebar, property, group);
+        animation->setDuration(170);
+        animation->setEasingCurve(QEasingCurve::OutCubic);
+        animation->setStartValue(m_sidebar->width());
+        animation->setEndValue(target);
+        group->addAnimation(animation);
+    }
+    group->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void MainWindow::selectDocument(const QString& path)
@@ -663,6 +822,7 @@ void MainWindow::selectDocument(const QString& path)
     m_selectedInfoLabel->setText(kindName(kind) + QStringLiteral("  ·  ") + fileSize(info.size())
         + QStringLiteral("  ·  修改于 ") + info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
     m_selectionStateLabel->setText(QStringLiteral("文件已选择 · 尚未打开"));
+    if (m_selectionCard) m_selectionCard->show();
     m_workspace->setCurrentWidget(m_homePage);
     refreshCapabilities();
     showFeedback(QStringLiteral("已读取文件基本信息，尚未调用编辑引擎。"));
@@ -2376,6 +2536,7 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
     const QString previousPath = m_openedPath;
     m_openedPath = path;
     m_openedKind = kind;
+    if (!path.isEmpty() && operation != EngineOperation::Create) rememberDocument(path);
     m_localAi->setDocumentKind(kind == DocumentKind::Text ? QStringLiteral("text")
                                : kind == DocumentKind::Spreadsheet ? QStringLiteral("spreadsheet")
                                : kind == DocumentKind::Presentation ? QStringLiteral("presentation") : QString());
@@ -2405,6 +2566,7 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
         if (!m_selectedPath.isEmpty())
             m_selectionStateLabel->setText(sameFile(m_selectedPath, path)
                 ? QStringLiteral("文档已由编辑引擎加载") : QStringLiteral("文件已选择 · 尚未打开"));
+        if (m_selectionCard && sameFile(m_selectedPath, path)) m_selectionCard->hide();
         m_workspace->setCurrentWidget(m_editorPage);
         updateAssistantVisibility();
         // An open assistant follows the document: what it offers depends on the kind.
@@ -2560,6 +2722,7 @@ void MainWindow::refreshCapabilities()
         : QStringLiteral("ONLYOFFICE 接入准备中 · 未包含上游引擎"));
     m_engineStatusLabel->setText(ready ? QStringLiteral("开发版 · ONLYOFFICE 引擎已连接")
                                        : QStringLiteral("开发原型 · ONLYOFFICE 引擎未接入"));
+    if (m_engineBanner) m_engineBanner->setVisible(!ready || sessionOpenLocked);
     m_engineDescriptionLabel->setText(!ready
         ? QStringLiteral("当前可选择本地文件；编辑、新建和保存暂不可用。")
         : sessionOpenLocked ? openUnavailable
@@ -2598,74 +2761,93 @@ void MainWindow::showAbout()
 
 void MainWindow::applyTheme()
 {
-    const QString background = m_darkTheme ? "#202630" : "#F6F7FA";
-    const QString panel = m_darkTheme ? "#29313D" : "#FFFFFF";
-    const QString sidebar = m_darkTheme ? "#242C37" : "#F0F2F6";
-    const QString text = m_darkTheme ? "#EDF1F7" : "#243247";
-    const QString muted = m_darkTheme ? "#B3BDCB" : "#657186";
-    const QString border = m_darkTheme ? "#3A4657" : "#E2E7F0";
-    const QString hover = m_darkTheme ? "#354359" : "#EAF0FC";
-    const QString banner = m_darkTheme ? "#293A56" : "#EAF0FC";
-    const QString accentText = m_darkTheme ? "#C0D2FF" : "#355994";
-    const QString disabledBg = m_darkTheme ? "#303946" : "#F1F3F7";
-    const QString disabledText = m_darkTheme ? "#8492A6" : "#8792A3";
-
+    // The design tokens (theme_tokens.h): surfaces a step apart instead of borders, one accent,
+    // never pure black; dark text a little lighter in weight.
+    const ThemeTokens& t = themeTokens(m_darkTheme);
+    const auto c = [](const QColor& colour) { return cssColor(colour); };
     QString sheet = QStringLiteral(R"(
-        QMainWindow, QWidget#applicationSurface, QWidget#homeContent, QWidget#editorHostPage { background: %1; color: %4; }
-        QWidget { font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 13px; color: %4; }
-        QFrame#sidebar { background: %3; border: none; }
-        QScrollArea { background: %1; border: none; }
+        QMainWindow, QWidget#applicationSurface, QWidget#homeContent, QWidget#editorHostPage { background: @surface0; color: @ink; }
+        QWidget { font-family: "Microsoft YaHei UI", "Segoe UI"; font-size: 13px; color: @ink; }
+        QFrame#sidebar { background: @surface1; border: none; }
+        QScrollArea { background: @surface0; border: none; }
         QLabel { background: transparent; }
-        QLabel#brandLabel { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
-        QLabel#pageHeading { font-size: 28px; font-weight: 600; }
-        QLabel#eyebrowLabel { color: %5; font-size: 12px; }
-        QLabel#mutedLabel, QLabel#sidebarFootnote, QLabel#selectedFilePathLabel,
-        QLabel#selectedFileInfoLabel, QLabel#activityStatusLabel { color: %5; }
-        QLabel#sidebarFootnote { font-size: 12px; line-height: 1.5; }
-        QLabel#sectionHeading, QLabel#selectedFileNameLabel { font-size: 15px; font-weight: 600; }
-        QLabel#cardHeading { font-size: 19px; font-weight: 600; }
-        QFrame#documentCard, QFrame#selectionCard { background: %2; border: none; border-radius: 12px; }
-        QFrame#engineBanner { background: %8; border: none; border-radius: 10px; }
-        QLabel#engineStatusLabel { color: %9; font-weight: 600; }
-        QLabel#engineDescriptionLabel { color: %9; font-size: 12px; }
-        QLabel#selectionStateLabel { color: %5; font-size: 12px; }
-        QLabel#activityStatusLabel[error="true"] { color: %12; }
-        QPushButton { background: %2; border: 1px solid %6; border-radius: 7px; padding: 8px 13px; min-height: 19px; }
-        QPushButton:hover { background: %7; border-color: #8FA8DF; }
-        QPushButton:pressed { background: %8; }
-        QPushButton:focus { border: 2px solid #779BE5; padding: 7px 12px; }
-        QPushButton:disabled { color: %11; background: %10; border: 1px solid %10; }
-        QPushButton[primary="true"] { background: #446FC9; color: #FFFFFF; border-color: #446FC9; }
-        QPushButton[primary="true"]:hover { background: #365EB3; }
-        QPushButton#homeNavButton, QPushButton#localFilesNavButton, QPushButton#editorNavButton { text-align: left; padding: 10px 12px; border: none; background: transparent; }
-        QPushButton#homeNavButton { background: %8; color: %9; font-weight: 600; }
-        QPushButton#localFilesNavButton:hover, QPushButton#editorNavButton:hover { background: %7; }
-        QPushButton#editorNavButton:disabled { color: %11; background: transparent; }
-        QMenuBar, QToolBar, QStatusBar { background: %2; color: %4; border: none; }
+        QLabel#brandLabel { font-size: 15px; font-weight: @semibold; color: @ink; }
+        QLabel#railSectionLabel { color: @muted; font-size: 11px; font-weight: @semibold; }
+        QLabel#pageHeading { font-size: 28px; font-weight: @semibold; color: @ink; }
+        QLabel#eyebrowLabel { color: @secondary; font-size: 12px; }
+        QLabel#mutedLabel, QLabel#selectedFilePathLabel, QLabel#selectedFileInfoLabel, QLabel#activityStatusLabel { color: @secondary; }
+        QLabel#sidebarFootnote { color: @muted; font-size: 11px; }
+        QLabel#sectionHeading, QLabel#selectedFileNameLabel { font-size: 14px; font-weight: @semibold; color: @ink; }
+        QLabel#emptyTitle { font-size: 14px; font-weight: @medium; color: @ink; }
+        QLabel#cardHeading { font-size: 16px; font-weight: @semibold; }
+        QFrame#documentCard, QFrame#selectionCard, QFrame#recentCard { background: @surface2; border: none; border-radius: 16px; }
+        QFrame#engineBanner { background: @accentSoft; border: none; border-radius: 12px; }
+        QLabel#engineStatusLabel { color: @accent; font-weight: @semibold; }
+        QLabel#engineDescriptionLabel { color: @secondary; font-size: 12px; }
+        QLabel#selectionStateLabel { color: @secondary; font-size: 12px; }
+        QLabel#activityStatusLabel[error="true"] { color: @danger; }
+        QPushButton { background: @surface2; color: @ink; border: none; border-radius: 8px; padding: 8px 15px; min-height: 20px; font-weight: @medium; }
+        QPushButton:hover { background: @surface3; }
+        QPushButton:pressed { background: @accentSoft; }
+        QPushButton:focus { border: 1.5px solid @focus; padding: 6px 13px; }
+        QPushButton:disabled { color: @muted; background: @surface1; }
+        QPushButton[primary="true"] { background: @accent; color: #FFFFFF; }
+        QPushButton[primary="true"]:hover { background: @accentHover; }
+        QPushButton[primary="true"]:disabled { background: @surface3; color: @muted; }
+        QPushButton#homeNavButton, QPushButton#localFilesNavButton, QPushButton#editorNavButton,
+        QPushButton#aiSettingsNavButton, QPushButton#railToggleButton {
+            text-align: left; padding: 8px 10px; min-height: 20px; border: none; background: transparent; color: @secondary; border-radius: 8px; }
+        QPushButton[railCollapsed="true"] { text-align: center; padding: 8px 0px; }
+        QPushButton#homeNavButton:hover, QPushButton#localFilesNavButton:hover, QPushButton#editorNavButton:hover,
+        QPushButton#aiSettingsNavButton:hover, QPushButton#railToggleButton:hover { background: @surface3; color: @ink; }
+        QPushButton#homeNavButton[navActive="true"], QPushButton#editorNavButton[navActive="true"] { background: @surface2; color: @ink; }
+        QPushButton#editorNavButton:disabled { color: @muted; background: transparent; }
+        QPushButton#aiStatusPill { background: @surface2; color: @secondary; border-radius: 14px; padding: 6px 14px; font-size: 12px; font-weight: @regular; }
+        QPushButton#aiStatusPill:hover { background: @surface3; color: @ink; }
+        QMenuBar, QToolBar, QStatusBar { background: @surface1; color: @ink; border: none; }
         QMenuBar { padding: 2px 8px; }
-        QMenuBar::item { padding: 6px 12px; background: transparent; }
-        QMenuBar::item:selected { background: %7; border-radius: 4px; }
-        QMenu { background: %2; border: 1px solid %6; padding: 5px; }
-        QMenu::item { padding: 7px 30px 7px 22px; }
-        QMenu::item:selected { background: %7; }
-        QMenu::item:disabled { color: %11; }
-        QToolBar { padding: 5px 12px; spacing: 6px; border-bottom: 1px solid %6; }
-        QToolBar::separator { background: %6; width: 1px; margin: 5px 7px; }
-        QToolButton { border: 1px solid transparent; border-radius: 5px; padding: 6px 9px; background: transparent; }
-        QToolButton:hover { background: %7; }
-        QToolButton:focus { border-color: #779BE5; }
-        QToolButton:disabled { color: %11; }
-        QStatusBar { border-top: 1px solid %6; padding: 3px 12px; }
+        QMenuBar::item { padding: 6px 12px; background: transparent; border-radius: 6px; }
+        QMenuBar::item:selected { background: @surface3; }
+        QMenu { background: @surface2; border: 1px solid @hairlineStrong; border-radius: 10px; padding: 6px; }
+        QMenu::item { padding: 7px 30px 7px 22px; border-radius: 6px; }
+        QMenu::item:selected { background: @accentSoft; color: @ink; }
+        QMenu::item:disabled { color: @muted; }
+        QMenu::separator { height: 1px; background: @hairline; margin: 5px 8px; }
+        QToolBar { padding: 5px 12px; spacing: 6px; }
+        QToolBar::separator { background: @hairlineStrong; width: 1px; margin: 6px 7px; }
+        QToolButton { border: none; border-radius: 6px; padding: 6px 9px; background: transparent; color: @ink; }
+        QToolButton:hover { background: @surface3; }
+        QToolButton:checked { background: @accentSoft; }
+        QToolButton:focus { border: 1.5px solid @focus; }
+        QToolButton:disabled { color: @muted; }
+        QStatusBar { padding: 3px 12px; }
         QStatusBar::item { border: none; }
-        QStatusBar QLabel { color: %5; font-size: 11px; }
-        QScrollBar:vertical { width: 10px; background: %1; }
-        QScrollBar::handle:vertical { min-height: 28px; background: %6; border-radius: 5px; }
+        QStatusBar QLabel { color: @muted; font-size: 11px; }
+        QScrollBar:vertical { width: 8px; background: transparent; margin: 2px; }
+        QScrollBar::handle:vertical { min-height: 28px; background: rgba(120, 134, 158, 0.30); border-radius: 4px; }
+        QScrollBar::handle:vertical:hover { background: rgba(120, 134, 158, 0.48); }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
-        QMessageBox { background: %2; }
-    )").arg(background, panel, sidebar, text, muted, border, hover, banner, accentText)
-       .arg(disabledBg, disabledText, m_darkTheme ? "#FFB9AE" : "#B94C3E");
+        QToolTip { background: @surface2; color: @ink; border: 1px solid @hairlineStrong; border-radius: 6px; padding: 5px 8px; }
+        QMessageBox { background: @surface2; }
+    )");
+    const QList<QPair<QString, QString>> values{
+        {QStringLiteral("@surface0"), c(t.surface0)}, {QStringLiteral("@surface1"), c(t.surface1)},
+        {QStringLiteral("@surface2"), c(t.surface2)}, {QStringLiteral("@surface3"), c(t.surface3)},
+        {QStringLiteral("@secondary"), c(t.inkSecondary)}, {QStringLiteral("@muted"), c(t.inkMuted)},
+        {QStringLiteral("@ink"), c(t.inkPrimary)},
+        {QStringLiteral("@hairlineStrong"), c(t.hairlineStrong)}, {QStringLiteral("@hairline"), c(t.hairline)},
+        {QStringLiteral("@accentSoft"), c(t.accentSoft)}, {QStringLiteral("@accentHover"), c(t.accentHover)},
+        {QStringLiteral("@accent"), c(t.accent)}, {QStringLiteral("@danger"), c(t.danger)},
+        {QStringLiteral("@focus"), c(t.focusInner)},
+        {QStringLiteral("@regular"), QString::number(t.weightRegular)}, {QStringLiteral("@medium"), QString::number(t.weightMedium)},
+        {QStringLiteral("@semibold"), QString::number(t.weightSemibold)}};
+    for (const auto& [name, value] : values) sheet.replace(name, value);
     setStyleSheet(sheet);
+    for (CreateCard* card : m_createCards) card->setDark(m_darkTheme);
+    if (m_recentBox)
+        for (QAbstractButton* button : m_recentBox->findChildren<QAbstractButton*>())
+            if (auto* row = dynamic_cast<RecentRow*>(button)) row->setDark(m_darkTheme);
     if (m_assistantBall) m_assistantBall->setDarkTheme(m_darkTheme);
     if (m_engine) m_engine->setEditorAppearance(m_darkTheme);
     if (m_assistantAction) m_assistantAction->setIcon(art::assistantIcon(18, m_darkTheme));

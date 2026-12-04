@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QPushButton>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -335,6 +336,12 @@ QJsonArray McpServer::tools() const
     list.append(testTool(QStringLiteral("test.model"), QStringLiteral("测试用：换成模型列表里的这个模型（不弹出云端确认），等它就绪。"),
                          {{QStringLiteral("key"), stringProperty(QStringLiteral("builtin:<id>、ollama:<名称> 或 cloud:<服务>/<模型>。"))}},
                          {QStringLiteral("key")}));
+    list.append(testTool(QStringLiteral("test.screenshot"),
+                         QStringLiteral("测试用：把程序窗口（和打开着的助手）存成 PNG 图片；嵌入的编辑器区域可能是空白。"),
+                         {{QStringLiteral("path"), stringProperty(QStringLiteral("图片的完整路径，.png 结尾。"))},
+                          {QStringLiteral("theme"), stringProperty(QStringLiteral("可选：light 或 dark，先换成这个外观再截。"))},
+                          {QStringLiteral("page"), stringProperty(QStringLiteral("可选：home 或 editor，先切到这一页再截。"))}},
+                         {QStringLiteral("path")}));
     return list;
 }
 
@@ -401,6 +408,31 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
             done(toolResult(report, !saved));
         });
         timer->start(250);
+        return;
+    }
+    if (name == QStringLiteral("test.screenshot")) {
+        const QString path = QFileInfo(arguments.value(QStringLiteral("path")).toString()).absoluteFilePath();
+        if (!path.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive) || !QFileInfo(QFileInfo(path).absolutePath()).isDir())
+            return fail(QStringLiteral("invalid_path"), QStringLiteral("要一个已有文件夹里的 .png 路径。"));
+        const QString theme = arguments.value(QStringLiteral("theme")).toString();
+        if (!theme.isEmpty())
+            if (auto* action = m_window->findChild<QAction*>(QStringLiteral("themeAction")); action && action->isChecked() != (theme == QStringLiteral("dark")))
+                action->trigger();
+        const QString page = arguments.value(QStringLiteral("page")).toString();
+        if (!page.isEmpty())
+            if (auto* action = m_window->findChild<QAction*>(page == QStringLiteral("editor") ? QStringLiteral("editorPageAction") : QStringLiteral("homeAction")))
+                action->trigger();
+        // Let layouts and short animations settle first.
+        QTimer::singleShot(450, this, [this, path, done] {
+            if (!m_window) return;
+            const bool saved = m_window->grab().save(path, "PNG");
+            QJsonObject report{{QStringLiteral("ok"), saved}, {QStringLiteral("path"), path}};
+            if (QWidget* ball = m_window->findChild<QWidget*>(QStringLiteral("assistantBall")); ball && ball->isVisible()) {
+                const QString ballPath = QString(path).replace(QRegularExpression(QStringLiteral("\\.png$"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("-assistant.png"));
+                if (ball->grab().save(ballPath, "PNG")) report.insert(QStringLiteral("assistant"), ballPath);
+            }
+            done(toolResult(report, !saved));
+        });
         return;
     }
     if (name == QStringLiteral("test.open")) {

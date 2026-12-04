@@ -97,6 +97,7 @@ add_library(office_ui STATIC app/ui/main_window.h app/ui/main_window.cpp
     app/ui/ai_settings_dialog.h app/ui/ai_settings_dialog.cpp
     app/ui/style_profile_dialog.h app/ui/style_profile_dialog.cpp
     app/ui/relocation.h app/ui/relocation.cpp
+    app/ui/theme_tokens.h app/ui/theme_tokens.cpp app/ui/home_widgets.h app/ui/home_widgets.cpp
     app/ui/mcp_server.h app/ui/mcp_server.cpp)
 target_include_directories(office_ui PUBLIC app)
 target_link_libraries(office_ui PUBLIC office_engine office_assistant Qt6::Widgets)
