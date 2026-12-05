@@ -15,6 +15,7 @@
 
 class QAction;
 class QCloseEvent;
+class QVariantAnimation;
 class QDragEnterEvent;
 class QDropEvent;
 class QFrame;
@@ -162,6 +163,9 @@ private:
     QFrame* m_selectionCard = nullptr;
     QFrame* m_engineBanner = nullptr;
     QPushButton* m_aiStatusPill = nullptr;
+    QVariantAnimation* m_dockWidth = nullptr;
+    bool m_homeShown = false;
+    void animateHomeCards();
     QWidget* m_dockSpace = nullptr; // the strip on the right the docked assistant covers
     void setAssistantDocked(bool docked);
     // The top bar: the document's own buttons show only while there is a document.

@@ -1,3 +1,4 @@
+#include "theme_tokens.h"
 #include "style_profile_dialog.h"
 
 #include "assistant/document_style.h"
@@ -85,11 +86,27 @@ StyleProfileDialog::StyleProfileDialog(QWidget* parent) : QDialog(parent)
     buttons->addWidget(close);
     layout->addLayout(buttons);
 
-    setStyleSheet(QStringLiteral(
-        "QLabel#styleProfileIntro, QLabel#styleProfileStanding, QLabel#styleProfileDescription { color: #6E6E73; }"
-        "QLabel#styleProfileName { font-weight: 600; }"
-        "QFrame#styleProfileRow { border: 1px solid rgba(0,0,0,0.12); border-radius: 10px; }"));
+    setDark(false);
     rebuild();
+}
+
+void StyleProfileDialog::setDark(bool dark)
+{
+    const auto& t = themeTokens(dark);
+    setStyleSheet(QStringLiteral(
+        "QDialog, QScrollArea, QScrollArea > QWidget > QWidget { background: %1; }"
+        "QWidget { color: %2; } QLabel { background: transparent; } QCheckBox { spacing: 8px; }"
+        "QLabel#styleProfileIntro, QLabel#styleProfileStanding, QLabel#styleProfileDescription { color: %3; }"
+        "QLabel#styleProfileName { font-weight: %4; }"
+        "QFrame#styleProfileRow, QPushButton, QComboBox { background: %5; border: none; border-radius: 8px; padding: 5px; }"
+        "QPushButton:hover, QComboBox:hover { background: %6; }"
+        "QComboBox QAbstractItemView { background: %5; color: %2; selection-background-color: %6; selection-color: %2; }"
+        "QScrollBar:vertical { background: %1; width: 8px; }"
+        "QScrollBar::handle:vertical { background: %7; border-radius: 4px; min-height: 28px; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }")
+        .arg(t.surface0.name(), t.inkPrimary.name(), t.inkSecondary.name(), QString::number(t.weightSemibold),
+             t.surface2.name(), t.surface3.name(), t.inkMuted.name()));
 }
 
 void StyleProfileDialog::rebuild()

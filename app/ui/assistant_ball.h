@@ -24,6 +24,7 @@ class QVariantAnimation;
 namespace openoffice {
 
 class SendButton;
+class Spring2DAnimator;
 
 // The assistant is a floating ball: a small translucent window owned by the
 // main window, so it floats above the embedded editor. Drag it anywhere on the
@@ -53,6 +54,7 @@ public:
     void collapse();
     bool expanded() const { return m_expanded; }
     void setDarkTheme(bool dark);
+    void refreshMotion();
     void setWorking(bool working);
     bool working() const { return m_working; }
     // While the local AI works, the send button becomes a stop button.
@@ -196,7 +198,7 @@ private:
     void layoutContent();
     void tick();
     void ensureTimer();
-    void animateScale(qreal target, int duration, bool spring);
+    void animateScale(qreal target);
     void submit();
     void addUserMessage(const QString& text);
     void addAssistantMessage(const QString& title, const QString& text, bool ok, const QString& quote = {}, bool rich = false);
@@ -254,8 +256,8 @@ private:
     QTimer* m_timer = nullptr;
     QElapsedTimer m_clock;
     QVariantAnimation* m_expandAnimation = nullptr;
-    QVariantAnimation* m_scaleAnimation = nullptr;
-    QVariantAnimation* m_snapAnimation = nullptr;
+    Spring2DAnimator* m_scaleAnimation = nullptr;
+    Spring2DAnimator* m_snapAnimation = nullptr;
     QMetaObject::Connection m_expandFinished;
 
     bool m_docked = false;
@@ -273,6 +275,10 @@ private:
     bool m_dragging = false;
     QPoint m_pressGlobal;
     QPoint m_pressOffset;
+    Spring2DAnimator* m_jelly = nullptr;
+    QPoint m_dragSample;
+    QElapsedTimer m_dragClock;
+    qreal m_dragAngle = 0, m_stretch = 1, m_squash = 1;
     qreal m_scale = 1.0;
     qreal m_time = 2.4;
     qreal m_energy = 0;

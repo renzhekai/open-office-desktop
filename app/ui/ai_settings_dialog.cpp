@@ -6,6 +6,9 @@
 #include "ui/style_profile_dialog.h"
 #include "ui/theme_tokens.h"
 
+#include "assistant_art.h"
+#include "spring_physics.h"
+#include <QPainter>
 #include <QCheckBox>
 #include <QFormLayout>
 #include <QLineEdit>
@@ -27,6 +30,39 @@
 
 namespace openoffice {
 namespace {
+
+class SpringNavList final : public QListWidget {
+public:
+    explicit SpringNavList(QWidget* parent) : QListWidget(parent)
+    {
+        connect(this, &QListWidget::currentRowChanged, this, [this] {
+            const int y = visualItemRect(currentItem()).y();
+            if (!isVisible()) slide.setImmediate(y, 0);
+            else slide.animateTo(y, 0);
+        });
+        connect(&slide, &Spring2DAnimator::onUpdate, this, [this](double y, double, double vy) {
+            top = y; squeeze = qMin(2.5, qAbs(vy) * 0.0015); viewport()->update();
+        });
+    }
+    QColor capsule;
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (currentItem()) {
+            QRectF r = visualItemRect(currentItem());
+            if (slide.isRunning()) r.moveTop(top);
+            QPainter painter(viewport());
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(capsule);
+            painter.drawRoundedRect(r.adjusted(0, 1 + squeeze, 0, -1 - squeeze), 9, 9);
+        }
+        QListWidget::paintEvent(event);
+    }
+private:
+    Spring2DAnimator slide{kSpringSlide};
+    double top = 0, squeeze = 0;
+};
 
 QLabel* text(const QString& value, const char* name, QWidget* parent)
 {
@@ -62,7 +98,7 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
     auto* outer = new QHBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
-    m_nav = new QListWidget(this);
+    m_nav = new SpringNavList(this);
     m_nav->setObjectName(QStringLiteral("settingsNav"));
     m_nav->setFixedWidth(176);
     m_nav->setFrameShape(QFrame::NoFrame);
@@ -105,6 +141,14 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
         if (checked != m_isDark) emit darkRequested(checked);
     });
     general->addWidget(m_dark);
+    auto* reduced = new QCheckBox(QStringLiteral("减弱动态效果（减少界面过渡与弹性动画）"), this);
+    reduced->setObjectName(QStringLiteral("settingsReducedMotion"));
+    reduced->setChecked(art::reducedMotionPreference());
+    connect(reduced, &QCheckBox::toggled, this, [this](bool checked) {
+        art::setReducedMotionPreference(checked);
+        emit reducedMotionChanged(checked);
+    });
+    general->addWidget(reduced);
     general->addWidget(text(QStringLiteral("引擎"), "aiSettingsHeading", this));
     m_engine = text(QString(), "aiSettingsEngine", this);
     general->addWidget(m_engine);
@@ -205,7 +249,7 @@ void AiSettingsDialog::setDark(bool dark)
         QListWidget#settingsNav { background: @surface1; border: none; padding: 14px 8px; outline: none; }
         QListWidget#settingsNav::item { padding: 9px 12px; border-radius: 8px; color: @secondary; margin: 1px 0; }
         QListWidget#settingsNav::item:hover { background: @surface3; color: @ink; }
-        QListWidget#settingsNav::item:selected { background: @surface2; color: @ink; }
+        QListWidget#settingsNav::item:selected { background: transparent; color: @ink; }
         QLabel { background: transparent; }
         QLabel#settingsPageTitle { font-size: 20px; font-weight: @semibold; margin-bottom: 4px; }
         QLabel#aiSettingsHeading { font-weight: @semibold; margin-top: 8px; }
@@ -227,7 +271,10 @@ void AiSettingsDialog::setDark(bool dark)
         {QStringLiteral("@ink"), cssColor(t.inkPrimary)}, {QStringLiteral("@accent"), cssColor(t.accent)},
         {QStringLiteral("@semibold"), QString::number(t.weightSemibold)}};
     for (const auto& [name, value] : values) sheet.replace(name, value);
+    static_cast<SpringNavList*>(m_nav)->capsule = t.surface2;
     setStyleSheet(sheet);
+    for (auto* dialog : findChildren<StyleProfileDialog*>()) dialog->setDark(dark);
+    for (auto* dialog : findChildren<CloudProviderDialog*>()) dialog->setDark(dark);
 }
 
 void AiSettingsDialog::showPage(int index)
@@ -251,6 +298,7 @@ void AiSettingsDialog::openStyleProfile()
         dialog = new StyleProfileDialog(this);
         connect(dialog, &QDialog::finished, this, &AiSettingsDialog::rebuild);
     }
+    dialog->setDark(m_isDark);
     dialog->show();
     dialog->raise();
 }
@@ -429,6 +477,7 @@ void AiSettingsDialog::editCloud(const QString& id)
         existing = *found;
     }
     CloudProviderDialog dialog(existing, this);
+    dialog.setDark(m_isDark);
     if (dialog.exec() != QDialog::Accepted) return;
     // The model list, and the model in use if its service changed, follow at once.
     m_ai->refresh();
@@ -504,7 +553,7 @@ CloudProviderDialog::CloudProviderDialog(const CloudProvider& existing, QWidget*
     buttons->addWidget(cancel);
     buttons->addWidget(ok);
     layout->addLayout(buttons);
-    setStyleSheet(QStringLiteral("QLabel#aiSettingsNote { color: #6E6E73; } QLabel#cloudStatus { color: #C0392B; }"));
+    setDark(false);
 
     m_client = new EngineClient(this);
     connect(m_client, &EngineClient::modelsFetched, this, [this](const QStringList& models, const QString& error) {
@@ -517,9 +566,21 @@ CloudProviderDialog::CloudProviderDialog(const CloudProvider& existing, QWidget*
             m_models->setText(merged.join(QStringLiteral(", ")));
         }
         m_status->setText(error.isEmpty() ? QStringLiteral("已获取 %1 个模型；不需要的可以删掉。").arg(models.size()) : error);
-        m_status->setStyleSheet(error.isEmpty() ? QStringLiteral("color: #2E7D32;") : QString());
+        m_status->setStyleSheet(error.isEmpty() ? QStringLiteral("color: %1;").arg(themeTokens(m_dark).ok.name()) : QString());
         m_status->show();
     });
+}
+
+void CloudProviderDialog::setDark(bool dark)
+{
+    m_dark = dark;
+    const auto& t = themeTokens(dark);
+    setStyleSheet(QStringLiteral("QDialog { background: %1; } QWidget { color: %2; }"
+        "QLabel#aiSettingsNote { color: %3; } QLabel#cloudStatus { color: %4; }"
+        "QLineEdit, QPushButton { background: %5; border: none; border-radius: 6px; padding: 6px; }"
+        "QLineEdit:focus { border: 1px solid %6; }")
+        .arg(t.surface0.name(), t.inkPrimary.name(), t.inkSecondary.name(), t.danger.name(),
+             t.surface2.name(), t.focusInner.name()));
 }
 
 void CloudProviderDialog::fill(const QString& name, const QString& baseUrl, const QString& apiKey, const QString& models)
@@ -548,7 +609,7 @@ void CloudProviderDialog::fetchModels()
     m_client->setCloud(m_name->text().trimmed().isEmpty() ? QStringLiteral("服务商") : m_name->text().trimmed());
     m_fetch->setEnabled(false);
     m_status->setText(QStringLiteral("正在获取模型列表…"));
-    m_status->setStyleSheet(QStringLiteral("color: #6E6E73;"));
+    m_status->setStyleSheet(QStringLiteral("color: %1;").arg(themeTokens(m_dark).inkSecondary.name()));
     m_status->show();
     m_client->fetchModels();
 }

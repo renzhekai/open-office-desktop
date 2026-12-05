@@ -93,6 +93,7 @@ if(WIN32)
 endif()
 
 add_library(office_ui STATIC app/ui/main_window.h app/ui/main_window.cpp
+    app/ui/spring_physics.h app/ui/spring_physics.cpp
     app/ui/assistant_art.h app/ui/assistant_art.cpp app/ui/assistant_ball.h app/ui/assistant_ball.cpp
     app/ui/ai_settings_dialog.h app/ui/ai_settings_dialog.cpp
     app/ui/style_profile_dialog.h app/ui/style_profile_dialog.cpp

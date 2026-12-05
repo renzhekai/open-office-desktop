@@ -138,7 +138,7 @@ std::optional<Conversation> ConversationStore::load(const QString& id) const
 bool ConversationStore::remove(const QString& id)
 {
     if (!validId(id)) return false;
-    if (m_folder.isEmpty()) return m_memory.remove(id) > 0;
+    if (m_folder.isEmpty()) return m_memory.remove(id);
     return QFile::remove(pathFor(id));
 }
 

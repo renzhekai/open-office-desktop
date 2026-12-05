@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/theme_tokens.h"
+#include "ui/spring_physics.h"
 
 #include <QAbstractButton>
 #include <QDateTime>
@@ -22,6 +23,7 @@ public:
     enum class Kind { Text, Spreadsheet, Presentation };
     CreateCard(Kind kind, const QString& title, const QString& description, QWidget* parent = nullptr);
     void setDark(bool dark);
+    void playEntrance(int delayMs);
     QSize sizeHint() const override;
 
 protected:
@@ -30,6 +32,16 @@ protected:
     void leaveEvent(QEvent* event) override;
 
 private:
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    // Any move over the card also counts as being under the mouse: a lost enter (or a stray
+    // leave) must not leave it flat while the pointer is on it.
+    void mouseMoveEvent(QMouseEvent* event) override;
+    bool m_hovered = false;
+    Spring2DAnimator m_jelly{kSpringBounce};
+    QVariantAnimation* m_enter = nullptr;
+    QTimer m_delay;
+    double m_entrance = 1, m_sx = 1, m_sy = 1;
     void animateHover(bool on);
     Kind m_kind;
     QString m_description;

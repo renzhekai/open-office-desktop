@@ -44,6 +44,7 @@ public:
 
 signals:
     void relocateRequested(); // 迁移到其他位置…: the main window closes and moves the program
+    void reducedMotionChanged(bool reduced);
     void darkRequested(bool dark); // the 深色外观 switch
 
 private:
@@ -76,6 +77,7 @@ class CloudProviderDialog final : public QDialog {
 
 public:
     CloudProviderDialog(const CloudProvider& existing, QWidget* parent = nullptr);
+    void setDark(bool dark);
     CloudProvider provider() const { return m_saved; }
 
     // Test/automation seams.
@@ -86,6 +88,7 @@ public:
     QString modelsText() const;
 
 private:
+    bool m_dark = false;
     CloudProvider m_existing;
     CloudProvider m_saved;
     QLineEdit* m_name = nullptr;

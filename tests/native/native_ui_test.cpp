@@ -3,6 +3,7 @@
 #include "ui/assistant_art.h"
 #include "ui/ai_settings_dialog.h"
 #include "ui/assistant_ball.h"
+#include "ui/home_widgets.h"
 #include "ui/main_window.h"
 #include "ui/mcp_server.h"
 #include "ui/relocation.h"
@@ -11,6 +12,8 @@
 #include "assistant/model_catalog.h"
 #include "assistant/style_profile.h"
 
+#include "ui/spring_physics.h"
+#include <QCheckBox>
 #include <QAction>
 #include <QAbstractButton>
 #include <QMenu>
@@ -36,6 +39,7 @@
 #include <QUuid>
 #include <QStackedWidget>
 #include <QTimer>
+#include <QWindow>
 #include <QtTest>
 
 // Test-only event driver. It exercises UI lifecycle rules, never opens an
@@ -1046,6 +1050,121 @@ private slots:
         painter.drawPath(capsule);
         painter.end();
         QVERIFY(image.save(QStringLiteral("assistant-shapes-preview.png")));
+    }
+
+    void springPhysicsOverdampedAndUnderdampedBehavior()
+    {
+        using namespace openoffice;
+        for (const auto config : {kSpringDrag, kSpringPop, kSpringSlide}) {
+            Spring2DState state{config};
+            state.tx = config.stiffness == kSpringPop.stiffness ? 1 : 100;
+            state.ty = -state.tx;
+            double peak = 0;
+            bool settled = false;
+            for (int frame = 0; frame < 80 && !settled; ++frame) {
+                settled = state.step(0.016);
+                peak = qMax(peak, state.x);
+                QCOMPARE(state.y, -state.x);
+                if (config.stiffness == kSpringDrag.stiffness) QVERIFY(state.x <= 100.01);
+            }
+            QVERIFY(settled);
+            QCOMPARE(state.x, state.tx);
+            QCOMPARE(state.vx, 0.0);
+            if (config.stiffness == kSpringPop.stiffness) QVERIFY(peak > 1.05);
+        }
+        QCOMPARE(kSpringSlide.precision, 0.35);
+    }
+
+    void copyFeedbackButtonHolds2500msAndFadesOut()
+    {
+        QWidget anchor;
+        openoffice::AssistantBall ball(&anchor);
+        ball.showOutcome({QStringLiteral("selection.getText")},
+            {true, {}, {}, {{QStringLiteral("text"), QCoreApplication::applicationName()}}});
+        auto* copy = ball.findChild<QPushButton*>(QStringLiteral("assistantCopy"));
+        QVERIFY(copy);
+        const auto state = [&] { return copy->property("copyFeedbackState").toString(); };
+        const QSize resting = copy->sizeHint();
+        copy->click();
+        QCOMPARE(state(), QStringLiteral("copied"));
+        QTest::qWait(2010);
+        QCOMPARE(state(), QStringLiteral("copied"));
+        QTRY_COMPARE_WITH_TIMEOUT(state(), QStringLiteral("fading"), 760);
+        QTRY_COMPARE_WITH_TIMEOUT(state(), QStringLiteral("idle"), 520);
+        QCOMPARE(copy->sizeHint(), resting);
+    }
+
+    void reducedMotionSettingPersistsAndControlsHelper()
+    {
+        ScopedEnvironment env("OPEN_OFFICE_REDUCED_MOTION", "0");
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        auto* check = window.openAiSettings()->findChild<QCheckBox*>(QStringLiteral("settingsReducedMotion"));
+        QVERIFY(check);
+        for (bool reduced : {true, false}) {
+            check->setChecked(reduced);
+            QCOMPARE(openoffice::aiSettings().value(QStringLiteral("ui/reducedMotion")).toBool(), reduced);
+            QCOMPARE(openoffice::art::prefersReducedMotion(), reduced);
+        }
+        openoffice::aiSettings().remove(QStringLiteral("ui/reducedMotion"));
+    }
+
+    void createCardHoverFollowsMouseMovesWithoutEnter()
+    {
+        // The "+" plate fills with the accent while the card is under the mouse. A move over the
+        // card must be enough even when Qt never delivered the enter (12-04: the third card
+        // often stayed flat, and the pointer stayed an arrow), and a leave must still put it back.
+        ScopedEnvironment env("OPEN_OFFICE_REDUCED_MOTION", "1");
+        QWidget page; // the card sits in the window like on the home page, not as a window itself
+        auto* card = new openoffice::CreateCard(openoffice::CreateCard::Kind::Presentation, QStringLiteral("新建演示"),
+                                                QStringLiteral("清晰的结构与表达"), &page);
+        card->resize(card->sizeHint());
+        page.resize(card->size() + QSize(40, 40));
+        card->move(20, 20);
+        page.show();
+        QWindow* handle = page.windowHandle();
+        QVERIFY(handle);
+        handle->setCursor(Qt::ArrowCursor); // what Qt leaves up when it skips the enter
+        const QPoint plate(229, 144); // inside the "+" plate both resting and lifted, off the cross
+        const auto plateColour = [&] { return card->grab().toImage().pixelColor(plate); };
+        const QColor resting = plateColour();
+        const QPointF inside(card->width() / 2.0, card->height() / 2.0);
+        QMouseEvent move(QEvent::MouseMove, inside, card->mapToGlobal(inside), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(card, &move);
+        const QColor hovered = plateColour();
+        QVERIFY2(hovered != resting, qPrintable(hovered.name() + QStringLiteral(" == ") + resting.name()));
+        QCOMPARE(handle->cursor().shape(), Qt::PointingHandCursor);
+        QMouseEvent again(QEvent::MouseMove, inside, card->mapToGlobal(inside), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(card, &again);
+        QCOMPARE(plateColour(), hovered);
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(card, &leave);
+        QCOMPARE(plateColour(), resting);
+    }
+
+    void streamingReplyPreservesTextAndSettlesCleanly()
+    {
+        for (const QByteArray setting : {QByteArray("0"), QByteArray("1")}) {
+            ScopedEnvironment env("OPEN_OFFICE_REDUCED_MOTION", setting);
+            QWidget anchor;
+            openoffice::AssistantBall ball(&anchor);
+            ball.beginReply(QStringLiteral("本地 AI"));
+            const QString prefix = QCoreApplication::applicationName();
+            ball.appendReply(prefix);
+            auto* body = ball.findChild<QLabel*>(QStringLiteral("assistantBody"));
+            QVERIFY(body);
+            QCOMPARE(body->text(), prefix);
+            ball.appendReply(QStringLiteral("。"));
+            const QString result = prefix + QStringLiteral("。");
+            QCOMPARE(body->text(), result);
+            QCOMPARE(ball.lastMessageText(), result);
+            ball.endReply({}, true);
+            QTest::qWait(160);
+            auto* timer = body->findChild<QTimer*>(QStringLiteral("streamingRevealTimer"));
+            QVERIFY(timer && !timer->isActive());
+            QCOMPARE(body->text(), result);
+            QCOMPARE(ball.lastMessageText(), result);
+        }
     }
 
     void assistantBallArtRendersBothThemes()

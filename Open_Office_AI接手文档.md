@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新：2026-12-04（本机时间），更新者：Antigravity（监督员）＋ codex-cli（gpt-6.2-astra / high），第 81 条  
+最后更新：2026-12-05（本机时间），更新者：Claude Code（Opus 5.5），第 82 条补记 hover 修复  
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -22,6 +22,8 @@
 **默认入口（2026-11-27 起）：** `build/full-source-run-builtin-ai-r22`（按用户规则“每次装最新版”，与安装包一致；第 71 条）。之前是 r19（2026-11-23，第 69 条）。之前是 r18（2026-11-21，第 66 条）。之前是 r17（2026-11-20，第 64 条）。同日更早是 r16（第 62 条）。同日更早是 r14（第 59 条）；r15 装配后发现草稿标题层级的问题，改好出了 r16，r15 没有发布。之前是 r12（2026-11-17，第 57 条）；r13 装配后发现问题，没有发布（第 59 条）。以后每次修改后都换成新的最新版本。之前是 r11、r10（2026-11-16，第 55、53 条）、r9（2026-11-09，第 51 条）。
 
 **新版前端 HTML 视觉原型与 AI 合并接入说明（2026-12-03～04，独立目录，未改动任何老代码，第 73–77 条）：** `frontend-v2-prototype/`（直接双击 `index.html` 即可离线浏览，无需构建）。采用“42px 无边框一体化标题栏 + 编辑时自动收窄 52px 左侧轨 + AI 悬浮玻璃球⇄右侧停靠栏双形态 + 深浅色全适配分页设置中心”，落地 `requirements.md` 全部 10 条视觉打磨规范、Q 弹物理微交互与 AI 思考态动效、创作手感引擎及高跟手速度全链路调校，严守零假数据规范。另已在 `frontend-v2-prototype/AI合并接入说明.md` 写好供另一 AI 快速合并到 Qt 6 + ONLYOFFICE 桌面端的完整指南，明确要求**合并后彻底去除所有面向用户展示、演示与解释的文字和检验组件**并给出逐行清理表与零残留校验正则。
+
+**最新进展（2026-12-05）：** 第 82 条（阶段 1 动效）已验收（全量编译 0 警告、CTest 全过、截图核对、加固两处），还没提交推送。首页“新建演示”卡片经常没有 hover 效果的问题已修好（用户 12-05 用诊断版复测说“应该已经修复了”）：诊断日志证实 Qt 偶尔把鼠标交给这张卡片却不发进入事件，“鼠标在卡片上移动也算”的兜底补上了 hover，这次又补上手形光标；临时诊断代码已删，全量编译 0 警告、CTest 全过。Qt 为什么跳过进入事件还没查明。第 83 条用 Gemini（xhigh）出了第一轮审美数据（14 个风格包、检查规则、表格美化改进、演示版式），还没写进程序。
 
 **已经达到：** 上一个默认入口 `build/full-source-run-local-ai/OpenOffice.exe`（2026-11-07 用户第二次要求“设为默认入口”，第 13 节第 33 条）能启动，能打开、编辑、保存现有 DOCX，退出后能重开。它还能新建 DOCX、首次保存时选位置、另存为，在同一窗口换文档（第 26、27 条）。它带有 AI 助手悬浮球（第 29、30 条），并能接本机 Ollama 本地模型（第 32 条）。原生核心、V8、转换器、桌面核心以及编辑器的 5 个 WASM 引擎均已从源码编译（边界：PDF 加载器模板 JS 与两个原生桥 JS 取自官方生成文件；CEF、Qt 为第三方预编译）。已验收的 `build/full-source-run-assistant-ball-r7`（上一个默认入口，2026-11-07 的安装包装的是它）、`build/full-source-run-host-saveas-r2`（更早的默认入口，2026-11-06 的安装包和便携包装的是它）、`build/full-source-run-wasm-candidate`、`build/full-source-run` 与 `build/native-engine-run` 保留为回退。
 
@@ -1423,8 +1425,35 @@ python -B scripts/verify_full_source_docx_sample.py
     - **验证结果：**
       - 无悬停 4 路径（失焦切深色、顶栏切深色、设置中心切深色后关闭、顶栏切回浅色）× 7 轮共 **28/28 通过**；监督员复核 `v2-dark.png` 与 `v2-light.png`（`build/wasm-source/tmp/titlebar-fix/`）：深色背景灰度 30、三键笔画 234/234/215，浅色背景 237、笔画 36/36/54；150% DPI 实测每键 `69×63` 物理像素（精确 `46×42` 逻辑像素），三键笔画中心 `32.5px` 垂直居中对齐全顶栏；
       - 真实桌面物理鼠标点击最大化→还原→再最大化→还原、orphan UP 与移出/失焦/捕获取消均无误触发、物理最小化/关闭、空白区拖动、双击、顶边缩放与 `OPEN_OFFICE_CLASSIC_TITLE=1` 经典回退全部通过；
-      - 完整构建 `titlebar-caption-fix-2` 通过，**CTest 129/129 全绿**（21 + 51 + 57），`app/ui/` 残留文案扫描 0 命中，开发版 `build/full-source-run-dev/OpenOffice.exe` 已同步（SHA-256 一致）。
-    - **下一步路线（用户确认“都要”）：** ① 阶段 1 补齐新版前端剩余动效与 10 条规范收口（方案已拟就待用户最后点头）；② 阶段 2 编辑器 5 项缺口功能（插图片、打印、导出 PDF、全屏放映、打开链接）＋表格/演示助手进阶；③ 阶段 3 Gemini 提升 AI 助手审美方案。
+      - 完整构建 `titlebar-caption-fix-2` 通过，**CTest 129/129 全绿**（21 + 51 + 57），`app/ui/` 残留文案扫描 0 命中，开发版 `build/full-source-run-dev/OpenOffice.exe` 已同步（SHA-256 一致），已提交并推送至 `origin/main`（`f062dad`）。
+    - **下一步路线（用户确认“都要”）：** ① 阶段 1 补齐新版前端剩余动效与 10 条规范收口（见第 82 条）；② 阶段 2 编辑器 5 项缺口功能（插图片、打印、导出 PDF、全屏放映、打开链接）＋表格/演示助手进阶；③ 阶段 3 Gemini 提升 AI 助手审美方案。
+82. **完成阶段 1：前端二阶弹簧动效与 10 条视觉规范全面收口（2026-12-04，Antigravity 监督审查，`codex-cli` `gpt-6.2-astra` / `high` 执行）：**
+    - **背景与范围：** 用户测试 `f062dad` 无误后放行阶段 1。在保留 42px 一体化标题栏、`46×42` 矢量自绘三键与全部 129 项既有测试契约的前提下，补齐 `frontend-v2-prototype` 中尚未落地的二阶弹簧物理、流式渐入、复制 2.5 秒淡出、玻璃球双能量弧、滑动高亮胶囊、卡片果冻与错峰入场及持久化减弱动态开关。
+    - **改动文件（17 个，含新增 2 个）：** `CMakeLists.txt`、新增 `app/ui/spring_physics.{h,cpp}`、`app/ui/assistant_art.{h,cpp}`、`app/ui/assistant_ball.{h,cpp}`、`app/ui/ai_settings_dialog.{h,cpp}`、`app/ui/style_profile_dialog.{h,cpp}`、`app/ui/home_widgets.{h,cpp}`、`app/ui/main_window.{h,cpp}`、`app/assistant/conversation_store.cpp`（消除既有 `QHash::remove() > 0` MSVC 警告）、`tests/native/native_ui_test.cpp`。
+    - **核心实现：**
+      - **二阶弹簧引擎（`spring_physics.{h,cpp}`）：** 子步进半隐式欧拉积分（`dt <= 2ms`），内置五组已调校常量：`kSpringDrag(1200/80)`、`kSpringPop(380/18)`、`kSpringBounce(580/23)`、`kSpringSlide(760/32, precision=0.35)`、`kSpringJelly(620/24)`；`Spring2DAnimator` 在 `prefersReducedMotion()` 或 `offscreen` 下即时落位触发 `onRest()`。
+      - **减弱动态开关与全子弹窗深浅色：** `art::reducedMotionPreference()` / `setReducedMotionPreference(bool)` 持久化到 `aiSettings()`（`ui/reducedMotion`），支持 `OPEN_OFFICE_REDUCED_MOTION=0/1` 覆盖；设置中心「常规与外观」新增 `settingsReducedMotion` 开关并同步刷新 `AssistantBall` 计时器；为 `StyleProfileDialog`、`CloudProviderDialog` 增加 `setDark(bool)` 随设置中心同步切换。
+      - **玻璃球思考态（`assistant_art.cpp`）：** `paintBall` 新增蓝→靛双色呼吸光晕、液态果冻呼吸形变、花瓣绽放与旋转提速及发光核心脉动；`paintActivityArc` 升级为顺时针主弧＋逆时针伴随彗星弧双流光能量弧。
+      - **AI 助手交互与视觉（`assistant_ball.{h,cpp}`）：** `colorsFor` 切换至 `themeTokens`（含 `weightSemibold` 与双环焦点 `focusOuter 4.5px / focusInner 1.5px`）；拖拽 1:1 跟手＋速度果冻拉伸（`±7%` 上限）＋松手 `kSpringJelly` 回弹与 `kSpringDrag(1200/80)` 边界过阻尼归位；`ThinkingDots` 新增流光扫字与 2 条柔光呼吸条；`SendButton` 发送⇄停止键采用 `kSpringPop(380/18)` 弹性变形为 `danger` 红底白块；`StreamingReplyLabel`（继承 `QLabel`，保留 `objectName("assistantBody")` 与即时 `text()`/`lastMessageText()` 契约）实现 `90ms/30ms` 模糊渐入并在落定或拖选时无缝切回原生绘制；`CopyFeedbackButton` 实现 `380/18` 勾选弹入＋`2500ms` 保持＋`380ms` 自动淡出；展开/折叠与右侧停靠宽度（`210ms OutCubic`）平滑过渡。
+      - **首页与导览交互（`home_widgets.{h,cpp}`、`main_window.{h,cpp}`、`ai_settings_dialog.cpp`）：** `CreateCard` 新增按压微压与点击释放 `kSpringBounce` 果冻回弹及首页 `0/40/80ms` 错峰入场；`SpringNavList`（设置导航）与 `SpringSidebarFrame`（主侧轨）接入 `kSpringSlide(760/32)` 滑动高亮胶囊（含速度纵压）。
+    - **两轮监督视觉 QA 与修复：** 首轮实机截图审查发现 5 项视觉/绘制缺陷并由 `codex-cli` 二轮全部修毕：① 助手快捷芯片 `chip` 与面板底色 `history` 同为 `surface1` 导致隐身→改为 `surface2`；② `StyleProfileDialog` 的 `QCheckBox { background: transparent; }` 令深色复选框方框消失→仅对 `QLabel` 设透明并补齐下拉框与滚动条深色令牌；③ `StreamingReplyLabel` 与 `CopyFeedbackButton` 显式跟随控件前景色，防止深色 QSS 下闪黑；④ `MainWindow::applyTheme()` 末尾调 `updateTopBar()` 并同步刷新 `m_settingsAction` 齿轮配色，根治首页切深色后太阳图标滞留与齿轮偏暗；⑤ 侧栏胶囊补齐速度纵压、卡片卡内释放补轻果冻初速度及中途切减弱动态立即落位。
+    - **验证与证据（`build/full-source/host-evidence/stage1-motion-polish-2/`、`build/wasm-source/tmp/stage1-polish/`）：**
+      - 清理宿主目标后全量重编 **0 警告、0 错误**；
+      - CTest **133/133 全绿**（`engine_contract` 21/21、`native_ui` 55/55 含 4 项新增动效/时序/持久化/流式单测、`assistant` 57/57），且 4 项新增动效测试在 Windows 原生显示后端复跑 **4/4 通过**；
+      - `app/ui/` 展示文案正则扫描 **0 命中**，`git diff --check` 通过；
+      - 5 张真实桌面隔离配置截图（`home-light.png`、`home-dark.png`、`settings-dark.png`、`style-profile-dark.png`、`assistant-dark.png`）全部经监督员复核通过；
+      - 构建产物已同步至 `build/full-source-run-dev/OpenOffice.exe`（SHA-256 `E5AF56A26FD35D8BC8CB54FE0674789A722D98A8483E38A712C3501630F91D2B`），待用户确认体验后提交推送，再启动阶段 2。
+    - **Claude Code 验收（12-04，用户“查看最新进程，验收更改”）：** 逐个看了 17 个文件的改动；用正式脚本 `scripts\build_full_source_host.cmd accept-82` 重新配置、全量编译 0 警告，CTest 3 组全过（engine_contract、native_ui 55 项、assistant 57 项）；浅色/深色首页和设置中心截图核对无误（`build/wasm-source/tmp/accept82/`）。加固两处后再编译、CTest 全过：① `art::reducedMotionPreference()` 原来每次都新开一次 `aiSettings()`（Windows 上读注册表），而动画每帧、拖动每次移动都会问它，现在只读一次，开关改动时同步更新；② 回复气泡对 `StreamingReplyLabel` 的 `static_cast` 改成 `dynamic_cast`，不是这种标签时退回直接 `setText`。
+    - **用户反馈和处理：** 用户先说鼠标从“新建文档”“新建表格”划到“新建演示”会卡顿，随后说清：另外两张卡片都有放大等 hover 效果，“新建演示”上经常没有。已排除：卡片绘制（每次重绘不到 1.1 ms，三张一样）；进程内依次给三张卡片发进入/离开事件，事件循环最长停顿约 5 ms；`WM_NCHITTEST`（卡片区域都是 client）；卡片上没有别的控件盖着，首页也没有绝对定位的浮层；用户实例里助手窗口是隐藏的；用户窗口上方没有置顶或透明的外部窗口（`build/wasm-source/tmp/overlay_scan.py`，只读，只看类名和进程名）；标题栏的 `TrackMouseEvent(TME_NONCLIENT)` 只在鼠标停在最大化键上时起作用，管不到卡片。没能复现。加固：`CreateCard` 打开鼠标跟踪，鼠标在卡片上移动也算在上面，漏掉进入事件或收到多余的离开事件时也能补上（`m_hovered` 记状态，不重复启动动画）；新测试 `createCardHoverFollowsMouseMovesWithoutEnter`（不发进入事件只发移动，“+”底色要变；离开后复原）。全量编译 0 警告、CTest 全过（native_ui 56 项、assistant 57 项）。用户自己开着 `build/full-source-run-dev/OpenOffice.exe`，覆盖不了，新版本放在同目录的 `OpenOffice-hovertest.exe`（SHA-256 `B6C260BD9C9C061F194B03BDB966C278984F7956CFE3CC26C3549F9ABE6342B2`，离屏启动验证无效，见下一条）；用户复测没问题后换成正式的 `OpenOffice.exe` 并删掉它。等用户用新版本复测：没好的话问清是否开着文档、窗口是否最大化、鼠标从哪边进、点击是否正常。
+    - **12-05 用户录屏（8 秒，旧版 `OpenOffice.exe`，刚启动不久）：** 逐帧分析（`build/wasm-source/tmp/rec1205/`）：鼠标在“新建文档”“新建表格”上是手形，前 5 秒里四次横着进入“新建演示”都是**箭头**、没有 hover，在卡片里怎么移动都一直是箭头；后 3 秒三次进入都正常，之后往下移到前面失效的位置 hover 也保持。三张卡片底色相同（`#F9FBFB`，是启用状态的颜色），说明卡片没被禁用。当时用户窗口只有顶栏的 `_q_titlebar` 一个子窗口（透明、不接收鼠标），窗口上方没有别的程序的窗口，`WM_NCHITTEST` 扫全窗口在卡片处都是 client（`hittest_map.py`、`window_tree.py`，都是只读查询）。结论：是**某一段时间**里鼠标没交到这张卡片，上一条“鼠标移动也触发”的加固治不了。做了临时诊断：`app/ui/hover_probe_tmp.h`＋`app/main.cpp` 里两行（标了 TEMPORARY 12-05），设 `OPEN_OFFICE_HOVER_LOG=<文件>` 时记录原生鼠标消息、Qt 进入/离开、光标下的控件、Windows 实际显示的光标；诊断版放在 `build/full-source-run-dev/OpenOffice-hovertest.exe`（SHA-256 `3B14EB916556420EC2B98C8E46AAE2BD3D6402BB72DE5DC4F6AFE0F4D798F445`），等用户复现后看日志。**提交前必须删掉这个头文件和 main.cpp 里的两行。**更正：上面说的“隔离设置离屏启动正常”不成立：离屏模式下编辑器引擎（CEF）起不来，进程只是挂着，旧版也一样；和用户开着的实例共用 `openoffice-profile` 时也会初始化失败（要另给 `--engine-profile`）。
+    - **12-05 诊断日志结论（用户用诊断版复测后说“应该已经修复了”）：** 用户的日志（`build/wasm-source/tmp/hover-user.log`，`build/` 不进 git）里，“新建演示”卡片收到 6 次离开、**0 次进入**；光标停在这张卡片上时，Qt 认定光标下的控件就是它（`widgetAt=createPresentationButton`），但 Windows 显示箭头，窗口光标也是箭头。也就是 Qt 把鼠标交给了这张卡片，却没给它发进入事件，也没换上它的手形光标；另外两张卡片的进入、离开都成对。诊断版带着上一轮的加固（鼠标在卡片上移动也算在上面），所以 hover 恢复了。**更正上一条：**“加固治不了”的判断不对，录屏用的是没有加固的旧版。Qt 为什么跳过进入事件还没查明：试过“150% 缩放下卡片左边缘在奇数坐标、鼠标落在边缘外不到一像素”的猜想，用 Qt 自己的鼠标分发（`qt_handleMouseEvent`）做实验，Qt 6.11 照样发进入事件，猜想不成立，实验测试已删。补了一处：漏掉进入事件时光标也换成卡片的手形（`CreateCard::mouseMoveEvent` 里照 Qt 进入时的做法设窗口光标，下一个控件的进入事件会换掉它）；测试 `createCardHoverFollowsMouseMovesWithoutEnter` 改成把卡片放在窗口里（和首页一样），并检查光标从箭头变成手形。临时诊断代码（`app/ui/hover_probe_tmp.h`、`app/main.cpp` 里两行）已删，`app/main.cpp` 和提交版本一致。全量编译 0 警告、CTest 全过（native_ui 56 项、assistant 57 项、engine_contract）。`build/full-source-run-dev/OpenOffice.exe` 换成这一版（SHA-256 `5F492C536A2B8BB5602905882721523B09D3FF744BF2CF550141743DF1266DCF`），原来的（第 82 条验收版）改名 `OpenOffice.before-hover-fix.exe`，诊断版 `OpenOffice-hovertest.exe` 已删。
+    - **还没提交推送**（等用户决定）。
+
+83. **用 Gemini 做第一轮“审美蒸馏”（只产出数据，没改程序；2026-12-04，Claude Code）：**
+    - **用户要求：** 12-04 提出“让 agy 里的 Gemini 帮 AI 助手提升审美，本地模型也受益”，随后定“开发用 Gemini”“用 xhigh”。做法：开发时让 Gemini 评审并产出数据和规则，审核后写进程序，随程序发布、离线生效；运行时不调用 agy。
+    - **调用方法：** `%LOCALAPPDATA%\agy\bin\agy.exe -p "<提示>" --model gemini-4-neon-xhigh --mode plan --print-timeout 1800s`，在只放材料的空目录 `build/gemini-design/` 里运行（agy 是能读写文件的智能体，这样它碰不到项目代码）。材料由 `build/wasm-source/tmp/gemini_brief.py` 生成：现有 9 个风格包、`paletteFor` 的 Python 移植算出的实际颜色和对比度（`gemini_palette.py`）、风格包字段约束、三种文档现在怎么套样式、表格命令清单、12-01 用户反馈。不含任何个人信息。
+    - **产出（`build/gemini-design/answer-1.json`，可读摘要 `answer-1-summary.md`；`build/` 不进 git）：** 9 个现有包的修订（steady-blue 保留，其余调色相/彩度、行距、段距、场景权重；公文包行距 1.75 贴近 GB/T 9704）和 5 个新包（财税松绿、求职靛蓝、暖棕信笺、极简墨黑、学院酒红），`gemini_check.py` 按程序的 `readPack` 规则检查 14 个全过、字体都是 Windows 自带；表格检查 9 条、文档检查 9 条、演示检查 8 条（带阈值和能用的修复命令，缺的命令单独列出）；表格美化计划改进 10 条（按列类型对齐、统一小数位和千分位、日期格式、识别总标题行、三线表只画三条线、合计行加粗、清理杂乱字号、行高和冻结首行要新命令、`cells.fit` 留白）；6 个 16:9 演示版式（封面、章节、标题+要点、两栏对比、三个大数字、结尾，带区域坐标和字数规则）。
+    - **还没做：** 把这些落进程序（风格包写进 `app/assistant/style_packs.json`、表格美化计划改进写进 `defaultSheetStyle`、检查规则做成本地检查、版式留给“一句话生成整份演示”）。先做哪些等用户点头；Gemini 给的命令参数有几处和程序实际不符（例如 `borders` 是布尔值），落地时逐条核对。
 
 ## 附录 A：requirements.md 完整原文
 

@@ -1,12 +1,21 @@
 #include "assistant_ball.h"
 
 #include "assistant_art.h"
+#include "theme_tokens.h"
+#include "spring_physics.h"
 
 #include "assistant/markdown_html.h"
 
 #include <QAbstractButton>
 #include <QApplication>
 #include <QClipboard>
+#include <QStyleOptionButton>
+#include <QTextDocument>
+#include <QTextBoundaryFinder>
+#include <QTextBlock>
+#include <QAbstractTextDocumentLayout>
+#include <QtMath>
+#include <algorithm>
 #include <QGraphicsDropShadowEffect>
 #include <QGraphicsOpacityEffect>
 #include <QGridLayout>
@@ -49,20 +58,14 @@ constexpr int kCapsuleHeight = 46;
 // Apple-inspired system colours (light / dark), chosen by this project.
 struct Colors {
     QColor surface, hairline, text, secondary, chip, chipHover, bubble, accentA, accentB, ok, warn, quote, disabled,
-        history;
+        history, danger;
 };
 
 Colors colorsFor(bool dark)
 {
-    if (dark)
-        return {QColor(44, 44, 46, 246), QColor(255, 255, 255, 30), QColor("#F5F5F7"), QColor("#98989D"),
-                QColor("#3A3A3C"), QColor("#48484A"), QColor(44, 44, 46, 246), QColor("#0A84FF"),
-                QColor("#5E5CE6"), QColor("#30D158"), QColor("#FF9F0A"), QColor("#232325"), QColor("#48484A"),
-                QColor(28, 28, 30, 240)};
-    return {QColor(255, 255, 255, 248), QColor(0, 0, 0, 24), QColor("#1D1D1F"), QColor("#6E6E73"),
-            QColor("#FFFFFF"), QColor("#F2F2F7"), QColor("#FFFFFF"), QColor("#0A84FF"),
-            QColor("#5E5CE6"), QColor("#34C759"), QColor("#FF9F0A"), QColor("#F7F7FA"), QColor("#D1D1D6"),
-            QColor(242, 242, 247, 238)};
+    const auto& t = themeTokens(dark);
+    return {t.surface2, t.hairline, t.inkPrimary, t.inkSecondary, t.surface2, t.surface3, t.surface2,
+            t.accent, t.accentHover, t.ok, t.warn, t.surface0, t.inkMuted, t.surface1, t.danger};
 }
 
 // While an answer has not started: three dots that hop one after another, squashing as they
@@ -73,14 +76,20 @@ public:
     ThinkingDots(bool dark, QWidget* parent) : QWidget(parent), m_dark(dark)
     {
         setObjectName(QStringLiteral("assistantThinking"));
-        setFixedHeight(26);
+        setFixedHeight(38);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setMinimumWidth(40 + fontMetrics().horizontalAdvance(QStringLiteral("正在思考 · 000.0 秒")) + 12);
         m_clock.start();
         m_timer = new QTimer(this);
         m_timer->setInterval(16);
         connect(m_timer, &QTimer::timeout, this, [this] { update(); });
-        if (!art::prefersReducedMotion()) m_timer->start();
+        refreshMotion();
+    }
+    void refreshMotion()
+    {
+        if (motionDisabled()) m_timer->stop();
+        else m_timer->start();
+        update();
     }
     void setText(const QString& text)
     {
@@ -94,13 +103,13 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const qreal t = m_clock.elapsed() / 1000.0;
+        const qreal t = m_timer->isActive() ? m_clock.elapsed() / 1000.0 : 0;
         const QColor colours[3] = {QColor("#2F6BFF"), QColor("#0FB383"), QColor("#FF8633")};
         for (int i = 0; i < 3; ++i) {
             // A hop of 0.6 s: up on a sine, a short squash on landing.
             const qreal phase = std::fmod(t - i * 0.15 + 3.0, 0.9) / 0.9;
-            const qreal hop = art::prefersReducedMotion() ? 0 : qMax<qreal>(0, std::sin(phase * 3.14159265358979 * 1.5));
-            const qreal squash = art::prefersReducedMotion() ? 0 : (phase > 0.66 ? std::sin((phase - 0.66) / 0.34 * 3.14159265358979) : 0);
+            const qreal hop = !m_timer->isActive() ? 0 : qMax<qreal>(0, std::sin(phase * 3.14159265358979 * 1.5));
+            const qreal squash = !m_timer->isActive() ? 0 : (phase > 0.66 ? std::sin((phase - 0.66) / 0.34 * 3.14159265358979) : 0);
             const qreal width = 7 * (1 + 0.28 * squash - 0.12 * hop);
             const qreal height = 7 * (1 - 0.30 * squash + 0.16 * hop);
             const QPointF centre(6 + i * 12, 15 - hop * 6);
@@ -113,8 +122,20 @@ protected:
         QFont font = this->font();
         font.setFeature(QFont::Tag("tnum"), 1);
         painter.setFont(font);
-        painter.setPen(colorsFor(m_dark).secondary);
-        painter.drawText(QRectF(40, 0, width() - 40, height()), Qt::AlignLeft | Qt::AlignVCenter, m_text);
+        const auto& tokens = themeTokens(m_dark);
+        const double sweep = std::fmod(t * 90, width() + 80.0) - 40;
+        QLinearGradient shine(sweep - 32, 0, sweep + 32, 0);
+        shine.setColorAt(0, tokens.inkSecondary);
+        shine.setColorAt(0.5, tokens.inkPrimary);
+        shine.setColorAt(1, tokens.inkSecondary);
+        painter.setPen(QPen(QBrush(shine), 1));
+        painter.drawText(QRectF(40, 0, width() - 40, 22), Qt::AlignLeft | Qt::AlignVCenter, m_text);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(tokens.accent);
+        for (int i = 0; i < 2; ++i) {
+            painter.setOpacity(0.15 + 0.05 * std::sin(t * 3 + i));
+            painter.drawRoundedRect(QRectF(40, 24 + i * 6, (width() - 48) * (0.82 - 0.27 * i), 3), 1.5, 1.5);
+        }
     }
 
 private:
@@ -128,13 +149,6 @@ QString rgba(const QColor& color)
 {
     return QStringLiteral("rgba(%1,%2,%3,%4)").arg(color.red()).arg(color.green()).arg(color.blue())
         .arg(QString::number(color.alphaF(), 'f', 3));
-}
-
-QEasingCurve springCurve()
-{
-    QEasingCurve curve;
-    curve.setCustomType(&art::springEase);
-    return curve;
 }
 
 // A floating window activates normally; this also covers the case where Qt
@@ -188,6 +202,164 @@ QString slashExample(const QString& name)
         if (hint.command == name) return hint.usage;
     return {};
 }
+
+class CopyFeedbackButton final : public QPushButton {
+public:
+    static constexpr int kCopyFeedbackHoldMs = 2500, kCopyFeedbackFadeMs = 380;
+    CopyFeedbackButton(const QString& title, QWidget* parent) : QPushButton(title, parent)
+    {
+        setProperty("copyFeedbackState", "idle");
+        hold.setSingleShot(true);
+        hold.setTimerType(Qt::PreciseTimer);
+        fade.setDuration(kCopyFeedbackFadeMs);
+        fade.setStartValue(1.0); fade.setEndValue(0.0);
+        connect(&fade, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) { alpha = value.toReal(); update(); });
+        connect(&fade, &QVariantAnimation::finished, this, [this] { setProperty("copyFeedbackState", "idle"); update(); });
+        connect(&hold, &QTimer::timeout, this, [this] { setProperty("copyFeedbackState", "fading"); fade.start(); });
+        connect(&pop, &Spring2DAnimator::onUpdate, this, [this](double x, double y) { checkScale = x; plateScale = y; update(); });
+        connect(this, &QPushButton::clicked, this, [this] {
+            fade.stop(); alpha = 1;
+            setProperty("copyFeedbackState", "copied");
+            pop.setImmediate(0.45, 0.94); pop.animateTo(1, 1, 2.4);
+            hold.start(kCopyFeedbackHoldMs);
+        });
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (alpha <= 0) { QPushButton::paintEvent(event); return; }
+        QStyleOptionButton opt;
+        initStyleOption(&opt);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QPointF centre = QRectF(rect()).center();
+        p.translate(centre); p.scale(plateScale, plateScale); p.translate(-centre);
+        style()->drawControl(QStyle::CE_PushButtonBevel, &opt, &p, this);
+        p.setOpacity(1 - alpha);
+        style()->drawControl(QStyle::CE_PushButtonLabel, &opt, &p, this);
+        p.setOpacity(alpha); p.translate(centre); p.scale(checkScale, checkScale);
+        p.setPen(QPen(palette().color(foregroundRole()), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPolyline(QPolygonF{{-6, 0}, {-2, 4}, {6, -4}});
+    }
+private:
+    Spring2DAnimator pop{kSpringPop};
+    QTimer hold;
+    QVariantAnimation fade;
+    double alpha = 0, checkScale = 1, plateScale = 1;
+};
+
+// The QLabel owns the selectable text throughout. Only its transitional paint is replaced.
+class StreamingReplyLabel final : public QLabel {
+public:
+    StreamingReplyLabel(const QString& text, QWidget* parent) : QLabel(text, parent)
+    {
+        setObjectName(QStringLiteral("assistantBody"));
+        setTextFormat(Qt::PlainText);
+        setWordWrap(true);
+        document.setDocumentMargin(0);
+        clock.start();
+        frames.setParent(this);
+        frames.setObjectName(QStringLiteral("streamingRevealTimer"));
+        frames.setInterval(16);
+        connect(&frames, &QTimer::timeout, this, [this] {
+            if (clock.elapsed() >= deadline) settle();
+            else update();
+        });
+    }
+    void settle() { frames.stop(); cells.clear(); update(); }
+    void finish() { deadline = qMin(deadline, clock.elapsed() + 120); }
+    void appendVisual(const QString& content, qsizetype previousLength, bool rich)
+    {
+        const bool animate = !motionDisabled() && !selecting && !hasSelectedText();
+        setTextFormat(rich ? Qt::RichText : Qt::PlainText);
+        setText(content);
+        if (!animate) { settle(); return; }
+        document.setDefaultFont(font());
+        if (rich) document.setHtml(content); else document.setPlainText(content);
+        const QString plain = rich ? document.toPlainText() : content;
+        qsizetype start = qMin(previousLength, plain.size());
+        if (rich) {
+            // Re-parsing Markdown can change the final block or table, not just append glyphs.
+            start = 0;
+            while (start < previous.size() && start < plain.size() && previous[start] == plain[start]) ++start;
+            previous = plain;
+        }
+        const qint64 now = clock.elapsed();
+        cells.erase(std::remove_if(cells.begin(), cells.end(), [&](const Cell& c) {
+            return c.start >= start || now >= c.time + 90;
+        }), cells.end());
+        QTextBoundaryFinder boundaries(QTextBoundaryFinder::Grapheme, plain);
+        boundaries.setPosition(start);
+        if (!boundaries.isAtBoundary()) start = qMax<qsizetype>(0, boundaries.toPreviousBoundary());
+        if (rich && start == plain.size()) { settle(); return; }
+        const qsizetype first = cells.size();
+        for (qsizetype i = start, end; (end = boundaries.toNextBoundary()) >= 0; i = end)
+            cells.append({int(i), int(end), now});
+        if (cells.isEmpty()) return;
+        const double interval = rich ? 0 : qMin(30.0, 260.0 / qMax<qsizetype>(1, cells.size() - first - 1));
+        for (qsizetype i = first; i < cells.size(); ++i) cells[i].time += qRound((i - first) * interval);
+        deadline = std::max_element(cells.cbegin(), cells.cend(), [](const Cell& a, const Cell& b) {
+            return a.time < b.time;
+        })->time + 90;
+        frames.start(); update();
+    }
+protected:
+    void mousePressEvent(QMouseEvent* e) override { selecting = true; settle(); QLabel::mousePressEvent(e); }
+    void mouseReleaseEvent(QMouseEvent* e) override { QLabel::mouseReleaseEvent(e); selecting = false; }
+    void paintEvent(QPaintEvent* event) override
+    {
+        if (!frames.isActive()) { QLabel::paintEvent(event); return; }
+        const QRect area = contentsRect().adjusted(margin(), margin(), -margin(), -margin());
+        document.setTextWidth(area.width());
+        const int offset = alignment().testFlag(Qt::AlignVCenter) ? qMax(0, int((area.height() - document.size().height()) / 2)) : 0;
+        QPainter p(this);
+        p.translate(area.topLeft() + QPoint(0, offset));
+        const QRect visible = event->rect().translated(-area.topLeft() - QPoint(0, offset));
+        QRegion steady(visible), layers[8];
+        const qint64 now = clock.elapsed();
+        for (const Cell& c : cells) {
+            const double progress = qBound(0.0, (now - c.time) / 90.0, 1.0);
+            if (progress >= 1) continue;
+            const QTextBlock block = document.findBlock(c.start);
+            if (!block.isValid()) continue;
+            const QRectF box = document.documentLayout()->blockBoundingRect(block);
+            if (!box.intersects(visible)) continue;
+            const int at = c.start - block.position();
+            const QTextLine line = block.layout()->lineForTextPosition(at);
+            if (!line.isValid()) continue;
+            const double a = line.cursorToX(at), b = line.cursorToX(qMin(c.end - block.position(), int(block.length()-1)));
+            QRect cell(qRound(box.x() + qMin(a,b)), qFloor(box.y()+line.y()), qAbs(qRound(box.x()+a)-qRound(box.x()+b)), qCeil(line.height()));
+            if (cell.isEmpty()) continue;
+            steady -= cell;
+            if (progress > 0) layers[qMin(7, int(progress * 8))] += cell;
+        }
+        QAbstractTextDocumentLayout::PaintContext ctx;
+        ctx.palette = palette();
+        ctx.palette.setColor(QPalette::Text, palette().color(foregroundRole()));
+        ctx.clip = visible;
+        auto draw = [&](const QRegion& region, double opacity, QPointF shift) {
+            if (region.isEmpty()) return;
+            p.save(); p.translate(shift); p.setClipRegion(region); p.setOpacity(opacity);
+            document.documentLayout()->draw(&p, ctx); p.restore();
+        };
+        draw(steady, 1, {});
+        for (int i = 0; i < 8; ++i) {
+            const double a = (i + 0.5) / 8, remaining = 1-a;
+            for (const QPointF dir : {QPointF(-1,0), QPointF(1,0), QPointF(0,1), QPointF(0,-1)})
+                draw(layers[i], a * remaining * 0.12, dir * (4 * remaining));
+            draw(layers[i], a, {0, 1.5 * remaining});
+        }
+    }
+private:
+    struct Cell { int start, end; qint64 time; };
+    QList<Cell> cells;
+    QString previous;
+    QTextDocument document;
+    QElapsedTimer clock;
+    QTimer frames;
+    qint64 deadline = 0;
+    bool selecting = false;
+};
 
 QLabel* label(const QString& text, const char* name, QWidget* parent)
 {
@@ -308,13 +480,12 @@ public:
         setCursor(Qt::PointingHandCursor);
         setAccessibleName(QStringLiteral("发送"));
         setToolTip(QStringLiteral("发送（Enter）"));
-        m_press = new QVariantAnimation(this);
-        connect(m_press, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-            m_scale = value.toReal();
-            update();
-        });
-        connect(this, &QAbstractButton::pressed, this, [this] { animateTo(0.86, 90, QEasingCurve(QEasingCurve::OutCubic)); });
-        connect(this, &QAbstractButton::released, this, [this] { animateTo(1.0, 420, springCurve()); });
+        connect(&pop, &Spring2DAnimator::onUpdate, this, [this](double x, double y) { morph = x; scale = y; update(); });
+        connect(&bounce, &Spring2DAnimator::onUpdate, this, [this](double x) { pressScale = x; update(); });
+        pop.setImmediate(0, 1);
+        bounce.setImmediate(1, 0);
+        connect(this, &QAbstractButton::pressed, this, [this] { bounce.animateTo(0.86, 0); });
+        connect(this, &QAbstractButton::released, this, [this] { bounce.animateTo(1, 0); });
     }
     void setColors(const Colors& colors)
     {
@@ -325,6 +496,8 @@ public:
     {
         if (m_stop == stop) return;
         m_stop = stop;
+        pop.setImmediate(morph, 0.78);
+        pop.animateTo(stop ? 1 : 0, 1);
         setAccessibleName(stop ? QStringLiteral("停止") : QStringLiteral("发送"));
         setToolTip(stop ? QStringLiteral("停止本地 AI") : QStringLiteral("发送（Enter）"));
         update();
@@ -337,44 +510,40 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         const QPointF c = QRectF(rect()).center();
         painter.translate(c);
-        painter.scale(m_scale, m_scale);
+        painter.scale(scale * pressScale, scale * pressScale);
         painter.translate(-c);
         painter.setPen(Qt::NoPen);
         if (isEnabled()) {
             QLinearGradient fill(rect().topLeft(), rect().bottomRight());
-            fill.setColorAt(0, m_colors.accentA);
-            fill.setColorAt(1, m_colors.accentB);
+            auto blend = [&](QColor from) {
+                const double p = qBound(0.0, morph, 1.0);
+                const QColor to = m_colors.danger;
+                return QColor::fromRgbF(from.redF() * (1-p) + to.redF()*p, from.greenF()*(1-p) + to.greenF()*p,
+                                        from.blueF()*(1-p) + to.blueF()*p);
+            };
+            fill.setColorAt(0, blend(m_colors.accentA));
+            fill.setColorAt(1, blend(m_colors.accentB));
             painter.setBrush(fill);
         } else {
             painter.setBrush(m_colors.disabled);
         }
         painter.drawEllipse(QRectF(rect()).adjusted(1, 1, -1, -1));
-        if (m_stop) {
+        if (morph > 0) {
+            painter.setOpacity(qMin(1.0, morph));
             painter.setBrush(Qt::white);
             painter.drawPath(art::continuousRoundedRect(QRectF(c.x() - 5.5, c.y() - 5.5, 11, 11), 2.5));
-            return;
         }
+        painter.setOpacity(qBound(0.0, 1.0 - morph, 1.0));
         painter.setPen(QPen(Qt::white, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         painter.drawLine(QPointF(c.x(), c.y() + 6.5), QPointF(c.x(), c.y() - 6));
         painter.drawPolyline(QPolygonF{{c.x() - 5, c.y() - 1}, {c.x(), c.y() - 6}, {c.x() + 5, c.y() - 1}});
     }
 
 private:
-    void animateTo(qreal target, int duration, const QEasingCurve& curve)
-    {
-        if (art::prefersReducedMotion()) return;
-        m_press->stop();
-        m_press->setStartValue(m_scale);
-        m_press->setEndValue(target);
-        m_press->setDuration(duration);
-        m_press->setEasingCurve(curve);
-        m_press->start();
-    }
-
     Colors m_colors = colorsFor(false);
     bool m_stop = false;
-    qreal m_scale = 1.0;
-    QVariantAnimation* m_press = nullptr;
+    double morph = 0, scale = 1, pressScale = 1;
+    Spring2DAnimator pop{kSpringPop}, bounce{kSpringBounce};
 };
 
 AssistantBall::AssistantBall(QWidget* anchor)
@@ -527,20 +696,19 @@ AssistantBall::AssistantBall(QWidget* anchor)
     m_expandAnimation = new QVariantAnimation(this);
     connect(m_expandAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
         m_progress = value.toReal();
-        if (auto* effect = qobject_cast<QGraphicsOpacityEffect*>(m_content->graphicsEffect()))
-            effect->setOpacity(qBound<qreal>(0, m_progress * 1.5, 1));
         layoutContent();
         update();
     });
-    m_scaleAnimation = new QVariantAnimation(this);
-    connect(m_scaleAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-        m_scale = value.toReal();
-        update();
+    m_scaleAnimation = new Spring2DAnimator(kSpringBounce, this);
+    connect(m_scaleAnimation, &Spring2DAnimator::onUpdate, this, [this](double x) { m_scale = x; update(); });
+    m_scaleAnimation->setImmediate(1, 0);
+    m_jelly = new Spring2DAnimator(kSpringJelly, this);
+    connect(m_jelly, &Spring2DAnimator::onUpdate, this, [this](double x, double y) {
+        m_stretch = x; m_squash = y; update();
     });
-    m_snapAnimation = new QVariantAnimation(this);
-    connect(m_snapAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-        move(value.toPoint());
-    });
+    m_jelly->setImmediate(1, 1);
+    m_snapAnimation = new Spring2DAnimator(kSpringDrag, this);
+    connect(m_snapAnimation, &Spring2DAnimator::onUpdate, this, [this](double x, double y) { move(qRound(x), qRound(y)); });
 
     applyStyle();
     updateSendState();
@@ -702,7 +870,8 @@ void AssistantBall::layoutContent()
     m_actionBar->setVisible(m_progress > 0.3);
     const int top = m_openUp ? 10 : barTop + barHeight + 4;
     const int bottom = m_openUp ? barTop - 4 : height() - 10;
-    m_scroll->setGeometry(QRect(left, top, width, qMax(0, bottom - top)));
+    const int reveal = qRound(qMax(0, bottom - top) * qBound(0.0, m_progress, 1.0));
+    m_scroll->setGeometry(QRect(left, m_openUp ? bottom - reveal : top, width, reveal));
     if (m_slashList->isVisible()) placeSlashList();
 }
 
@@ -717,7 +886,6 @@ void AssistantBall::setDocked(bool docked)
     m_dockButton->setVisible(!docked);
     m_expandAnimation->stop();
     m_snapAnimation->stop();
-    m_content->setGraphicsEffect(nullptr);
     if (docked) {
         m_expanded = true;
         m_progress = 1.0;
@@ -803,18 +971,15 @@ void AssistantBall::expand()
     placeAround(centre);
     m_content->show();
     m_expandAnimation->stop();
-    if (art::prefersReducedMotion()) {
+    if (motionDisabled()) {
         m_progress = 1.0;
         layoutContent();
     } else {
-        m_content->setGraphicsEffect(new QGraphicsOpacityEffect(m_content));
         m_expandAnimation->setStartValue(0.0);
         m_expandAnimation->setEndValue(1.0);
-        m_expandAnimation->setDuration(560);
-        m_expandAnimation->setEasingCurve(springCurve());
+        m_expandAnimation->setDuration(260);
+        m_expandAnimation->setEasingCurve(QEasingCurve::OutCubic);
         disconnect(m_expandFinished);
-        m_expandFinished = connect(m_expandAnimation, &QVariantAnimation::finished, this,
-                                   [this] { m_content->setGraphicsEffect(nullptr); });
         m_progress = 0;
         layoutContent();
         m_expandAnimation->start();
@@ -835,22 +1000,22 @@ void AssistantBall::collapse()
         m_expanded = false;
         m_progress = 0;
         m_content->hide();
-        m_content->setGraphicsEffect(nullptr);
         placeAround(centre);
         update();
         // Give the keyboard back to the document window.
         if (m_anchor && isActiveWindow()) m_anchor->activateWindow();
     };
     m_expandAnimation->stop();
-    if (art::prefersReducedMotion()) {
+    if (motionDisabled()) {
         finish();
         return;
     }
-    m_content->setGraphicsEffect(new QGraphicsOpacityEffect(m_content));
     m_expandAnimation->setStartValue(qMin<qreal>(m_progress, 1.0));
     m_expandAnimation->setEndValue(0.0);
-    m_expandAnimation->setDuration(180);
-    m_expandAnimation->setEasingCurve(QEasingCurve::InCubic);
+    m_expandAnimation->setDuration(220);
+    QEasingCurve ease(QEasingCurve::BezierSpline);
+    ease.addCubicBezierSegment({0.22, 1}, {0.36, 1}, {1, 1});
+    m_expandAnimation->setEasingCurve(ease);
     disconnect(m_expandFinished);
     m_expandFinished = connect(m_expandAnimation, &QVariantAnimation::finished, this, finish);
     m_expandAnimation->start();
@@ -865,7 +1030,7 @@ void AssistantBall::setDarkTheme(bool dark)
 void AssistantBall::setWorking(bool working)
 {
     m_working = working;
-    if (art::prefersReducedMotion()) {
+    if (motionDisabled()) {
         m_energy = working ? 1.0 : 0.0;
         m_ring = working ? 0.8 : 0.0;
     }
@@ -875,7 +1040,7 @@ void AssistantBall::setWorking(bool working)
 
 void AssistantBall::ensureTimer()
 {
-    if (art::prefersReducedMotion() || !isVisible() || m_timer->isActive()) return;
+    if (motionDisabled() || !isVisible() || m_timer->isActive()) return;
     m_clock.restart();
     m_timer->start();
 }
@@ -891,18 +1056,20 @@ void AssistantBall::tick()
     update(ballBox().toAlignedRect());
 }
 
-void AssistantBall::animateScale(qreal target, int duration, bool spring)
+void AssistantBall::animateScale(qreal target)
 {
-    if (art::prefersReducedMotion()) {
-        m_scale = 1.0;
-        return;
-    }
-    m_scaleAnimation->stop();
-    m_scaleAnimation->setStartValue(m_scale);
-    m_scaleAnimation->setEndValue(target);
-    m_scaleAnimation->setDuration(duration);
-    m_scaleAnimation->setEasingCurve(spring ? springCurve() : QEasingCurve(QEasingCurve::OutCubic));
-    m_scaleAnimation->start();
+    m_scaleAnimation->animateTo(motionDisabled() ? 1 : target, 0);
+}
+
+void AssistantBall::refreshMotion()
+{
+    if (motionDisabled()) {
+        m_timer->stop();
+        m_jelly->setImmediate(1, 1);
+        m_scaleAnimation->setImmediate(1, 0);
+        setWorking(m_working);
+    } else ensureTimer();
+    if (auto* dots = static_cast<ThinkingDots*>(m_thinking.data())) dots->refreshMotion();
 }
 
 void AssistantBall::paintEvent(QPaintEvent* event)
@@ -940,13 +1107,11 @@ void AssistantBall::paintEvent(QPaintEvent* event)
         art::paintSoftShadow(painter, shape, 14, QPointF(0, 6), QColor(0, 0, 0, m_dark ? 110 : 40));
         painter.restore();
         if (m_input->hasFocus()) { // focus double ring: soft halo, then the accent line
-            QColor halo = colors.accentA;
-            halo.setAlphaF(0.24);
-            painter.setPen(QPen(halo, 4));
+            painter.setPen(QPen(themeTokens(m_dark).focusOuter, 4.5));
             painter.setBrush(Qt::NoBrush);
             painter.drawPath(art::continuousRoundedRect(capsule.adjusted(-2, -2, 2, 2), radius + 2));
         }
-        painter.setPen(m_input->hasFocus() ? QPen(colors.accentA, 1.6) : QPen(colors.hairline, 1));
+        painter.setPen(m_input->hasFocus() ? QPen(themeTokens(m_dark).focusInner, 1.5) : QPen(colors.hairline, 1));
         painter.setBrush(colors.surface);
         painter.drawPath(shape);
     }
@@ -956,7 +1121,9 @@ void AssistantBall::paintEvent(QPaintEvent* event)
     // Docked, the ball is small in the header; it still breathes while the AI works.
     const qreal diameter = m_docked ? box.width() * 0.8 : kBall;
     painter.translate(centre);
-    painter.scale(m_scale, m_scale);
+    painter.rotate(m_dragAngle);
+    painter.scale(m_scale * m_stretch, m_scale * m_squash);
+    painter.rotate(-m_dragAngle);
     painter.translate(-centre);
     art::paintBallPresence(painter, centre, diameter / 2.0, m_energy, m_dark);
     art::paintActivityArc(painter, centre, diameter / 2.0 + (m_docked ? 3 : 6), m_time, m_ring, m_dark);
@@ -984,9 +1151,11 @@ void AssistantBall::mousePressEvent(QMouseEvent* event)
     m_pressed = true;
     m_dragging = false;
     m_pressGlobal = event->globalPosition().toPoint();
+    m_dragSample = m_pressGlobal;
+    m_dragClock.start();
     m_pressOffset = m_pressGlobal - mapToGlobal(ballBox().center().toPoint());
     m_snapAnimation->stop();
-    animateScale(0.9, 110, false);
+    animateScale(0.9);
 }
 
 void AssistantBall::mouseMoveEvent(QMouseEvent* event)
@@ -997,7 +1166,7 @@ void AssistantBall::mouseMoveEvent(QMouseEvent* event)
         if (onBall != m_hover) {
             m_hover = onBall;
             setCursor(onBall ? Qt::PointingHandCursor : Qt::ArrowCursor);
-            animateScale(onBall ? 1.07 : 1.0, 420, true);
+            animateScale(onBall ? 1.07 : 1.0);
         }
         return;
     }
@@ -1011,7 +1180,17 @@ void AssistantBall::mouseMoveEvent(QMouseEvent* event)
             m_content->hide();
         }
     }
-    if (m_dragging) placeAround(global - m_pressOffset);
+    if (m_dragging) {
+        placeAround(global - m_pressOffset);
+        const QLineF movement(m_dragSample, global);
+        const auto ms = qMax<qint64>(1, m_dragClock.restart());
+        m_dragSample = global;
+        if (!motionDisabled() && !movement.isNull()) {
+            m_dragAngle = -movement.angle();
+            const double strain = qMin(0.07, movement.length() / ms * 0.025);
+            m_jelly->setImmediate(1 + strain, 1 - strain);
+        }
+    }
 }
 
 void AssistantBall::mouseReleaseEvent(QMouseEvent* event)
@@ -1021,13 +1200,14 @@ void AssistantBall::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     m_pressed = false;
-    animateScale(m_hover ? 1.07 : 1.0, 460, true);
+    animateScale(m_hover ? 1.07 : 1.0);
     if (!m_dragging) {
         if (m_expanded) collapse();
         else expand();
         return;
     }
     m_dragging = false;
+    m_jelly->animateTo(1, 1);
     // Free placement: the ball stays where it is dropped. Only a drop outside
     // the document page springs back to its edge. The spot is remembered as a
     // fraction of the page, so it holds when the window is resized.
@@ -1039,16 +1219,8 @@ void AssistantBall::mouseReleaseEvent(QMouseEvent* event)
                              (settled.y() - area.top()) / qreal(area.height()));
     if (settled == centre) return;
     const QPoint target = settled - QPoint(kBox / 2, kBox / 2);
-    if (art::prefersReducedMotion()) {
-        move(target);
-        return;
-    }
-    m_snapAnimation->stop();
-    m_snapAnimation->setStartValue(pos());
-    m_snapAnimation->setEndValue(target);
-    m_snapAnimation->setDuration(520);
-    m_snapAnimation->setEasingCurve(springCurve());
-    m_snapAnimation->start();
+    m_snapAnimation->setImmediate(x(), y());
+    m_snapAnimation->animateTo(target.x(), target.y());
 }
 
 void AssistantBall::leaveEvent(QEvent* event)
@@ -1057,7 +1229,7 @@ void AssistantBall::leaveEvent(QEvent* event)
     if (m_hover && !m_pressed) {
         m_hover = false;
         setCursor(Qt::ArrowCursor);
-        animateScale(1.0, 420, true);
+        animateScale(1.0);
     }
 }
 
@@ -1270,17 +1442,19 @@ void AssistantBall::endThinking()
 void AssistantBall::appendReply(const QString& text)
 {
     if (!m_replyBody) beginReply(QStringLiteral("本地 AI"));
+    const qsizetype previousLength = m_replyText.size();
     m_replyText += text;
     m_waitTimer->stop(); // the answer has started
     endThinking();
-    if (m_replyMarkdown) { // formatted as it streams: lists and tables take shape
-        m_replyBody->setTextFormat(Qt::RichText);
-        m_replyBody->setText(markdownToHtml(m_replyText, MarkdownTarget::Bubble));
-        m_replyBody->setMinimumWidth(kTextWidth);
+    const QString shown = m_replyMarkdown ? markdownToHtml(m_replyText, MarkdownTarget::Bubble) : m_replyText;
+    if (auto* body = dynamic_cast<StreamingReplyLabel*>(m_replyBody.data())) {
+        body->appendVisual(shown, previousLength, m_replyMarkdown);
     } else {
-        m_replyBody->setText(m_replyText); // tokens flow in as they arrive
-        fitWidth(m_replyBody, kTextWidth);
+        m_replyBody->setTextFormat(m_replyMarkdown ? Qt::RichText : Qt::PlainText);
+        m_replyBody->setText(shown);
     }
+    if (m_replyMarkdown) m_replyBody->setMinimumWidth(kTextWidth);
+    else fitWidth(m_replyBody, kTextWidth);
     m_lastMessageText = m_replyText;
     QTimer::singleShot(0, this, [this] { m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum()); });
 }
@@ -1289,6 +1463,8 @@ void AssistantBall::replaceReply(const QString& text)
 {
     if (!m_replyBody) beginReply(QStringLiteral("本地 AI"));
     m_replyText = text;
+    m_waitTimer->stop();
+    if (auto* body = dynamic_cast<StreamingReplyLabel*>(m_replyBody.data())) body->settle();
     endThinking();
     m_replyBody->setText(text);
     fitWidth(m_replyBody, kTextWidth);
@@ -1312,6 +1488,10 @@ void AssistantBall::endReply(const QString& text, bool ok)
         delete m_replyRow.data();
         --m_messageCount;
     } else {
+        if (auto* visual = dynamic_cast<StreamingReplyLabel*>(m_replyBody.data())) {
+            if (finalText != m_replyText || !ok) visual->settle();
+            else visual->finish();
+        }
         if (m_replyMarkdown && ok) {
             m_replyBody->setTextFormat(Qt::RichText);
             m_replyBody->setText(markdownToHtml(finalText, MarkdownTarget::Bubble));
@@ -1357,7 +1537,8 @@ void AssistantBall::addButtons(const QList<ReplyAction>& actions)
     QList<QPointer<QPushButton>> exclusive;
     QList<QPushButton*> created;
     for (int i = 0; i < actions.size(); ++i) {
-        auto* button = new QPushButton(actions[i].title, bubble);
+        QPushButton* button = actions[i].once ? new QPushButton(actions[i].title, bubble)
+                                              : new CopyFeedbackButton(actions[i].title, bubble);
         button->setObjectName(i == 0 ? QStringLiteral("assistantPrimary") : QStringLiteral("assistantSecondary"));
         button->setCursor(Qt::PointingHandCursor);
         if (actions[i].once) exclusive.append(button);
@@ -1369,15 +1550,10 @@ void AssistantBall::addButtons(const QList<ReplyAction>& actions)
     for (int i = 0; i < actions.size(); ++i) {
         const ReplyAction action = actions[i];
         QPushButton* button = created[i];
-        connect(button, &QPushButton::clicked, this, [exclusive, action, button] {
+        connect(button, &QPushButton::clicked, this, [exclusive, action] {
             if (action.once) {
                 for (const QPointer<QPushButton>& other : exclusive)
                     if (other) other->setEnabled(false); // replace, insert, retry: one of them
-            } else {
-                // Repeatable (copy): confirm in place, then return to the resting label.
-                const QString title = button->text();
-                button->setText(QStringLiteral("✓ ") + title);
-                QTimer::singleShot(1500, button, [button, title] { button->setText(title); });
             }
             if (action.run) action.run();
         });
@@ -1624,22 +1800,22 @@ QWidget* AssistantBall::showModelMenu()
     const QColor tint(colors.accentA.red(), colors.accentA.green(), colors.accentA.blue(), m_dark ? 56 : 26);
     popup->setStyleSheet(QStringLiteral(R"(
         QFrame#modelCard { background: %1; border: 1px solid %2; border-radius: 16px; }
-        QLabel#modelGroup { color: %4; font-size: 11px; font-weight: 600; padding: 8px 10px 3px 10px; }
+        QLabel#modelGroup { color: %4; font-size: 11px; font-weight: @semibold; padding: 8px 10px 3px 10px; }
         QPushButton#modelRow { background: transparent; border: none; border-radius: 10px; text-align: left; }
         QPushButton#modelRow:hover { background: %5; }
         QPushButton#modelRow[current="true"] { background: %7; }
         QLabel#modelName { color: %3; font-size: 13px; }
-        QLabel#modelName[current="true"] { color: %6; font-weight: 600; }
+        QLabel#modelName[current="true"] { color: %6; font-weight: @semibold; }
         QLabel#modelName[off="true"] { color: %4; }
         QLabel#modelNote { color: %4; font-size: 11px; }
         QLabel#modelCheck { color: %6; font-size: 13px; font-weight: 700; }
-        QLabel#modelBadge { color: %6; background: %7; border-radius: 8px; padding: 1px 7px; font-size: 10px; font-weight: 600; }
+        QLabel#modelBadge { color: %6; background: %7; border-radius: 8px; padding: 1px 7px; font-size: 10px; font-weight: @semibold; }
         QFrame#modelRule { background: %2; border: none; margin: 0 6px; }
         QPushButton#modelManage { color: %6; background: transparent; border: none; border-radius: 10px; text-align: left;
                                   padding: 8px 10px; font-size: 12px; }
         QPushButton#modelManage:hover { background: %5; }
     )").arg(rgba(colors.surface), rgba(colors.hairline), colors.text.name(), colors.secondary.name(),
-             colors.chipHover.name(), colors.accentA.name(), rgba(tint)));
+             colors.chipHover.name(), colors.accentA.name(), rgba(tint)).replace(QStringLiteral("@semibold"), QString::number(themeTokens(m_dark).weightSemibold)));
     popup->setFixedWidth(300);
     popup->adjustSize();
     // Above the button when there is room (it sits above the input box), else below it.
@@ -1797,7 +1973,7 @@ void AssistantBall::addAssistantMessage(const QString& title, const QString& tex
     heading->addWidget(new StatusMark(ok, colors, bubble));
     heading->addWidget(label(title, "assistantBubbleTitle", bubble), 1);
     inner->addLayout(heading);
-    auto* body = label(text, "assistantBody", bubble);
+    auto* body = new StreamingReplyLabel(text, bubble);
     if (rich) body->setTextFormat(Qt::RichText); // a preview: tables, headings, lists as they will look
     body->setTextInteractionFlags(Qt::TextSelectableByMouse);
     fitWidth(body, kTextWidth);
@@ -1812,14 +1988,12 @@ void AssistantBall::addAssistantMessage(const QString& title, const QString& tex
         fitWidth(quoteLabel, kTextWidth - 26);
         quoteLayout->addWidget(quoteLabel);
         inner->addWidget(quoteFrame);
-        auto* copy = new QPushButton(QStringLiteral("拷贝"), bubble);
+        auto* copy = new CopyFeedbackButton(QStringLiteral("拷贝"), bubble);
         copy->setObjectName(QStringLiteral("assistantCopy"));
         copy->setCursor(Qt::PointingHandCursor);
-        connect(copy, &QPushButton::clicked, copy, [copy, quote] {
+        connect(copy, &QPushButton::clicked, copy, [quote] {
             // Copy feedback: confirm in place, then return to the resting label.
             QGuiApplication::clipboard()->setText(quote);
-            copy->setText(QStringLiteral("✓ 已拷贝"));
-            QTimer::singleShot(1600, copy, [copy] { copy->setText(QStringLiteral("拷贝")); });
         });
         inner->addWidget(copy, 0, Qt::AlignLeft);
     }
@@ -1866,7 +2040,7 @@ void AssistantBall::appendMessage(QWidget* row)
         widget->deleteLater();
         --rows;
     }
-    if (!art::prefersReducedMotion()) {
+    if (!motionDisabled()) {
         // Flowing entrance: fade in while rising a few pixels.
         auto* effect = new QGraphicsOpacityEffect(row);
         effect->setOpacity(0);
@@ -1909,11 +2083,11 @@ void AssistantBall::applyStyle()
     setStyleSheet(QStringLiteral(R"(
         QWidget#assistantContent QWidget { font-family: "Segoe UI Variable Text", "Microsoft YaHei UI"; }
         QLabel { background: transparent; }
-        QLabel#assistantHeadline { font-size: 17px; font-weight: 600; color: %1; }
+        QLabel#assistantHeadline { font-size: 17px; font-weight: @semibold; color: %1; }
         QLabel#assistantCaption { font-size: 12px; color: %2; }
         QLabel#assistantContext { font-size: 12px; color: %2; padding-left: 2px; }
         QLabel#assistantBody, QLabel#assistantBubbleTitle { font-size: 13px; color: %1; }
-        QLabel#assistantBubbleTitle { font-weight: 600; }
+        QLabel#assistantBubbleTitle { font-weight: @semibold; }
         QLabel#assistantUserText { font-size: 13px; color: #FFFFFF; }
         QLabel#assistantQuote { font-size: 12px; color: %1; background: transparent; }
         QPushButton#assistantChip:disabled { background: %3; color: %2; }
@@ -1942,7 +2116,7 @@ void AssistantBall::applyStyle()
         QScrollArea#assistantScroll QScrollBar::add-line:vertical, QScrollArea#assistantScroll QScrollBar::sub-line:vertical { height: 0; }
         QScrollArea#assistantScroll QScrollBar::add-page:vertical, QScrollArea#assistantScroll QScrollBar::sub-page:vertical { background: none; }
     )").arg(c.text.name(), c.secondary.name(), c.quote.name(), rgba(c.hairline), c.chip.name(), c.chipHover.name(),
-            c.accentA.name()));
+            c.accentA.name()).replace(QStringLiteral("@semibold"), QString::number(themeTokens(m_dark).weightSemibold)));
     update();
 }
 

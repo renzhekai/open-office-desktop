@@ -25,6 +25,8 @@ void paintActivityArc(QPainter& painter, const QPointF& centre, qreal radius, qr
 QIcon assistantIcon(int size, bool dark = false);
 // Honors Windows "Show animations" (SPI_GETCLIENTAREAANIMATION) and the
 // OPEN_OFFICE_REDUCED_MOTION=1 override; reduced motion means static frames.
+bool reducedMotionPreference();
+void setReducedMotionPreference(bool reduced);
 bool prefersReducedMotion();
 // Damped spring 0→1 with a small overshoot, for QEasingCurve::setCustomType.
 qreal springEase(qreal progress);

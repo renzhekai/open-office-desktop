@@ -9,7 +9,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QSettings>
+#include <QMouseEvent>
 #include <QVariantAnimation>
+#include <QWindow>
 
 namespace openoffice {
 namespace {
@@ -63,6 +65,16 @@ CreateCard::CreateCard(Kind kind, const QString& title, const QString& descripti
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    setMouseTracking(true);
+    connect(&m_jelly, &Spring2DAnimator::onUpdate, this, [this](double x, double y) { m_sx = x; m_sy = y; update(); });
+    m_jelly.setImmediate(1, 1);
+    m_enter = new QVariantAnimation(this);
+    m_enter->setDuration(240);
+    m_enter->setEasingCurve(QEasingCurve::OutCubic);
+    m_enter->setStartValue(0.0); m_enter->setEndValue(1.0);
+    connect(m_enter, &QVariantAnimation::valueChanged, this, [this](QVariant v) { m_entrance = v.toDouble(); update(); });
+    m_delay.setSingleShot(true);
+    connect(&m_delay, &QTimer::timeout, m_enter, [this] { m_enter->start(); });
     m_hover = new QVariantAnimation(this);
     m_hover->setDuration(240);
     m_hover->setEasingCurve(QEasingCurve::OutBack);
@@ -70,6 +82,41 @@ CreateCard::CreateCard(Kind kind, const QString& title, const QString& descripti
         m_lift = value.toDouble();
         update();
     });
+}
+
+void CreateCard::playEntrance(int delayMs)
+{
+    m_enter->stop(); m_delay.stop();
+    m_entrance = motionDisabled() ? 1 : 0;
+    if (!m_entrance) m_delay.start(delayMs);
+    update();
+}
+
+void CreateCard::mousePressEvent(QMouseEvent* event)
+{
+    QAbstractButton::mousePressEvent(event);
+    if (isDown() && !motionDisabled()) m_jelly.animateTo(1.025, 0.955);
+}
+
+void CreateCard::mouseMoveEvent(QMouseEvent* event)
+{
+    if (!m_hovered && rect().contains(event->position().toPoint())) {
+        animateHover(true);
+        // When Qt skips the enter it also skips putting up this card's cursor (it stays an
+        // arrow); put it up the way Qt does on an enter. The next widget's enter resets it.
+        QWidget* native = internalWinId() ? this : nativeParentWidget();
+        if (QWindow* handle = native ? native->windowHandle() : nullptr) handle->setCursor(cursor());
+    }
+    QAbstractButton::mouseMoveEvent(event);
+}
+
+void CreateCard::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton && isDown() && hitButton(event->position().toPoint()))
+        m_jelly.animateTo(1, 1, -0.6, 0.7);
+    else
+        m_jelly.animateTo(1, 1);
+    QAbstractButton::mouseReleaseEvent(event);
 }
 
 void CreateCard::setDark(bool dark)
@@ -97,7 +144,10 @@ void CreateCard::leaveEvent(QEvent* event)
 
 void CreateCard::animateHover(bool on)
 {
+    if (on == m_hovered) return;
+    m_hovered = on;
     m_hover->stop();
+    if (motionDisabled()) { m_lift = on ? 1 : 0; update(); return; }
     m_hover->setStartValue(m_lift);
     m_hover->setEndValue(on ? 1.0 : 0.0);
     m_hover->start();
@@ -105,9 +155,18 @@ void CreateCard::animateHover(bool on)
 
 void CreateCard::paintEvent(QPaintEvent*)
 {
+    if (m_entrance < 1 && motionDisabled()) {
+        m_delay.stop();
+        m_enter->stop();
+        m_entrance = 1;
+    }
     const ThemeTokens& t = themeTokens(m_dark);
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
+    painter.setOpacity(m_entrance);
+    painter.translate(0, 12 * (1 - m_entrance));
+    const QPointF centre = QRectF(rect()).center();
+    painter.translate(centre); painter.scale(m_sx, m_sy); painter.translate(-centre);
     const double lift = qBound(-0.2, m_lift, 1.3) * 3.0;
     const QRectF card = QRectF(rect()).adjusted(6, 4 - lift, -6, -8 - lift);
     drawSoftShadow(painter, card, 16, m_dark, 1.0 + m_lift);

@@ -69,6 +69,41 @@
 
 namespace openoffice {
 namespace {
+class SpringSidebarFrame final : public QFrame {
+public:
+    explicit SpringSidebarFrame(QWidget* parent) : QFrame(parent)
+    {
+        connect(&slide, &Spring2DAnimator::onUpdate, this, [this](double y, double, double vy) {
+            top = y;
+            squeeze = qMin(2.5, qAbs(vy) * 0.0015);
+            update();
+        });
+    }
+    void select(QWidget* button)
+    {
+        if (active == button) return;
+        if (active && !slide.isRunning()) slide.setImmediate(active->y(), 0);
+        active = button;
+        if (isVisible()) slide.animateTo(button->y(), 0);
+        update();
+    }
+    QColor capsule;
+protected:
+    void paintEvent(QPaintEvent* e) override
+    {
+        QFrame::paintEvent(e);
+        if (!active) return;
+        QRectF box = active->geometry();
+        if (slide.isRunning()) box.moveTop(top);
+        QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen); p.setBrush(capsule); p.drawRoundedRect(box.adjusted(0, squeeze, 0, -squeeze), 8, 8);
+    }
+private:
+    QWidget* active = nullptr;
+    Spring2DAnimator slide{kSpringSlide};
+    double top = 0, squeeze = 0;
+};
+
 
 #ifdef Q_OS_WIN
 constexpr int integratedTitleHeight = 42;
@@ -466,7 +501,7 @@ void MainWindow::buildActions()
     m_assistantAction->setChecked(true); // the ball is part of the window by default
     connect(m_assistantAction, &QAction::toggled, this, [this] { updateAssistantVisibility(); });
 
-    m_themeAction = new QAction(lineIcon(Glyph::Theme), QStringLiteral("深色外观"), this);
+    m_themeAction = new QAction(QStringLiteral("深色外观"), this);
     m_themeAction->setObjectName(QStringLiteral("themeAction"));
     m_themeAction->setCheckable(true);
     connect(m_themeAction, &QAction::toggled, this, [this](bool checked) {
@@ -488,7 +523,7 @@ void MainWindow::buildActions()
     connect(m_redoAction, &QAction::triggered, this, [this] {
         runAssistantCommand({QStringLiteral("edit.redo"), {}, CommandSource::User}, {}, true);
     });
-    m_settingsAction = new QAction(lineIcon(Glyph::Gear, QColor("#586274"), 18), QStringLiteral("AI 与设置…"), this);
+    m_settingsAction = new QAction(QStringLiteral("AI 与设置…"), this);
     m_settingsAction->setObjectName(QStringLiteral("settingsAction"));
     m_settingsAction->setToolTip(QStringLiteral("AI 模型与外观设置"));
     connect(m_settingsAction, &QAction::triggered, this, [this] { openAiSettings(); });
@@ -745,7 +780,9 @@ void MainWindow::updateTopBar()
     m_editorPageAction->setVisible(m_documentOpened || m_pendingRequestId); // the document's pill
     m_undoAction->setEnabled(m_documentOpened && !m_pendingRequestId);
     m_redoAction->setEnabled(m_documentOpened && !m_pendingRequestId);
-    m_themeAction->setIcon(lineIcon(m_darkTheme ? Glyph::Moon : Glyph::Theme, QColor(m_darkTheme ? "#A1A9B8" : "#586274"), 18));
+    const auto& ink = themeTokens(m_darkTheme).inkSecondary;
+    m_themeAction->setIcon(lineIcon(m_darkTheme ? Glyph::Moon : Glyph::Theme, ink, 18));
+    m_settingsAction->setIcon(lineIcon(Glyph::Gear, ink, 18));
 }
 
 void MainWindow::buildInterface()
@@ -756,7 +793,7 @@ void MainWindow::buildInterface()
     horizontal->setContentsMargins(0, 0, 0, 0);
     horizontal->setSpacing(0);
 
-    auto* sidebar = new QFrame(central);
+    auto* sidebar = new SpringSidebarFrame(central);
     m_sidebar = sidebar;
     sidebar->setObjectName(QStringLiteral("sidebar"));
     sidebar->setFixedWidth(200);
@@ -779,6 +816,7 @@ void MainWindow::buildInterface()
         return button;
     };
     sideLayout->addWidget(railButton(m_homeAction, QStringLiteral("开始"), Glyph::Home, "homeNavButton"));
+    sidebar->select(m_railButtons.last());
     m_railButtons.last()->setProperty("navActive", true); // the home page shows first
     sideLayout->addWidget(railButton(m_selectFileAction, QStringLiteral("打开文件"), Glyph::Folder, "localFilesNavButton"));
     sideLayout->addWidget(railButton(m_editorPageAction, QStringLiteral("编辑器"), Glyph::Document, "editorNavButton"));
@@ -937,6 +975,18 @@ void MainWindow::buildInterface()
     m_dockSpace = new QWidget(central);
     m_dockSpace->setObjectName(QStringLiteral("assistantDockSpace"));
     m_dockSpace->setFixedWidth(400);
+    m_dockWidth = new QVariantAnimation(this);
+    m_dockWidth->setDuration(210);
+    m_dockWidth->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_dockWidth, &QVariantAnimation::valueChanged, this, [this](QVariant value) {
+        m_dockSpace->setFixedWidth(value.toInt());
+        m_dockSpace->parentWidget()->layout()->activate();
+        m_assistantBall->followAnchor();
+    });
+    connect(m_dockWidth, &QVariantAnimation::finished, this, [this] {
+        updateAssistantVisibility();
+        m_assistantBall->followAnchor();
+    });
     m_dockSpace->hide();
     horizontal->addWidget(m_dockSpace);
     setCentralWidget(central);
@@ -953,11 +1003,12 @@ void MainWindow::buildInterface()
             const QString name = button->objectName();
             button->setProperty("navActive", (name == QStringLiteral("homeNavButton") && !editing)
                                                  || (name == QStringLiteral("editorNavButton") && editing));
+            if (button->property("navActive").toBool()) static_cast<SpringSidebarFrame*>(m_sidebar)->select(button);
             button->style()->unpolish(button);
             button->style()->polish(button);
         }
         if (!m_railChosen) setRailCollapsed(editing, true);
-        if (!editing) refreshRecentDocuments();
+        if (!editing) { refreshRecentDocuments(); animateHomeCards(); }
         updateTopBar();
     });
 
@@ -1158,7 +1209,7 @@ void MainWindow::setRailCollapsed(bool collapsed, bool animate)
         if (!collapsed) m_railToggle->setText(m_railToggle->property("fullText").toString());
         m_railToggle->setIcon(lineIcon(collapsed ? Glyph::Expand : Glyph::Collapse, QColor("#7D8696"), 18));
     }
-    if (!animate || art::prefersReducedMotion() || !isVisible()) {
+    if (!animate || motionDisabled() || !isVisible()) {
         m_sidebar->setFixedWidth(target);
         return;
     }
@@ -2350,6 +2401,7 @@ AiSettingsDialog* MainWindow::openAiSettings()
         m_aiSettings = new AiSettingsDialog(m_localAi, this);
         m_aiSettings->setAttribute(Qt::WA_DeleteOnClose);
         connect(m_aiSettings, &AiSettingsDialog::relocateRequested, this, &MainWindow::relocateApplication);
+        connect(m_aiSettings, &AiSettingsDialog::reducedMotionChanged, m_assistantBall, &AssistantBall::refreshMotion);
         connect(m_aiSettings, &AiSettingsDialog::darkRequested, this, [this](bool dark) {
             if (m_themeAction->isChecked() != dark) m_themeAction->trigger();
         });
@@ -2825,7 +2877,11 @@ void MainWindow::updateAssistantVisibility()
     if (!m_assistantBall) return;
     const bool show = isVisible() && !isMinimized() && m_assistantAction->isChecked() && m_documentOpened
         && m_workspace->currentWidget() == m_editorPage;
-    if (m_dockSpace) m_dockSpace->setVisible(show && m_assistantBall->docked());
+    if (m_dockWidth->state() != QAbstractAnimation::Running || !show) {
+        if (!show) m_dockWidth->stop();
+        m_dockSpace->setFixedWidth(m_assistantBall->docked() ? 400 : 0);
+        m_dockSpace->setVisible(show && m_assistantBall->docked());
+    }
     if (show != m_assistantBall->isVisible()) {
         // Docked, it covers the strip only once the layout has made room for it.
         if (show && m_assistantBall->docked()) QTimer::singleShot(0, this, [this] { m_assistantBall->setBallVisible(true); });
@@ -2836,15 +2892,25 @@ void MainWindow::updateAssistantVisibility()
 void MainWindow::setAssistantDocked(bool docked)
 {
     aiSettings().setValue(QStringLiteral("ui/assistantDocked"), docked);
-    m_assistantBall->setArea(docked ? m_dockSpace : m_editorPage);
+    m_dockWidth->stop();
     const bool show = m_assistantBall->isVisible();
-    if (m_dockSpace) m_dockSpace->setVisible(docked && show);
-    // The strip appears (or goes) first; the assistant follows once the layout has settled.
-    QTimer::singleShot(0, this, [this, docked] {
-        m_assistantBall->setDocked(docked);
+    const int start = m_dockSpace->isVisible() ? m_dockSpace->width() : 0;
+    const int target = docked ? 400 : 0;
+    m_assistantBall->setArea(docked ? m_dockSpace : m_editorPage);
+    m_assistantBall->setDocked(docked);
+    if (show && !motionDisabled() && start != target) {
+        m_dockSpace->setFixedWidth(start);
+        m_dockSpace->show();
+        m_dockWidth->setStartValue(start);
+        m_dockWidth->setEndValue(target);
+        m_dockWidth->start();
+    } else {
+        m_dockSpace->setFixedWidth(target);
+        m_dockSpace->setVisible(docked && show);
+        m_dockSpace->parentWidget()->layout()->activate();
         m_assistantBall->followAnchor();
-        if (docked) m_assistantBall->expand();
-    });
+    }
+    if (docked && show) m_assistantBall->expand();
 }
 
 void MainWindow::runReplaceAfterSave()
@@ -3021,9 +3087,15 @@ void MainWindow::updateDocumentTitle()
     setWindowModified(m_documentModified);
 }
 
+void MainWindow::animateHomeCards()
+{
+    for (int i = 0; i < m_createCards.size(); ++i) m_createCards[i]->playEntrance(i * 40);
+}
+
 void MainWindow::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
+    if (!m_homeShown && m_workspace->currentWidget() == m_homePage) { m_homeShown = true; animateHomeCards(); }
     applyTitleBar();
     // After the first layout pass, so the ball docks to the final geometry.
     QTimer::singleShot(0, this, [this] { updateAssistantVisibility(); });
@@ -3212,7 +3284,7 @@ void MainWindow::applyTheme()
         QPushButton[railCollapsed="true"] { text-align: center; padding: 8px 0px; }
         QPushButton#homeNavButton:hover, QPushButton#localFilesNavButton:hover, QPushButton#editorNavButton:hover,
         QPushButton#aiSettingsNavButton:hover, QPushButton#railToggleButton:hover { background: @surface3; color: @ink; }
-        QPushButton#homeNavButton[navActive="true"], QPushButton#editorNavButton[navActive="true"] { background: @surface2; color: @ink; }
+        QPushButton#homeNavButton[navActive="true"], QPushButton#editorNavButton[navActive="true"] { background: transparent; color: @ink; }
         QPushButton#editorNavButton:disabled { color: @muted; background: transparent; }
         QPushButton#aiStatusPill { background: @surface2; color: @secondary; border-radius: 14px; padding: 6px 14px; font-size: 12px; font-weight: @regular; }
         QPushButton#aiStatusPill:hover { background: @surface3; color: @ink; }
@@ -3234,6 +3306,7 @@ void MainWindow::applyTheme()
         QToolBar::separator { background: @hairlineStrong; width: 1px; margin: 6px 7px; }
         QToolButton { border: none; border-radius: 6px; padding: 6px 9px; background: transparent; color: @ink; }
         QToolButton:hover { background: @surface3; }
+        QToolButton:pressed { background: @accentSoft; }
         QToolButton:checked { background: @accentSoft; }
         QToolButton:focus { border: 1.5px solid @focus; }
         QToolButton:disabled { color: @muted; }
@@ -3261,6 +3334,8 @@ void MainWindow::applyTheme()
         {QStringLiteral("@semibold"), QString::number(t.weightSemibold)}};
     for (const auto& [name, value] : values) sheet.replace(name, value);
     setStyleSheet(sheet);
+    static_cast<SpringSidebarFrame*>(m_sidebar)->capsule = t.surface2;
+    m_sidebar->update();
     for (CreateCard* card : m_createCards) card->setDark(m_darkTheme);
     if (m_recentBox)
         for (QAbstractButton* button : m_recentBox->findChildren<QAbstractButton*>())
@@ -3276,6 +3351,7 @@ void MainWindow::applyTheme()
     applyTitleBar();
     if (m_engine) m_engine->setEditorAppearance(m_darkTheme);
     if (m_assistantAction) m_assistantAction->setIcon(art::assistantIcon(18, m_darkTheme));
+    updateTopBar();
 }
 
 } // namespace openoffice

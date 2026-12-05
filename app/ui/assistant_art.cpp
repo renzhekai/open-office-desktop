@@ -1,10 +1,14 @@
 #include "assistant_art.h"
 
+#include "assistant/model_catalog.h"
+
 #include <QCache>
 #include <QImage>
 #include <QPainter>
 #include <QPixmap>
 #include <QtMath>
+
+#include <optional>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -32,12 +36,21 @@ void paintBall(QPainter& painter, const QRectF& bounds, qreal t, qreal energy, b
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
 
-    if (energy > 0.01) { // a quiet glow behind the glass while working
-        QRadialGradient glow(c, R * 1.38);
-        glow.setColorAt(0.68, withAlpha(QColor(0x5B, 0x8C, 0xFF), 0.30 * energy));
-        glow.setColorAt(1.00, Qt::transparent);
+    if (energy > 0.02) {
+        const qreal pulse = 1.0 + 0.09 * qSin(t * 5.0);
+        const qreal auraR = R * 1.36 * pulse;
+        QRadialGradient glow(c, auraR);
+        glow.setColorAt(0.60, withAlpha(QColor("#578BFF"), 0.40 * energy));
+        glow.setColorAt(0.81, withAlpha(QColor("#7863DC"), 0.22 * energy));
+        glow.setColorAt(1.0, Qt::transparent);
         painter.setBrush(glow);
-        painter.drawEllipse(c, R * 1.38, R * 1.38);
+        painter.drawEllipse(c, auraR, auraR);
+        if (!prefersReducedMotion()) {
+            const qreal breath = energy * qSin(t * 5.2);
+            painter.translate(c);
+            painter.scale(1 + 0.032 * breath, 1 - 0.028 * breath);
+            painter.translate(-c);
+        }
     }
 
     // Glass body: clear in the middle, denser toward the edge (Fresnel).
@@ -66,11 +79,13 @@ void paintBall(QPainter& painter, const QRectF& bounds, qreal t, qreal energy, b
         {QColor(0x0F, 0xB3, 0x83), QColor(0x95, 0xE6, 0xC8)}, // spreadsheets
         {QColor(0xFF, 0x86, 0x33), QColor(0xFF, 0xD2, 0x99)}, // presentations
     };
-    const qreal spin = t * (6.0 + 54.0 * energy);
+    const qreal spin = t * (10.0 + 135.0 * energy);
     painter.setCompositionMode(dark ? QPainter::CompositionMode_Screen : QPainter::CompositionMode_SourceOver);
     for (int k = 0; k < 3; ++k) {
         painter.save();
         painter.translate(c);
+        const qreal bloom = 1 + 0.09 * energy * qSin(t * 4.4);
+        painter.scale(bloom, bloom);
         painter.rotate(spin + k * 120.0);
         // A comma-shaped petal leaning with the turn: together they read as
         // a swirl in motion rather than a static pinwheel.
@@ -102,7 +117,7 @@ void paintBall(QPainter& painter, const QRectF& bounds, qreal t, qreal energy, b
     painter.setPen(Qt::NoPen);
 
     // Luminous core; it breathes a little while working.
-    const qreal coreRadius = R * 0.26 * (1.0 + 0.10 * energy * qSin(t * 4.0));
+    const qreal coreRadius = R * 0.26 * (1.0 + 0.18 * energy * qSin(t * 5.6));
     QRadialGradient core(c, coreRadius);
     core.setColorAt(0.00, withAlpha(Qt::white, 1.0));
     core.setColorAt(0.35, withAlpha(Qt::white, 0.86));
@@ -175,18 +190,21 @@ void paintActivityArc(QPainter& painter, const QPointF& centre, qreal radius, qr
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
     const QColor accent = dark ? QColor(0x5E, 0x9B, 0xFF) : QColor(0x2F, 0x6B, 0xFF);
-    // The head sweeps clockwise; the tail fades out behind it.
-    QConicalGradient sweep(centre, -t * 300.0);
-    sweep.setColorAt(0.00, accent);
-    sweep.setColorAt(0.70, withAlpha(accent, 0.0));
-    sweep.setColorAt(1.00, withAlpha(accent, 0.0));
-    painter.setBrush(Qt::NoBrush);
-    painter.setOpacity(strength * 0.22);
-    painter.setPen(QPen(QBrush(sweep), 6.0));
-    painter.drawEllipse(centre, radius, radius);
-    painter.setOpacity(strength);
-    painter.setPen(QPen(QBrush(sweep), 2.0));
-    painter.drawEllipse(centre, radius, radius);
+    auto arc = [&](qreal r, qreal head, qreal span, qreal width, QColor color, qreal alpha) {
+        QConicalGradient sweep(centre, head);
+        sweep.setColorAt(0, color);
+        sweep.setColorAt(span > 0 ? span / 360 : 1 + span / 360, withAlpha(color, 0.06));
+        sweep.setColorAt(1, color);
+        painter.setOpacity(qBound<qreal>(0, alpha, 1));
+        painter.setPen(QPen(QBrush(sweep), width, Qt::SolidLine, Qt::RoundCap));
+        painter.drawArc(QRectF(centre.x()-r, centre.y()-r, 2*r, 2*r), qRound(head*16), qRound(span*16));
+    };
+    const qreal head = -qRadiansToDegrees(t * 4.5);
+    const qreal length = 180 * (0.65 + 0.25 * qSin(t * 3.1));
+    arc(radius, head, length, 6, accent, strength * 0.18);
+    arc(radius, head, length, 2.2, accent, strength);
+    arc(radius + 2.6, -qRadiansToDegrees(-t * 3.2 + 2.1), -64, 1.4,
+        QColor(dark ? "#38D39F" : "#5E5CE6"), strength * 0.55);
     painter.restore();
 }
 
@@ -205,9 +223,33 @@ QIcon assistantIcon(int size, bool dark)
     return icon;
 }
 
+// Asked on every animation frame and mouse move: the setting is read once (opening the
+// settings is a registry or file read each time) and the switch keeps the copy current.
+static std::optional<bool>& reducedMotionCache()
+{
+    static std::optional<bool> cache;
+    return cache;
+}
+
+bool reducedMotionPreference()
+{
+    std::optional<bool>& cache = reducedMotionCache();
+    if (!cache) cache = aiSettings().value(QStringLiteral("ui/reducedMotion"), false).toBool();
+    return *cache;
+}
+
+void setReducedMotionPreference(bool reduced)
+{
+    aiSettings().setValue(QStringLiteral("ui/reducedMotion"), reduced);
+    reducedMotionCache() = reduced;
+}
+
 bool prefersReducedMotion()
 {
-    if (qEnvironmentVariableIntValue("OPEN_OFFICE_REDUCED_MOTION") == 1) return true;
+    const QByteArray overrideValue = qgetenv("OPEN_OFFICE_REDUCED_MOTION");
+    if (overrideValue == "1") return true;
+    const bool preference = reducedMotionPreference();
+    if (overrideValue == "0" || preference) return preference;
 #ifdef Q_OS_WIN
     BOOL animations = TRUE;
     if (::SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0)) return !animations;

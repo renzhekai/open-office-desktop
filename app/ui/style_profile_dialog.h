@@ -19,6 +19,7 @@ public:
     explicit StyleProfileDialog(QWidget* parent = nullptr);
 
     // Test/automation seams: what the rows say, and what their controls do.
+    void setDark(bool dark);
     QStringList rowTexts() const;
     QString summaryText() const;
     void setManual(const QString& pack, int value); // +1 常用, -1 不用, 0 自动
