@@ -1668,6 +1668,9 @@ WritingFeel MainWindow::writingFeel() const
     feel.typing = settings.value(QStringLiteral("ui/writingFeel/typing"), true).toBool();
     feel.toolbar = settings.value(QStringLiteral("ui/writingFeel/toolbar"), true).toBool();
     feel.markdown = settings.value(QStringLiteral("ui/writingFeel/markdown"), true).toBool();
+    feel.focus = settings.value(QStringLiteral("ui/writingFeel/focus"), false).toBool();
+    feel.typewriter = settings.value(QStringLiteral("ui/writingFeel/typewriter"), false).toBool();
+    feel.motion = settings.value(QStringLiteral("ui/writingFeel/motion"), true).toBool();
     feel.reducedMotion = art::prefersReducedMotion();
     return feel;
 }

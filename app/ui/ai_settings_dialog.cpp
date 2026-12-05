@@ -150,24 +150,30 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
         emit reducedMotionChanged(checked);
     });
     general->addWidget(reduced);
-    // 创作手感 in the text editor; MainWindow reads the same keys (writingFeelSettings).
-    general->addWidget(text(QStringLiteral("写作手感（文字文档）"), "aiSettingsHeading", this));
-    const auto feelSwitch = [this, general](const QString& label, const char* name, const QString& key) {
+    // 创作手感 in the editors; MainWindow::writingFeel reads the same keys and defaults.
+    general->addWidget(text(QStringLiteral("写作手感"), "aiSettingsHeading", this));
+    const auto feelSwitch = [this, general](const QString& label, const char* name, const QString& key, bool byDefault) {
         auto* box = new QCheckBox(label, this);
         box->setObjectName(QString::fromLatin1(name));
-        box->setChecked(aiSettings().value(key, true).toBool());
+        box->setChecked(aiSettings().value(key, byDefault).toBool());
         connect(box, &QCheckBox::toggled, this, [this, key](bool checked) {
             aiSettings().setValue(key, checked);
             emit writingFeelChanged();
         });
         general->addWidget(box);
     };
-    feelSwitch(QStringLiteral("打字动效（出字浮现、删除淡出、光标滑动；减弱动态效果时不显示）"), "settingsWritingTyping",
-               QStringLiteral("ui/writingFeel/typing"));
+    feelSwitch(QStringLiteral("打字动效（出字浮现、删除淡出、光标滑动、选区平滑跟随；减弱动态效果时不显示）"),
+               "settingsWritingTyping", QStringLiteral("ui/writingFeel/typing"), true);
     feelSwitch(QStringLiteral("选中文字后显示小工具条（加粗、标题、问 AI）"), "settingsWritingToolbar",
-               QStringLiteral("ui/writingFeel/toolbar"));
+               QStringLiteral("ui/writingFeel/toolbar"), true);
     feelSwitch(QStringLiteral("段首输入“# ”“## ”“### ”“> ”自动变成标题或引用"), "settingsWritingMarkdown",
-               QStringLiteral("ui/writingFeel/markdown"));
+               QStringLiteral("ui/writingFeel/markdown"), true);
+    feelSwitch(QStringLiteral("专注模式：只突出光标所在的段落，其余变淡"), "settingsWritingFocus",
+               QStringLiteral("ui/writingFeel/focus"), false);
+    feelSwitch(QStringLiteral("打字机滚动：打字时让当前行停在窗口中间偏上"), "settingsWritingTypewriter",
+               QStringLiteral("ui/writingFeel/typewriter"), false);
+    feelSwitch(QStringLiteral("表格选框滑到新单元格、演示换页淡入（减弱动态效果时不显示）"), "settingsWritingMotion",
+               QStringLiteral("ui/writingFeel/motion"), true);
     general->addWidget(text(QStringLiteral("引擎"), "aiSettingsHeading", this));
     m_engine = text(QString(), "aiSettingsEngine", this);
     general->addWidget(m_engine);

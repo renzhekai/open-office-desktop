@@ -787,14 +787,26 @@ edit(function(){if(has(args.sheet))sh.SetActive();var g=sh.GetRange(boxName(box)
   return {cells:(box.r2-box.r1+1)*(box.c2-box.c1+1),range:name(box.r1,box.c1)+':'+name(box.r2,box.c2)};},'formatted');
 )JS";
 
-// Column widths to fit what is in them (ApiRange.AutoFit); a column that would grow wider
-// than about 50 characters stays at 50 and wraps its text instead.
+// Column widths to fit what is in the range's rows only (ApiRange.AutoFit measures whole
+// columns, so a title above a table widened its first column: the worksheet view's own fit
+// takes the rows), then one character more: a width the view finds just enough printed
+// dates as ######## (measured 2026-12-05). A column that would grow wider than about 50
+// characters stays at 50 and wraps its text instead. A column the fit left at the sheet's
+// default has no width of its own (-1), so it is read from the view rather than set to 0.
+// The view's fit opens no undo step of its own inside edit()'s transaction.
 const char* const kCellsFitScript = R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
 var ws=sh.worksheet,box=has(args.range)?area(args.range):usedOf(ws);if(!box){reply(false,'bad_address',{range:args.range});return;}
-edit(function(){if(has(args.sheet))sh.SetActive();sh.GetRange(boxName(box)).AutoFit(false,true);var capped=[];
-  for(var c=box.c1;c<=box.c2;c++){var w=ws.getColWidth(c);if(w>50){sh.SetColumnWidth(c,50);
-    sh.GetRange(name(box.r1,c)+':'+name(box.r2,c)).SetWrap(true);capped.push(letterOf(c));}}
+edit(function(){if(has(args.sheet))sh.SetActive();
+  var view=ws.workbook&&ws.workbook.oApi&&ws.workbook.oApi.wb&&ws.workbook.oApi.wb.getWorksheet(ws.getIndex());
+  if(view&&typeof view._autoFitColumnsWidth==='function'&&window.Asc&&Asc.Range)view._autoFitColumnsWidth([new Asc.Range(box.c1,box.r1,box.c2,box.r2)]);
+  else sh.GetRange(boxName(box)).AutoFit(false,true);
+  var capped=[];
+  for(var c=box.c1;c<=box.c2;c++){var w=ws.getColWidth(c);
+    if(!(w>0)&&view&&typeof ws.charCountToModelColWidth==='function')w=ws.charCountToModelColWidth(view.getColumnWidthInSymbols(c));
+    if(!(w>0))continue;
+    if(w+1>50){sh.SetColumnWidth(c,50);
+    sh.GetRange(name(box.r1,c)+':'+name(box.r2,c)).SetWrap(true);capped.push(letterOf(c));}else sh.SetColumnWidth(c,w+1);}
   return {range:boxName(box),columns:box.c2-box.c1+1,capped:capped};},'fitted');
 )JS";
 
@@ -1165,8 +1177,10 @@ QString writingFeelScript(const WritingFeel& feel, bool dark, bool install)
     if (install && body.isEmpty()) return {};
     const auto flag = [](bool on) { return on ? QStringLiteral("true") : QStringLiteral("false"); };
     const QString configure = QStringLiteral(
-        "\n;(function(){try{var f=window.__openOfficeFeel;if(f)f.configure({typing:%1,toolbar:%2,markdown:%3,reduced:%4,dark:%5});}catch(e){}})();")
-        .arg(flag(feel.typing), flag(feel.toolbar), flag(feel.markdown), flag(feel.reducedMotion), flag(dark));
+        "\n;(function(){try{var f=window.__openOfficeFeel;if(f)f.configure({typing:%1,toolbar:%2,markdown:%3,"
+        "focus:%4,typewriter:%5,motion:%6,reduced:%7,dark:%8});}catch(e){}})();")
+        .arg(flag(feel.typing), flag(feel.toolbar), flag(feel.markdown), flag(feel.focus), flag(feel.typewriter),
+             flag(feel.motion), flag(feel.reducedMotion), flag(dark));
     return install ? body + configure : configure;
 }
 
@@ -1519,7 +1533,7 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
     bool slideshow = false; // the editor's slideshow is running in the current view
     bool darkAppearance = false;  // the window's appearance, applied to each loaded view
     bool appearanceChanged = false; // light views need a script only after a dark phase
-    WritingFeel writingFeel; // 创作手感 switches, applied to each loaded text view
+    WritingFeel writingFeel; // 创作手感 switches, applied to each loaded document view
     struct CommandPending {
         bool active = false;
         quint64 id = 0;
@@ -1967,10 +1981,13 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
     }
 
     // install: a freshly loaded view; otherwise new switches or appearance for the
-    // current one (a no-op in views without the feel, such as spreadsheets).
+    // current one. Text documents, spreadsheets and presentations each have their part.
     void applyWritingFeel(bool install)
     {
-        if (!ready || !editor() || currentKind != DocumentKind::Text) return;
+        if (!ready || !editor()) return;
+        if (currentKind != DocumentKind::Text && currentKind != DocumentKind::Spreadsheet
+            && currentKind != DocumentKind::Presentation)
+            return;
         const QString script = writingFeelScript(writingFeel, darkAppearance, install);
         if (script.isEmpty()) {
             log("writing_feel_missing", -1, viewId);

@@ -1290,6 +1290,16 @@ private slots:
         QCOMPARE(mcpCall(server, 3, QStringLiteral("test.editor"), {{QStringLiteral("action"), QStringLiteral("format")}})
                      .value(QStringLiteral("structuredContent")).toObject().value(QStringLiteral("code")).toString(),
                  QStringLiteral("invalid_action"));
+
+        // A style pack for the document, as if chosen: what drafts and sheet plans go in with.
+        const QJsonObject styled = mcpCall(server, 4, QStringLiteral("test.style"), {{QStringLiteral("id"), QStringLiteral("tech-teal")}})
+                                       .value(QStringLiteral("structuredContent")).toObject();
+        QCOMPARE(styled.value(QStringLiteral("documentStyle")).toObject().value(QStringLiteral("id")).toString(), QStringLiteral("tech-teal"));
+        QCOMPARE(window.documentStyleId(), QStringLiteral("tech-teal"));
+        QCOMPARE(mcpCall(server, 5, QStringLiteral("test.style"), {{QStringLiteral("id"), QStringLiteral("no-such-pack")}})
+                     .value(QStringLiteral("structuredContent")).toObject().value(QStringLiteral("code")).toString(),
+                 QStringLiteral("unknown_style"));
+        QVERIFY(window.documentStyleId().isEmpty());
     }
 
     void continuousCornersStayInsideTheirRect()
@@ -1387,29 +1397,36 @@ private slots:
         openoffice::art::setReducedMotionPreference(false);
         ControlledEngine engine;
         openoffice::MainWindow window(&engine);
-        // On by default, and the editor has the switches before any document opens.
+        // The editor has the switches before any document opens: focus and typewriter
+        // wait to be switched on, the rest is on.
         QVERIFY(!engine.writingFeels.isEmpty());
         QVERIFY(engine.writingFeels.last().typing && engine.writingFeels.last().toolbar
-                && engine.writingFeels.last().markdown && !engine.writingFeels.last().reducedMotion);
+                && engine.writingFeels.last().markdown && engine.writingFeels.last().motion
+                && !engine.writingFeels.last().reducedMotion);
+        QVERIFY(!engine.writingFeels.last().focus && !engine.writingFeels.last().typewriter);
 
         openoffice::AiSettingsDialog* dialog = window.openAiSettings();
         const struct {
             const char* name;
             const char* key;
             bool openoffice::WritingFeel::*field;
-        } switches[] = {{"settingsWritingTyping", "ui/writingFeel/typing", &openoffice::WritingFeel::typing},
-                        {"settingsWritingToolbar", "ui/writingFeel/toolbar", &openoffice::WritingFeel::toolbar},
-                        {"settingsWritingMarkdown", "ui/writingFeel/markdown", &openoffice::WritingFeel::markdown}};
+            bool byDefault;
+        } switches[] = {{"settingsWritingTyping", "ui/writingFeel/typing", &openoffice::WritingFeel::typing, true},
+                        {"settingsWritingToolbar", "ui/writingFeel/toolbar", &openoffice::WritingFeel::toolbar, true},
+                        {"settingsWritingMarkdown", "ui/writingFeel/markdown", &openoffice::WritingFeel::markdown, true},
+                        {"settingsWritingFocus", "ui/writingFeel/focus", &openoffice::WritingFeel::focus, false},
+                        {"settingsWritingTypewriter", "ui/writingFeel/typewriter", &openoffice::WritingFeel::typewriter, false},
+                        {"settingsWritingMotion", "ui/writingFeel/motion", &openoffice::WritingFeel::motion, true}};
         for (const auto& item : switches) {
             auto* box = dialog->findChild<QCheckBox*>(QLatin1String(item.name));
             QVERIFY2(box, item.name);
-            QVERIFY(box->isChecked());
-            box->setChecked(false);
-            QCOMPARE(openoffice::aiSettings().value(QLatin1String(item.key)).toBool(), false);
-            QCOMPARE(engine.writingFeels.last().*item.field, false);
-            QCOMPARE(window.writingFeel().*item.field, false);
-            box->setChecked(true);
-            QCOMPARE(engine.writingFeels.last().*item.field, true);
+            QCOMPARE(box->isChecked(), item.byDefault);
+            box->setChecked(!item.byDefault);
+            QCOMPARE(openoffice::aiSettings().value(QLatin1String(item.key)).toBool(), !item.byDefault);
+            QCOMPARE(engine.writingFeels.last().*item.field, !item.byDefault);
+            QCOMPARE(window.writingFeel().*item.field, !item.byDefault);
+            box->setChecked(item.byDefault);
+            QCOMPARE(engine.writingFeels.last().*item.field, item.byDefault);
         }
         // Reduced motion turns the editor's motion off too.
         auto* reduced = dialog->findChild<QCheckBox*>(QStringLiteral("settingsReducedMotion"));
@@ -1963,11 +1980,12 @@ private slots:
         engine.sheetValue.insert(QStringLiteral("used"), QStringLiteral("A1:C2"));
         panel->submitText(QStringLiteral("美化一下这个表格"));
         QTRY_VERIFY(button(QStringLiteral("全部改正")) != nullptr);
-        QVERIFY2(panel->lastMessageText().contains(QStringLiteral("风格，建议改 3 处")), qPrintable(panel->lastMessageText()));
+        QVERIFY2(panel->lastMessageText().contains(QStringLiteral("风格，建议改 4 处")), qPrintable(panel->lastMessageText()));
         QCOMPARE(fake.chatRequests().size(), modelCalls);
         const int before = engine.editorCommandCalls;
         button(QStringLiteral("全部改正"))->click();
-        const QStringList expected{QStringLiteral("cells.format"), QStringLiteral("cells.format"), QStringLiteral("cells.fit")};
+        const QStringList expected{QStringLiteral("cells.format"), QStringLiteral("cells.format"), QStringLiteral("cells.format"), // lines, header, the numbers
+                                    QStringLiteral("cells.fit")};
         for (int i = 0; i < expected.size(); ++i) {
             QTRY_COMPARE(engine.editorCommandCalls, before + i + 1);
             QCOMPARE(engine.lastCommandName, expected[i]);
@@ -2137,11 +2155,11 @@ private slots:
         panel->submitText(QStringLiteral("写一篇关于学习的文章"));
         QTRY_VERIFY(button(QStringLiteral("插入文档")) != nullptr);
         QVERIFY(!fake.chatRequests().at(1).contains(QStringLiteral("tools")));
-        QVERIFY(panel->lastMessageText().contains(QStringLiteral("绿色标题"))); // 清新绿, the model's pick
+        QVERIFY(panel->lastMessageText().contains(QStringLiteral("清新叶绿"))); // 清新绿, the model's pick
         QTRY_VERIFY(!panel->working()); // the quick actions read the selection right after a result
         button(QStringLiteral("插入文档"))->click();
         QCOMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
-        const QString green = openoffice::paletteFor(145, 0.5).primary;
+        const QString green = openoffice::documentStyle(*openoffice::findStylePack(QStringLiteral("fresh-green"))).palette.ink;
         const QString draftHtml = engine.lastCommandArguments.value(QStringLiteral("html")).toString();
         QVERIFY(draftHtml.contains(QStringLiteral("<h1 style=\"text-align:center;color:%1").arg(green)) && draftHtml.contains(QStringLiteral("学习方法</h1>")));
         QVERIFY(draftHtml.contains(QStringLiteral("<li style=\"font-family:'DengXian'")));

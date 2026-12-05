@@ -51,6 +51,11 @@ struct StylePalette {
     QString tintStrong; // a light header: primary text on it at least 4.5:1, body text 7:1
     QString border;     // table lines
     QString text;       // body text
+    // Titles, headings, a light header's text and a total row: the primary, but near black in a
+    // black-and-grey pack, whose primary (#525252) is lighter than its body text (round 2 of
+    // the aesthetic review, 2026-12-05).
+    QString ink;
+    QString rule;       // the line under a section heading: the accent, dark grey in a grey pack
 };
 StylePalette paletteFor(double hue, double chroma);
 double contrastRatio(const QString& first, const QString& second);

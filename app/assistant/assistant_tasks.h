@@ -256,11 +256,15 @@ QString sheetContext(const QJsonObject& read);
 QString alignedFormulaStart(const QString& start, const QJsonArray& rows);
 QString slidesContext(const QJsonObject& read);
 struct DocumentStyle;
-// "美化表格" on a spreadsheet, by the program (sheet.read of the whole sheet): thin borders in the
-// style's line colour over the used range; the header row as the style's tables have it (solid:
-// filled with the primary colour, white bold text; tint: light fill, primary text; line: bold);
-// every other data row lightly filled when the style bands its tables; widths to fit. Empty
-// for an empty sheet.
+// "美化表格" on a spreadsheet, by the program (sheet.read of the whole sheet), in this order: a
+// lone title above the table (only its first cell filled, names in the next row) bold 14pt on
+// the left with no fill or lines; thin borders in the style's line colour and 10pt text over
+// the table; the header row bold 11pt centred as the style's tables have it (solid: primary
+// fill, white text; tint: light fill; line: the lightest fill), ink text; every other data row
+// lightly filled when the style bands (four data rows or more, the total row left out); each
+// column by what is in it (dates yyyy-mm-dd, rates 0.0%, amounts #,##0 / #,##0.00, short
+// labels centred, text left); a last row that sums up (合计... or SUM formulas) bold on a fill;
+// widths fitted last, the title left out. Empty for an empty sheet.
 QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyle& style);
 // The closing words after a change to a sheet or slides: no table lines, at most two lines.
 QString briefRemark(const QString& answer);

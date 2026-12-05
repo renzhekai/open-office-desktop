@@ -125,6 +125,17 @@ public:
     QString lastTaskAnswer() const { return m_lastTaskAnswer; } // the model's raw answer, for tests
     // The style pack this document's drafts went in with (empty: none yet).
     QString documentStyleId() const { return m_documentStyles.value(documentKey()); }
+    // Test seam: the style pack this document's drafts and sheet plans go in with, as if the
+    // person had chosen it (an id that is not a pack: none). False for an unknown id.
+    bool setDocumentStyleId(const QString& id)
+    {
+        if (!findStylePack(id)) {
+            m_documentStyles.remove(documentKey());
+            return false;
+        }
+        m_documentStyles.insert(documentKey(), id);
+        return true;
+    }
     QString openedDocumentPath() const { return m_openedPath; }
 
 protected:

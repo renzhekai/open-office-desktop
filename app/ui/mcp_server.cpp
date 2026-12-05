@@ -343,7 +343,7 @@ QJsonArray McpServer::tools() const
                           {QStringLiteral("writingFeel"), QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                                                                       {QStringLiteral("description"),
                                                                        QStringLiteral("可选：像在设置里一样打开或关闭写作手感，"
-                                                                                      "{typing, toolbar, markdown} 取 true/false。")}}},
+                                                                                      "{typing, toolbar, markdown, focus, typewriter, motion} 取 true/false。")}}},
                           {QStringLiteral("reset"), flag}}));
     list.append(testTool(QStringLiteral("test.ask"), QStringLiteral("测试用：像用户一样在助手输入框里输入并发送，等助手做完，返回它说的话和可以按的按钮。"),
                          {{QStringLiteral("text"), stringProperty(QStringLiteral("要发送的文字（也可以是 / 指令）。"))},
@@ -369,6 +369,10 @@ QJsonArray McpServer::tools() const
                           {QStringLiteral("page"), stringProperty(QStringLiteral("可选：home 或 editor，先切到这一页再截。"))},
                           {QStringLiteral("trigger"), stringProperty(QStringLiteral("可选：先触发这个 QAction（objectName），例如 settingsAction。"))}},
                          {QStringLiteral("path")}));
+    list.append(testTool(QStringLiteral("test.style"),
+                         QStringLiteral("测试用：给当前文档定风格包，像用户选过一样；之后 format 为 markdown 的 text.insert 和美化表格都按它。"),
+                         {{QStringLiteral("id"), stringProperty(QStringLiteral("风格包的 id，例如 steady-blue。"))}},
+                         {QStringLiteral("id")}));
     return list;
 }
 
@@ -411,6 +415,13 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
         done(toolResult(stateReport(), false));
         return;
     }
+    if (name == QStringLiteral("test.style")) {
+        if (!m_window->documentOpened()) return fail(QStringLiteral("no_document"), QStringLiteral("没有打开的文档。"));
+        if (!m_window->setDocumentStyleId(arguments.value(QStringLiteral("id")).toString()))
+            return fail(QStringLiteral("unknown_style"), QStringLiteral("没有这个风格包。"));
+        done(toolResult(stateReport(), false));
+        return;
+    }
     if (name == QStringLiteral("test.saveAs")) {
         const QString path = QDir::cleanPath(QFileInfo(arguments.value(QStringLiteral("path")).toString()).absoluteFilePath());
         if (!QFileInfo(QFileInfo(path).absolutePath()).isDir())
@@ -449,7 +460,8 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
         if (arguments.contains(QStringLiteral("writingFeel"))) {
             const QJsonObject feel = arguments.value(QStringLiteral("writingFeel")).toObject();
             QSettings settings = aiSettings();
-            for (const QString& key : {QStringLiteral("typing"), QStringLiteral("toolbar"), QStringLiteral("markdown")})
+            for (const QString& key : {QStringLiteral("typing"), QStringLiteral("toolbar"), QStringLiteral("markdown"),
+                                       QStringLiteral("focus"), QStringLiteral("typewriter"), QStringLiteral("motion")})
                 if (feel.contains(key)) settings.setValue(QStringLiteral("ui/writingFeel/") + key, feel.value(key).toBool());
             settings.sync();
             m_window->applyWritingFeel();
@@ -712,6 +724,9 @@ QJsonObject McpServer::stateReport() const
     state.insert(QStringLiteral("writingFeel"), QJsonObject{{QStringLiteral("typing"), feel.typing},
                                                             {QStringLiteral("toolbar"), feel.toolbar},
                                                             {QStringLiteral("markdown"), feel.markdown},
+                                                            {QStringLiteral("focus"), feel.focus},
+                                                            {QStringLiteral("typewriter"), feel.typewriter},
+                                                            {QStringLiteral("motion"), feel.motion},
                                                             {QStringLiteral("reducedMotion"), feel.reducedMotion}});
     if (LocalAssistant* ai = m_window->localAssistant())
         state.insert(QStringLiteral("ai"), QJsonObject{{QStringLiteral("state"), aiStateName(ai->state())},

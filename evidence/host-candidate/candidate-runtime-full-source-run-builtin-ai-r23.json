@@ -1,0 +1,44 @@
+{
+  "kind": "candidate-runtime",
+  "target": "D:\\open office\\build\\full-source-run-builtin-ai-r23",
+  "marker": {
+    "kind": "open-office-host-candidate-runtime",
+    "created_utc": "2026-12-05T12:33:27.817328+00:00",
+    "source_runtime": "D:\\open office\\build\\full-source-run-builtin-ai-r22",
+    "source_wasm_candidate_marker_sha256": "fc9ada15185359858e208348595ab6c80744d37475187cb251605d7499c0cb26",
+    "note": "a copy of the default entry r22 (its ai-engine, themes and filled Chinese strings included) with only OpenOffice.exe replaced; openoffice-full-source-stage.json and openoffice-wasm-candidate.json describe the original runtime. Local installer only, not published.",
+    "skipped_top_level": [
+      "openoffice-profile"
+    ],
+    "files_copied": 21641,
+    "files_verified_identical": 21640,
+    "host": {
+      "path": "OpenOffice.exe",
+      "previous_sha256": "75e25f82796cb0b4551abd8b8642a51c14488423ec860bac6766bbb1db377a21",
+      "sha256": "35fda0125ebd1db2d0dd882d3f58d544cf8c4bc5d0d953f784bef2006188adfb",
+      "bytes": 2514432,
+      "built_from": "D:\\open office\\build\\full-source-run-dev\\OpenOffice.feel-87-3.exe",
+      "build_label": "feel-87-3",
+      "build_log_sha256": "68c89505ef22e37922daacfc80e4bc00d66c3e168a8de74d51dddee57b89c54c",
+      "ctest_log_sha256": "817542a43e27412472f388ab7fa09350d8162561114650fb4a48952cdeef9b4b",
+      "test_results_note": "build/full-source-host/*-results.txt now belong to a later build (stage3-1); the passing CTest log of feel-87-3 is recorded instead"
+    },
+    "gui_regression_verified": false,
+    "ai_engine": {
+      "source": "D:\\open office\\dependencies\\llama.cpp-b12202",
+      "builds": {
+        "vulkan": {
+          "from": "win-vulkan-x64",
+          "files": 53,
+          "llama_server_sha256": "e3009ccf4f0623c73d25db49f9f8bdcfd387b053c30adc89d9f48b2f9e88e3f6"
+        },
+        "cpu": {
+          "from": "win-cpu-x64",
+          "files": 52,
+          "llama_server_sha256": "e3009ccf4f0623c73d25db49f9f8bdcfd387b053c30adc89d9f48b2f9e88e3f6"
+        }
+      }
+    }
+  },
+  "mismatches": []
+}

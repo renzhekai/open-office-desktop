@@ -726,22 +726,91 @@ private slots:
                                 {QStringLiteral("used"), QStringLiteral("A1:B8")}, {QStringLiteral("rows"), bookRows}};
         const DocumentStyle blue = documentStyle(*findStylePack(QStringLiteral("steady-blue"))); // solid header, banded
         const QList<PlannedEdit> look = defaultSheetStyle(books, blue);
-        QCOMPARE(look.size(), 4);
+        QCOMPARE(look.size(), 6); // no title, no total: lines, header, bands, two columns, widths
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B8"));
         QVERIFY(look[0].command.arguments.value(QStringLiteral("borders")).toBool());
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("borderColor")).toString(), blue.palette.border);
+        QCOMPARE(look[0].command.arguments.value(QStringLiteral("fontSize")).toInt(), 10);
         QCOMPARE(look[1].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B1"));
         QCOMPARE(look[1].command.arguments.value(QStringLiteral("fill")).toString(), blue.palette.primary);
         QCOMPARE(look[1].command.arguments.value(QStringLiteral("color")).toString(), QStringLiteral("#FFFFFF"));
         QCOMPARE(look[2].command.arguments.value(QStringLiteral("bandFill")).toString(), blue.palette.tint);
         QCOMPARE(look[2].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:B8"));
-        QCOMPARE(look[3].command.name, QStringLiteral("cells.fit"));
+        QCOMPARE(look[3].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("B2:B8")); // short labels: centred
+        QCOMPARE(look[3].command.arguments.value(QStringLiteral("align")).toString(), QStringLiteral("center"));
+        QCOMPARE(look[4].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:A8")); // the first column: left
+        QCOMPARE(look[4].command.arguments.value(QStringLiteral("align")).toString(), QStringLiteral("left"));
+        QCOMPARE(look[5].command.name, QStringLiteral("cells.fit"));
         for (const PlannedEdit& edit : look) QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.place));
-        const QList<PlannedEdit> lines = defaultSheetStyle(books, documentStyle(*findStylePack(QStringLiteral("academic-three-line"))));
-        QCOMPARE(lines.size(), 3); // no banding
-        QVERIFY(!lines[1].command.arguments.contains(QStringLiteral("fill")) && lines[1].command.arguments.value(QStringLiteral("bold")).toBool());
+        const DocumentStyle academicLook = documentStyle(*findStylePack(QStringLiteral("academic-three-line")));
+        const QList<PlannedEdit> lines = defaultSheetStyle(books, academicLook);
+        QCOMPARE(lines.size(), 5); // no banding
+        QVERIFY(lines[1].command.arguments.value(QStringLiteral("bold")).toBool());
+        QCOMPARE(lines[1].command.arguments.value(QStringLiteral("fill")).toString(), academicLook.palette.tint); // a sheet has no rules: lightly filled
+        QCOMPARE(lines[1].command.arguments.value(QStringLiteral("color")).toString(), academicLook.palette.ink);
         QVERIFY(defaultSheetStyle({{QStringLiteral("used"), QStringLiteral("A1:A1")}, {QStringLiteral("rows"), QJsonArray{QJsonArray{QString()}}}},
                                   blue).isEmpty()); // an empty sheet
+        // A title above the table, a total row, dates, rates and amounts (the round-2 sample,
+        // as sheet.read gives it: raw values, dates as serials, formulas aside).
+        const QJsonObject costs{
+            {QStringLiteral("range"), QStringLiteral("A1:G7")}, {QStringLiteral("used"), QStringLiteral("A1:G7")},
+            {QStringLiteral("rows"), QJsonArray{
+                QJsonArray{QStringLiteral("2026 年第三季度各部门费用统计"), QString(), QString(), QString(), QString(), QString(), QString()},
+                QJsonArray{QStringLiteral("部门"), QStringLiteral("负责人"), QStringLiteral("预算（元）"), QStringLiteral("实际支出（元）"),
+                           QStringLiteral("执行率"), QStringLiteral("截止日期"), QStringLiteral("备注")},
+                QJsonArray{QStringLiteral("市场部"), QStringLiteral("王敏"), QStringLiteral("1310000"), QStringLiteral("1286000"),
+                           QStringLiteral("0.981679389312977"), QStringLiteral("46295"), QStringLiteral("线上投放超支")},
+                QJsonArray{QStringLiteral("销售部"), QStringLiteral("李强"), QStringLiteral("860000"), QStringLiteral("812500.5"),
+                           QStringLiteral("0.944768023255814"), QStringLiteral("46295"), QString()},
+                QJsonArray{QStringLiteral("研发部"), QStringLiteral("张伟"), QStringLiteral("2450000"), QStringLiteral("2398760"),
+                           QStringLiteral("0.9790857142857143"), QStringLiteral("46293"), QStringLiteral("部分合同顺延到第四季度")},
+                QJsonArray{QStringLiteral("人事部"), QStringLiteral("刘洋"), QStringLiteral("320000"), QStringLiteral("301200"),
+                           QStringLiteral("0.94125"), QStringLiteral("46290"), QString()},
+                QJsonArray{QStringLiteral("合计"), QString(), QStringLiteral("4940000"), QStringLiteral("4798460.5"), QStringLiteral("0.97134"),
+                           QString(), QString()}}},
+            {QStringLiteral("formulas"), QJsonObject{{QStringLiteral("E3"), QStringLiteral("=D3/C3")}, {QStringLiteral("E4"), QStringLiteral("=D4/C4")},
+                                                     {QStringLiteral("E5"), QStringLiteral("=D5/C5")}, {QStringLiteral("E6"), QStringLiteral("=D6/C6")},
+                                                     {QStringLiteral("C7"), QStringLiteral("=SUM(C3:C6)")}, {QStringLiteral("D7"), QStringLiteral("=SUM(D3:D6)")},
+                                                     {QStringLiteral("E7"), QStringLiteral("=D7/C7")}}}};
+        const QList<PlannedEdit> costLook = defaultSheetStyle(costs, blue);
+        const auto at = [&](const QString& range) {
+            for (const PlannedEdit& edit : costLook)
+                if (edit.command.arguments.value(QStringLiteral("range")).toString() == range) return edit.command.arguments;
+            return QJsonObject();
+        };
+        QCOMPARE(costLook.size(), 13);
+        QCOMPARE(costLook.first().command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:G1")); // the title
+        QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("fontSize")).toInt(), 14);
+        QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("align")).toString(), QStringLiteral("left"));
+        QVERIFY(!at(QStringLiteral("A1:G1")).contains(QStringLiteral("fill")) && !at(QStringLiteral("A1:G1")).value(QStringLiteral("borders")).toBool());
+        QVERIFY(at(QStringLiteral("A2:G7")).value(QStringLiteral("borders")).toBool()); // lines from the header down
+        QCOMPARE(at(QStringLiteral("A2:G2")).value(QStringLiteral("fill")).toString(), blue.palette.primary); // the real header
+        QCOMPARE(at(QStringLiteral("A3:G6")).value(QStringLiteral("bandFill")).toString(), blue.palette.tint); // bands stop above the total
+        QCOMPARE(at(QStringLiteral("F3:F7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("yyyy-mm-dd"));
+        QCOMPARE(at(QStringLiteral("E3:E7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("0.0%"));
+        QCOMPARE(at(QStringLiteral("C3:C7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("#,##0"));
+        QCOMPARE(at(QStringLiteral("D3:D7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("#,##0.00"));
+        QCOMPARE(at(QStringLiteral("B3:B7")).value(QStringLiteral("align")).toString(), QStringLiteral("center"));
+        QCOMPARE(at(QStringLiteral("A3:A7")).value(QStringLiteral("align")).toString(), QStringLiteral("left"));
+        QCOMPARE(at(QStringLiteral("G3:G7")).value(QStringLiteral("align")).toString(), QStringLiteral("left"));
+        QVERIFY(at(QStringLiteral("A7:G7")).value(QStringLiteral("bold")).toBool()); // the total row
+        QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("fill")).toString(), blue.palette.tintStrong);
+        QCOMPARE(costLook.last().command.name, QStringLiteral("cells.fit"));
+        QCOMPARE(costLook.last().command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:G7")); // the title left out
+        for (const PlannedEdit& edit : costLook) QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.place));
+        // A year or a code is no amount; a lone first cell over a narrow table is no title.
+        QJsonObject years = costs;
+        QJsonArray yearRows = costs.value(QStringLiteral("rows")).toArray();
+        QJsonArray names = yearRows[1].toArray();
+        names[2] = QStringLiteral("年份");
+        yearRows[1] = names;
+        years.insert(QStringLiteral("rows"), yearRows);
+        QVERIFY(at(QStringLiteral("C3:C7")).contains(QStringLiteral("numberFormat")));
+        bool yearFormatted = false;
+        for (const PlannedEdit& edit : defaultSheetStyle(years, blue))
+            yearFormatted = yearFormatted || (edit.command.arguments.value(QStringLiteral("range")).toString().startsWith(QStringLiteral("C3"))
+                                              && edit.command.arguments.contains(QStringLiteral("numberFormat")));
+        QVERIFY(!yearFormatted);
         // After a change: a sentence or two, never the table again.
         QCOMPARE(briefRemark(QStringLiteral("已加边框和深灰色字体。\n\n| 名称 | 内容 |\n|---|---|\n| 《史记》 | 司马迁著 |\n\n（表格更清晰了。）")),
                  QStringLiteral("已加边框和深灰色字体。\n（表格更清晰了。）"));
@@ -1142,10 +1211,10 @@ private slots:
                                   .arg(primary)));
         // Sections with a rule under them, sub-sections smaller.
         QVERIFY(html.contains(QStringLiteral("<h2 style=\"color:%1;font-family:'Microsoft YaHei';font-size:16pt;font-weight:bold;"
-                                             "margin-top:12pt;margin-bottom:6pt;border-bottom:1px solid %2").arg(primary, blue.palette.accent)));
+                                             "margin-top:16pt;margin-bottom:10pt;border-bottom:1pt solid %2").arg(primary, blue.palette.accent)));
         QVERIFY(html.contains(QStringLiteral("font-size:14pt")) && html.contains(QStringLiteral(">1. 分工</h3>")));
         // Body: font, size, line height, space after, a two-character indent; emphasis in the accent colour.
-        QVERIFY(html.contains(QStringLiteral("<p style=\"font-family:'SimSun';font-size:12pt;color:#262626;line-height:1.5;"
+        QVERIFY(html.contains(QStringLiteral("<p style=\"font-family:'SimSun';font-size:12pt;color:#262626;line-height:1.35;"
                                              "margin-top:0pt;margin-bottom:6pt;text-indent:2em\">活动定在<b style=\"color:%1\">9月15日</b>下午。</p>")
                                   .arg(blue.palette.accent)));
         QVERIFY(html.contains(QStringLiteral("<li style=\"font-family:'SimSun'")));
@@ -1161,10 +1230,32 @@ private slots:
         // A three-line table: no frame, rules above and below the header and under the last row.
         const DocumentStyle academic = documentStyle(*findStylePack(QStringLiteral("academic-three-line")));
         const QString three = markdownToHtml(draft, MarkdownTarget::Document, &academic);
-        QVERIFY(three.contains(QStringLiteral("style=\"border-collapse:collapse;width:100%;border:none\"")));
+        QVERIFY(three.contains(QStringLiteral("style=\"border-collapse:collapse;width:100%;border:none;margin-top:6pt;margin-bottom:10pt\"")));
         QVERIFY(three.contains(QStringLiteral("border-top:1.5pt solid #262626;border-bottom:0.75pt solid #262626")));
         QVERIFY(three.contains(QStringLiteral("border:none;border-bottom:1.5pt solid #262626;text-align:right\">800</td>")));
         QVERIFY(three.contains(QStringLiteral("<b>9月15日</b>"))); // this pack emphasises with bold only
+        // Round 2 of the aesthetic review (2026-12-05): list items close together, the last one
+        // spaced like a paragraph; a total row stands apart; widths by what is in the columns.
+        QVERIFY(html.contains(QStringLiteral("margin-bottom:3pt;text-indent:0\">布置会场</li>")));
+        QVERIFY(html.contains(QStringLiteral("margin-bottom:6pt;text-indent:0\">准备奖品</li>")));
+        const QString totals = QStringLiteral("| 项目 | 说明 | 金额 |\n|---|---|---|\n| 场地 | 市民广场东侧草坪 | 2000 |\n| 奖品 | 定制礼盒 | 1500 |\n| 合计 | | 3500 |");
+        const QString summed = markdownToHtml(totals, MarkdownTarget::Document, &blue);
+        QVERIFY(summed.contains(QStringLiteral("color:%1;border:1px solid %2;border-top:1.25pt solid %1;font-weight:bold;background-color:%3;text-align:right\">3500</td>")
+                                    .arg(primary, blue.palette.border, blue.palette.tintStrong)));
+        QVERIFY(summed.contains(QStringLiteral("width:21%")) && summed.contains(QStringLiteral("width:58%")));
+        QVERIFY(summed.contains(QStringLiteral("font-family:'Microsoft YaHei';font-size:11pt;background-color:%1").arg(primary))); // header: heading font
+        QVERIFY(summed.contains(QStringLiteral("text-align:left\">项目</th>")) && summed.contains(QStringLiteral("text-align:right\">金额</th>")));
+        // A light header: rules above and below it, horizontal lines only.
+        const DocumentStyle slate = documentStyle(*findStylePack(QStringLiteral("slate-minimal")));
+        const QString light = markdownToHtml(totals, MarkdownTarget::Document, &slate);
+        QVERIFY(light.contains(QStringLiteral("border-top:1.25pt solid %1;border-bottom:1pt solid %1;border-left:none;border-right:none").arg(slate.palette.primary)));
+        QVERIFY(light.contains(QStringLiteral("border-left:none;border-right:none;border-top:none;border-bottom:0.5pt solid %1").arg(slate.palette.border)));
+        QVERIFY(!light.contains(QStringLiteral("border=\"1\"")));
+        // Grey packs write headings near black; official papers' sub-sections in 楷体.
+        const DocumentStyle mono = documentStyle(*findStylePack(QStringLiteral("mono-editorial")));
+        QVERIFY(markdownToHtml(draft, MarkdownTarget::Document, &mono).contains(QStringLiteral("<h1 style=\"text-align:left;color:#1A1A1A")));
+        const DocumentStyle official = documentStyle(*findStylePack(QStringLiteral("official-classic")));
+        QVERIFY(markdownToHtml(draft, MarkdownTarget::Document, &official).contains(QStringLiteral("font-family:'KaiTi';font-size:16pt")));
         // An insert that starts with a section is no title.
         QVERIFY(markdownToHtml(QStringLiteral("## 补充\n内容"), MarkdownTarget::Document, &blue).startsWith(QStringLiteral("<h2 ")));
         // The preview in the bubble has the colours, not the sizes.

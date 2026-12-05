@@ -233,19 +233,27 @@ private slots:
         OnlyOfficeEngineAdapter engine;
         QSignalSpy assistant(&engine, &OfficeEngine::assistantRequested);
         WritingFeel feel;
-        QVERIFY(feel.typing && feel.toolbar && feel.markdown && !feel.reducedMotion);
+        QVERIFY(feel.typing && feel.toolbar && feel.markdown && feel.motion && !feel.reducedMotion);
+        QVERIFY(!feel.focus && !feel.typewriter);
         engine.setWritingFeel(feel);
         feel.typing = false;
         feel.reducedMotion = true;
         QVERIFY(feel != WritingFeel{});
         engine.setWritingFeel(feel);
+        for (bool WritingFeel::*field : {&WritingFeel::focus, &WritingFeel::typewriter, &WritingFeel::motion}) {
+            WritingFeel other;
+            other.*field = !(other.*field);
+            QVERIFY(other != WritingFeel{});
+        }
         QCOMPARE(assistant.count(), 0);
-        // The script the text editor runs is built into the program.
+        // The script the editors run is built into the program, with a part for each kind.
         QFile script(QStringLiteral(":/writing_feel.js"));
         QVERIFY(script.open(QIODevice::ReadOnly));
         const QByteArray body = script.readAll();
         QVERIFY(body.contains("window.__openOfficeFeel") && body.contains("configure"));
         QVERIFY(body.contains("openoffice:feel"));
+        for (const char* part : {"function word()", "function cell()", "function slide()", "typewriter", "focus", "motion"})
+            QVERIFY2(body.contains(part), part);
     }
 
     void printPageRangesAreReadLikeTheEditorWritesThem()

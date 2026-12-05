@@ -264,6 +264,8 @@ StylePalette paletteFor(double hue, double chroma)
     palette.tintStrong = hex(strong);
     palette.border = hex(hsl(hue, saturation(0.2, 0.4), grey ? 0.65 : 0.72));
     palette.text = hex(text);
+    palette.ink = grey ? QStringLiteral("#1A1A1A") : palette.primary;
+    palette.rule = grey ? QStringLiteral("#404040") : palette.accent;
     return palette;
 }
 

@@ -585,6 +585,44 @@ QString chartRangeFor(const QString& request, const QJsonObject& read, const QSt
     return areas.join(QLatin1Char(','));
 }
 
+namespace {
+
+// One cell of what sheet.read gave, by sheet row (1-based) and column (0-based).
+struct SheetCells {
+    QJsonArray rows;
+    QJsonObject formulas;
+    int originRow = 1;
+    int originColumn = 0;
+    QString text(int row, int column) const
+    {
+        return rows.at(row - originRow).toArray().at(column - originColumn).toVariant().toString().trimmed();
+    }
+    QString formula(int row, int column) const
+    {
+        return formulas.value(columnLetters(column) + QString::number(row)).toString();
+    }
+    bool number(int row, int column, double* value = nullptr) const
+    {
+        bool ok = false;
+        const double v = text(row, column).toDouble(&ok);
+        if (value) *value = v;
+        return ok;
+    }
+};
+
+bool wholeNumber(double value)
+{
+    return std::abs(value - std::round(value)) < 1e-9;
+}
+
+} // namespace
+
+// "美化表格", the program's plan (round 2 of the aesthetic review, 2026-12-05, from the real
+// renders): a lone title above the table is a title, not the header; the header is the row
+// of names under it; a last row that sums up (合计, or SUM formulas) stands apart and is not
+// banded; dates, rates and amounts get their formats before the widths are fitted, and the
+// title is left out of the fit (it had made the first column so wide that two columns
+// printed on a second page).
 QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyle& style)
 {
     static const QRegularExpression used(QStringLiteral("^([A-Z]{1,3})([0-9]+):([A-Z]{1,3})([0-9]+)$"));
@@ -594,39 +632,203 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
     for (const QJsonValue& row : read.value(QStringLiteral("rows")).toArray())
         for (const QJsonValue& cell : row.toArray()) filled = filled || !cell.toVariant().toString().trimmed().isEmpty();
     if (!filled) return {};
-    const QString from = range.captured(1);
-    const QString to = range.captured(3);
+    const int left = columnIndex(range.captured(1));
+    const int right = columnIndex(range.captured(3));
     const int top = range.captured(2).toInt();
     const int bottom = range.captured(4).toInt();
-    const QString whole = QStringLiteral("%1%2:%3%4").arg(from).arg(top).arg(to).arg(bottom);
-    const QString header = QStringLiteral("%1%2:%3%4").arg(from).arg(top).arg(to).arg(top);
-    const QString body = QStringLiteral("%1%2:%3%4").arg(from).arg(top + 1).arg(to).arg(bottom);
+    SheetCells cells{read.value(QStringLiteral("rows")).toArray(), read.value(QStringLiteral("formulas")).toObject(), top, left};
+    static const QRegularExpression origin(QStringLiteral("^([A-Za-z]{1,3})([0-9]+)"));
+    if (const QRegularExpressionMatch at = origin.match(read.value(QStringLiteral("range")).toString()); at.hasMatch()) {
+        cells.originColumn = columnIndex(at.captured(1));
+        cells.originRow = at.captured(2).toInt();
+    }
+    const int width = right - left + 1;
+    const auto letters = [](int column) { return columnLetters(column); };
+    const auto area = [&](int c1, int r1, int c2, int r2) {
+        return QStringLiteral("%1%2:%3%4").arg(letters(c1)).arg(r1).arg(letters(c2)).arg(r2);
+    };
+    const auto plainText = [&](int row, int column) {
+        const QString text = cells.text(row, column);
+        return !text.isEmpty() && cells.formula(row, column).isEmpty() && !cells.number(row, column);
+    };
+
+    // 1. The title row: only its first cell filled, with text; the next filled row (one or two
+    //    below) has names in most columns.
+    int titleRow = 0, headerRow = top;
+    if (bottom - top + 1 >= 3 && width >= 3 && plainText(top, left)) {
+        bool alone = true;
+        for (int c = left + 1; c <= right && alone; ++c) alone = cells.text(top, c).isEmpty();
+        for (int r = top + 1; alone && r <= std::min(top + 2, bottom); ++r) {
+            int names = 0, any = 0;
+            for (int c = left; c <= right; ++c) {
+                if (!cells.text(r, c).isEmpty()) ++any;
+                if (plainText(r, c)) ++names;
+            }
+            if (any == 0) continue;
+            if (names >= std::max(2, int(std::ceil(width * 0.6)))) {
+                titleRow = top;
+                headerRow = r;
+            }
+            break;
+        }
+    }
+    const int dataStart = headerRow + 1;
+    // 4 (condition). The total row: the last row's first text says so, or it has two SUM
+    //    (SUBTOTAL, AVERAGE) formulas and the row above has none.
+    static const QRegularExpression totalWord(QStringLiteral("^(合计|总计|小计|汇总|总额|Total|Subtotal)$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression sums(QStringLiteral("^=\\s*(SUM|SUBTOTAL|AVERAGE)\\("), QRegularExpression::CaseInsensitiveOption);
+    const auto sumsIn = [&](int row) {
+        int n = 0;
+        for (int c = left; c <= right; ++c) n += sums.match(cells.formula(row, c)).hasMatch() ? 1 : 0;
+        return n;
+    };
+    int totalRow = 0;
+    if (bottom > dataStart) {
+        QString first;
+        for (int c = left; c <= right && first.isEmpty(); ++c)
+            if (plainText(bottom, c)) first = cells.text(bottom, c).remove(QRegularExpression(QStringLiteral("\\s")));
+        if (totalWord.match(first).hasMatch() || (sumsIn(bottom) >= 2 && sumsIn(bottom - 1) == 0)) totalRow = bottom;
+    }
+    const int dataEnd = totalRow ? bottom - 1 : bottom;
+
     const auto format = [](const QJsonObject& arguments) {
         return AssistantCommand{QStringLiteral("cells.format"), arguments, CommandSource::Assistant};
     };
     const StylePalette& colours = style.palette;
+    const QString header = style.pack.tableHeader;
     QList<PlannedEdit> plan;
-    plan.append({QStringLiteral("整张表 ") + whole, QString(), QStringLiteral("浅色细边框"), QStringLiteral("每一格分得清，打印出来也有线"),
-                 format({{QStringLiteral("range"), whole}, {QStringLiteral("borders"), true}, {QStringLiteral("borderColor"), colours.border}})});
-    if (bottom > top) {
-        QJsonObject head{{QStringLiteral("range"), header}, {QStringLiteral("bold"), true}, {QStringLiteral("align"), QStringLiteral("center")}};
-        QString look = QStringLiteral("加粗居中");
-        if (style.pack.tableHeader == QStringLiteral("solid")) {
-            head.insert(QStringLiteral("fill"), colours.primary);
-            head.insert(QStringLiteral("color"), QStringLiteral("#FFFFFF"));
-            look += QStringLiteral("，深色底白字");
-        } else if (style.pack.tableHeader == QStringLiteral("tint")) {
-            head.insert(QStringLiteral("fill"), colours.tintStrong);
-            head.insert(QStringLiteral("color"), colours.primary);
-            look += QStringLiteral("，浅色底");
+    if (titleRow)
+        plan.append({QStringLiteral("总标题 ") + area(left, titleRow, right, titleRow), QString(), QStringLiteral("加粗 14 号、靠左，不填色不加框"),
+                     QStringLiteral("标题不再被当成表头，也不撑宽第一列"),
+                     format({{QStringLiteral("range"), area(left, titleRow, right, titleRow)}, {QStringLiteral("bold"), true},
+                             {QStringLiteral("fontSize"), 14}, {QStringLiteral("color"), colours.ink}, {QStringLiteral("align"), QStringLiteral("left")},
+                             {QStringLiteral("wrap"), false}, {QStringLiteral("borders"), false}})});
+    // 2. The table: thin light lines, 10pt dark grey text.
+    const QString table = area(left, headerRow, right, bottom);
+    plan.append({QStringLiteral("表格 ") + table, QString(), QStringLiteral("浅色细边框，正文 10 号深灰"), QStringLiteral("每一格分得清，打印出来也有线"),
+                 format({{QStringLiteral("range"), table}, {QStringLiteral("fontSize"), 10}, {QStringLiteral("color"), colours.text},
+                         {QStringLiteral("borders"), true}, {QStringLiteral("borderColor"), colours.border}})});
+    if (dataStart <= bottom) {
+        // 3. The header: bold, 11pt, centred, filled by the pack (a three-line pack fills it
+        //    lightly here, as a sheet has no rules of its own).
+        const QString head = area(left, headerRow, right, headerRow);
+        const QString headFill = header == QStringLiteral("solid") ? colours.primary : header == QStringLiteral("tint") ? colours.tintStrong : colours.tint;
+        plan.append({QStringLiteral("表头 ") + head, QString(),
+                     header == QStringLiteral("solid") ? QStringLiteral("加粗居中 11 号，深色底白字") : QStringLiteral("加粗居中 11 号，浅色底"),
+                     QStringLiteral("一眼分出表头和数据"),
+                     format({{QStringLiteral("range"), head}, {QStringLiteral("bold"), true}, {QStringLiteral("fontSize"), 11},
+                             {QStringLiteral("align"), QStringLiteral("center")}, {QStringLiteral("fill"), headFill},
+                             {QStringLiteral("color"), header == QStringLiteral("solid") ? QStringLiteral("#FFFFFF") : colours.ink}})});
+        // 4. Banded data rows, the total row left out.
+        if (style.pack.banded && dataEnd - dataStart + 1 >= 4)
+            plan.append({QStringLiteral("数据 ") + area(left, dataStart, right, dataEnd), QString(), QStringLiteral("隔行浅色底"),
+                         QStringLiteral("行多时不容易看串行"),
+                         format({{QStringLiteral("range"), area(left, dataStart, right, dataEnd)}, {QStringLiteral("bandFill"), colours.tint}})});
+
+        // 5-9. Each column by what is in it: dates, rates, amounts, short labels, text.
+        static const QRegularExpression dateName(QStringLiteral("(日期|时间|截止|开始|结束|创建|更新|出生|入职|到期|交付|签收|年月|date)"),
+                                                 QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression notDate(QStringLiteral("(周期|天数|时长|工期|工龄|小时|分钟)"));
+        static const QRegularExpression rateName(QStringLiteral("(率|占比|比例|百分比|增长|同比|环比|完成度|份额|毛利|净利|%|％)"));
+        static const QRegularExpression codeName(QStringLiteral("(编号|代码|编码|序号|工号|学号|邮编|手机|电话|身份证|年份|年度|月份|(?<![A-Za-z])(ID|No\\.?)(?![A-Za-z]))"),
+                                                 QRegularExpression::CaseInsensitiveOption);
+        struct Look {
+            int kind = 0; // 5 date, 6 rate, 7 number, 8 short label, 9 text
+            QJsonObject arguments;
+        };
+        QList<Look> looks;
+        for (int c = left; c <= right; ++c) {
+            const QString name = cells.text(headerRow, c);
+            int filledCells = 0, divided = 0, widest = 0;
+            bool numbers = true, whole = true;
+            double largest = 0, least = 1e300, most = -1e300;
+            for (int r = dataStart; r <= dataEnd; ++r) {
+                const QString text = cells.text(r, c);
+                if (text.isEmpty()) continue;
+                ++filledCells;
+                int shown = 0;
+                for (const QChar ch : text) shown += ch.unicode() >= 0x2E80 ? 2 : 1;
+                widest = std::max(widest, shown);
+                double v = 0;
+                if (!cells.number(r, c, &v)) {
+                    numbers = false;
+                    continue;
+                }
+                whole = whole && wholeNumber(v);
+                largest = std::max(largest, std::abs(v));
+                least = std::min(least, v);
+                most = std::max(most, v);
+                if (cells.formula(r, c).contains(QLatin1Char('/'))) ++divided;
+            }
+            numbers = numbers && filledCells > 0;
+            Look look;
+            if (numbers && dateName.match(name).hasMatch() && !notDate.match(name).hasMatch() && least >= 25569 && most <= 65000) {
+                look = {5, {{QStringLiteral("numberFormat"), whole ? QStringLiteral("yyyy-mm-dd") : QStringLiteral("yyyy-mm-dd hh:mm")},
+                            {QStringLiteral("align"), QStringLiteral("center")}}};
+            } else if (numbers && rateName.match(name).hasMatch() && !name.contains(QStringLiteral("汇率")) && largest <= 5
+                       && (!whole || divided * 2 >= filledCells)) {
+                look = {6, {{QStringLiteral("numberFormat"), QStringLiteral("0.0%")}, {QStringLiteral("align"), QStringLiteral("right")}}};
+            } else if (numbers && !codeName.match(name).hasMatch()) {
+                bool allWhole = whole;
+                for (int r = dataEnd + 1; r <= bottom; ++r) { // the total row too
+                    double v = 0;
+                    if (cells.number(r, c, &v)) allWhole = allWhole && wholeNumber(v);
+                }
+                look = {7, {{QStringLiteral("numberFormat"), allWhole ? QStringLiteral("#,##0") : QStringLiteral("#,##0.00")},
+                            {QStringLiteral("align"), QStringLiteral("right")}}};
+            } else if (c != left && widest <= 8) {
+                look = {8, {{QStringLiteral("align"), QStringLiteral("center")}}};
+            } else {
+                look = {9, {{QStringLiteral("align"), QStringLiteral("left")}}};
+                if (widest > 30) look.arguments.insert(QStringLiteral("wrap"), true);
+            }
+            looks << look;
         }
-        plan.append({QStringLiteral("表头 ") + header, QString(), look, QStringLiteral("一眼分出表头和数据"), format(head)});
-        if (style.pack.banded && bottom - top >= 3)
-            plan.append({QStringLiteral("数据 ") + body, QString(), QStringLiteral("隔行浅色底"), QStringLiteral("行多时不容易看串行"),
-                         format({{QStringLiteral("range"), body}, {QStringLiteral("bandFill"), colours.tint}})});
+        static const QHash<int, QPair<QString, QString>> said{
+            {5, {QStringLiteral("日期"), QStringLiteral("去掉多余的 0:00:00，列也窄了")}},
+            {6, {QStringLiteral("比率"), QStringLiteral("长小数变成百分比，一眼看懂")}},
+            {7, {QStringLiteral("数字"), QStringLiteral("大数好读，小数点对齐")}},
+            {8, {QStringLiteral("短文字"), QStringLiteral("短的名字、编号排得整齐")}},
+            {9, {QStringLiteral("文字"), QStringLiteral("文字列靠左对齐，太长的自动换行")}}};
+        const auto described = [](const QJsonObject& arguments) {
+            QStringList words;
+            const QString number = arguments.value(QStringLiteral("numberFormat")).toString();
+            if (number == QStringLiteral("yyyy-mm-dd")) words << QStringLiteral("只显示日期（2026-09-30）");
+            else if (number == QStringLiteral("yyyy-mm-dd hh:mm")) words << QStringLiteral("日期和时间（2026-09-30 08:30）");
+            else if (number == QStringLiteral("0.0%")) words << QStringLiteral("百分比，一位小数");
+            else if (!number.isEmpty()) words << QStringLiteral("千分位（%1）").arg(number);
+            const QString align = arguments.value(QStringLiteral("align")).toString();
+            words << (align == QStringLiteral("center") ? QStringLiteral("居中") : align == QStringLiteral("right") ? QStringLiteral("靠右") : QStringLiteral("靠左"));
+            if (arguments.value(QStringLiteral("wrap")).toBool()) words << QStringLiteral("自动换行");
+            return words.join(QStringLiteral("，"));
+        };
+        // In the order of the steps; neighbouring columns with the same look in one change.
+        for (int kind = 5; kind <= 9; ++kind) {
+            for (int c = 0; c < looks.size(); ++c) {
+                if (looks[c].kind != kind) continue;
+                int last = c;
+                while (last + 1 < looks.size() && looks[last + 1].kind == kind && looks[last + 1].arguments == looks[c].arguments) ++last;
+                QJsonObject arguments = looks[c].arguments;
+                arguments.insert(QStringLiteral("range"), area(left + c, dataStart, left + last, bottom));
+                const QString columns = last == c ? QStringLiteral("%1 列").arg(letters(left + c))
+                                                  : QStringLiteral("%1–%2 列").arg(letters(left + c), letters(left + last));
+                plan.append({said.value(kind).first + QLatin1Char(' ') + columns, QString(), described(looks[c].arguments), said.value(kind).second,
+                             format(arguments)});
+                c = last;
+            }
+        }
+        // 10. The total row: bold, in the ink colour, on a fill of its own.
+        if (totalRow)
+            plan.append({QStringLiteral("合计 ") + area(left, totalRow, right, totalRow), QString(), QStringLiteral("加粗、主色字、浅色底"),
+                         QStringLiteral("合计和明细分得开"),
+                         format({{QStringLiteral("range"), area(left, totalRow, right, totalRow)}, {QStringLiteral("bold"), true},
+                                 {QStringLiteral("color"), colours.ink},
+                                 {QStringLiteral("fill"), header != QStringLiteral("line") && style.pack.banded ? colours.tintStrong : colours.tint}})});
     }
-    plan.append({QStringLiteral("列宽 %1–%2 列").arg(from, to), QString(), QStringLiteral("调整到能放下内容"), QStringLiteral("文字不再被挡住"),
-                 AssistantCommand{QStringLiteral("cells.fit"), {{QStringLiteral("range"), whole}}, CommandSource::Assistant}});
+    // 11. Widths last, after the sizes and formats, the title left out.
+    plan.append({QStringLiteral("列宽 %1–%2 列").arg(letters(left), letters(right)), QString(),
+                 titleRow ? QStringLiteral("调整到能放下内容（不算总标题）") : QStringLiteral("调整到能放下内容"), QStringLiteral("文字不再被挡住"),
+                 AssistantCommand{QStringLiteral("cells.fit"), {{QStringLiteral("range"), table}}, CommandSource::Assistant}});
     return plan;
 }
 

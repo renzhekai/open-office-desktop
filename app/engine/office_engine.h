@@ -45,21 +45,27 @@ struct EngineCapabilities {
     bool saveAs = false;
 };
 
-// 创作手感 of the text editor. typing: new characters emerge, deleted ones fade and
-// the caret glides; toolbar: a small bar over selected text (bold, italic,
-// underline, headings, 问 AI); markdown: "# ", "## ", "### " and "> " typed at the
-// start of an empty paragraph turn it into a heading or quote (one undo step).
-// reducedMotion turns the motion off whatever typing says.
+// 创作手感 of the editors. Text documents — typing: new characters emerge, deleted
+// ones fade, the caret glides and the selection follows the mouse smoothly; toolbar:
+// a small bar over selected text (bold, italic, underline, headings, 问 AI);
+// markdown: "# ", "## ", "### " and "> " typed at the start of an empty paragraph
+// turn it into a heading or quote (one undo step); focus: everything but the current
+// paragraph is dimmed; typewriter: while typing, the line stays near the middle.
+// motion: the spreadsheet selection frame springs to its cells and presentations
+// bring a slide in with a short fade and slide. reducedMotion turns all motion off.
 struct WritingFeel {
     bool typing = true;
     bool toolbar = true;
     bool markdown = true;
+    bool focus = false;
+    bool typewriter = false;
+    bool motion = true;
     bool reducedMotion = false;
 };
 inline bool operator==(const WritingFeel& a, const WritingFeel& b)
 {
-    return a.typing == b.typing && a.toolbar == b.toolbar && a.markdown == b.markdown
-        && a.reducedMotion == b.reducedMotion;
+    return a.typing == b.typing && a.toolbar == b.toolbar && a.markdown == b.markdown && a.focus == b.focus
+        && a.typewriter == b.typewriter && a.motion == b.motion && a.reducedMotion == b.reducedMotion;
 }
 inline bool operator!=(const WritingFeel& a, const WritingFeel& b) { return !(a == b); }
 
