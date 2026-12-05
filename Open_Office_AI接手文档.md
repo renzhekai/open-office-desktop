@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新：2026-12-05（本机时间），更新者：Claude Code（Opus 5.5），第 82 条补记 hover 修复  
+最后更新：2026-12-05（本机时间），更新者：Claude Code（Opus 5.5），第 82 条补记 hover 修复并提交推送  
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -23,7 +23,7 @@
 
 **新版前端 HTML 视觉原型与 AI 合并接入说明（2026-12-03～04，独立目录，未改动任何老代码，第 73–77 条）：** `frontend-v2-prototype/`（直接双击 `index.html` 即可离线浏览，无需构建）。采用“42px 无边框一体化标题栏 + 编辑时自动收窄 52px 左侧轨 + AI 悬浮玻璃球⇄右侧停靠栏双形态 + 深浅色全适配分页设置中心”，落地 `requirements.md` 全部 10 条视觉打磨规范、Q 弹物理微交互与 AI 思考态动效、创作手感引擎及高跟手速度全链路调校，严守零假数据规范。另已在 `frontend-v2-prototype/AI合并接入说明.md` 写好供另一 AI 快速合并到 Qt 6 + ONLYOFFICE 桌面端的完整指南，明确要求**合并后彻底去除所有面向用户展示、演示与解释的文字和检验组件**并给出逐行清理表与零残留校验正则。
 
-**最新进展（2026-12-05）：** 第 82 条（阶段 1 动效）已验收（全量编译 0 警告、CTest 全过、截图核对、加固两处），还没提交推送。首页“新建演示”卡片经常没有 hover 效果的问题已修好（用户 12-05 用诊断版复测说“应该已经修复了”）：诊断日志证实 Qt 偶尔把鼠标交给这张卡片却不发进入事件，“鼠标在卡片上移动也算”的兜底补上了 hover，这次又补上手形光标；临时诊断代码已删，全量编译 0 警告、CTest 全过。Qt 为什么跳过进入事件还没查明。第 83 条用 Gemini（xhigh）出了第一轮审美数据（14 个风格包、检查规则、表格美化改进、演示版式），还没写进程序。
+**最新进展（2026-12-05）：** 第 82 条（阶段 1 动效）已验收（全量编译 0 警告、CTest 全过、截图核对、加固两处），12-05 连同 hover 修复已提交推送（`483f157`），没有出新版本。首页“新建演示”卡片经常没有 hover 效果的问题已修好（用户 12-05 用诊断版复测说“应该已经修复了”）：诊断日志证实 Qt 偶尔把鼠标交给这张卡片却不发进入事件，“鼠标在卡片上移动也算”的兜底补上了 hover，这次又补上手形光标；临时诊断代码已删，全量编译 0 警告、CTest 全过。Qt 为什么跳过进入事件还没查明。第 83 条用 Gemini（xhigh）出了第一轮审美数据（14 个风格包、检查规则、表格美化改进、演示版式），还没写进程序。
 
 **已经达到：** 上一个默认入口 `build/full-source-run-local-ai/OpenOffice.exe`（2026-11-07 用户第二次要求“设为默认入口”，第 13 节第 33 条）能启动，能打开、编辑、保存现有 DOCX，退出后能重开。它还能新建 DOCX、首次保存时选位置、另存为，在同一窗口换文档（第 26、27 条）。它带有 AI 助手悬浮球（第 29、30 条），并能接本机 Ollama 本地模型（第 32 条）。原生核心、V8、转换器、桌面核心以及编辑器的 5 个 WASM 引擎均已从源码编译（边界：PDF 加载器模板 JS 与两个原生桥 JS 取自官方生成文件；CEF、Qt 为第三方预编译）。已验收的 `build/full-source-run-assistant-ball-r7`（上一个默认入口，2026-11-07 的安装包装的是它）、`build/full-source-run-host-saveas-r2`（更早的默认入口，2026-11-06 的安装包和便携包装的是它）、`build/full-source-run-wasm-candidate`、`build/full-source-run` 与 `build/native-engine-run` 保留为回退。
 
@@ -1447,7 +1447,7 @@ python -B scripts/verify_full_source_docx_sample.py
     - **用户反馈和处理：** 用户先说鼠标从“新建文档”“新建表格”划到“新建演示”会卡顿，随后说清：另外两张卡片都有放大等 hover 效果，“新建演示”上经常没有。已排除：卡片绘制（每次重绘不到 1.1 ms，三张一样）；进程内依次给三张卡片发进入/离开事件，事件循环最长停顿约 5 ms；`WM_NCHITTEST`（卡片区域都是 client）；卡片上没有别的控件盖着，首页也没有绝对定位的浮层；用户实例里助手窗口是隐藏的；用户窗口上方没有置顶或透明的外部窗口（`build/wasm-source/tmp/overlay_scan.py`，只读，只看类名和进程名）；标题栏的 `TrackMouseEvent(TME_NONCLIENT)` 只在鼠标停在最大化键上时起作用，管不到卡片。没能复现。加固：`CreateCard` 打开鼠标跟踪，鼠标在卡片上移动也算在上面，漏掉进入事件或收到多余的离开事件时也能补上（`m_hovered` 记状态，不重复启动动画）；新测试 `createCardHoverFollowsMouseMovesWithoutEnter`（不发进入事件只发移动，“+”底色要变；离开后复原）。全量编译 0 警告、CTest 全过（native_ui 56 项、assistant 57 项）。用户自己开着 `build/full-source-run-dev/OpenOffice.exe`，覆盖不了，新版本放在同目录的 `OpenOffice-hovertest.exe`（SHA-256 `B6C260BD9C9C061F194B03BDB966C278984F7956CFE3CC26C3549F9ABE6342B2`，离屏启动验证无效，见下一条）；用户复测没问题后换成正式的 `OpenOffice.exe` 并删掉它。等用户用新版本复测：没好的话问清是否开着文档、窗口是否最大化、鼠标从哪边进、点击是否正常。
     - **12-05 用户录屏（8 秒，旧版 `OpenOffice.exe`，刚启动不久）：** 逐帧分析（`build/wasm-source/tmp/rec1205/`）：鼠标在“新建文档”“新建表格”上是手形，前 5 秒里四次横着进入“新建演示”都是**箭头**、没有 hover，在卡片里怎么移动都一直是箭头；后 3 秒三次进入都正常，之后往下移到前面失效的位置 hover 也保持。三张卡片底色相同（`#F9FBFB`，是启用状态的颜色），说明卡片没被禁用。当时用户窗口只有顶栏的 `_q_titlebar` 一个子窗口（透明、不接收鼠标），窗口上方没有别的程序的窗口，`WM_NCHITTEST` 扫全窗口在卡片处都是 client（`hittest_map.py`、`window_tree.py`，都是只读查询）。结论：是**某一段时间**里鼠标没交到这张卡片，上一条“鼠标移动也触发”的加固治不了。做了临时诊断：`app/ui/hover_probe_tmp.h`＋`app/main.cpp` 里两行（标了 TEMPORARY 12-05），设 `OPEN_OFFICE_HOVER_LOG=<文件>` 时记录原生鼠标消息、Qt 进入/离开、光标下的控件、Windows 实际显示的光标；诊断版放在 `build/full-source-run-dev/OpenOffice-hovertest.exe`（SHA-256 `3B14EB916556420EC2B98C8E46AAE2BD3D6402BB72DE5DC4F6AFE0F4D798F445`），等用户复现后看日志。**提交前必须删掉这个头文件和 main.cpp 里的两行。**更正：上面说的“隔离设置离屏启动正常”不成立：离屏模式下编辑器引擎（CEF）起不来，进程只是挂着，旧版也一样；和用户开着的实例共用 `openoffice-profile` 时也会初始化失败（要另给 `--engine-profile`）。
     - **12-05 诊断日志结论（用户用诊断版复测后说“应该已经修复了”）：** 用户的日志（`build/wasm-source/tmp/hover-user.log`，`build/` 不进 git）里，“新建演示”卡片收到 6 次离开、**0 次进入**；光标停在这张卡片上时，Qt 认定光标下的控件就是它（`widgetAt=createPresentationButton`），但 Windows 显示箭头，窗口光标也是箭头。也就是 Qt 把鼠标交给了这张卡片，却没给它发进入事件，也没换上它的手形光标；另外两张卡片的进入、离开都成对。诊断版带着上一轮的加固（鼠标在卡片上移动也算在上面），所以 hover 恢复了。**更正上一条：**“加固治不了”的判断不对，录屏用的是没有加固的旧版。Qt 为什么跳过进入事件还没查明：试过“150% 缩放下卡片左边缘在奇数坐标、鼠标落在边缘外不到一像素”的猜想，用 Qt 自己的鼠标分发（`qt_handleMouseEvent`）做实验，Qt 6.11 照样发进入事件，猜想不成立，实验测试已删。补了一处：漏掉进入事件时光标也换成卡片的手形（`CreateCard::mouseMoveEvent` 里照 Qt 进入时的做法设窗口光标，下一个控件的进入事件会换掉它）；测试 `createCardHoverFollowsMouseMovesWithoutEnter` 改成把卡片放在窗口里（和首页一样），并检查光标从箭头变成手形。临时诊断代码（`app/ui/hover_probe_tmp.h`、`app/main.cpp` 里两行）已删，`app/main.cpp` 和提交版本一致。全量编译 0 警告、CTest 全过（native_ui 56 项、assistant 57 项、engine_contract）。`build/full-source-run-dev/OpenOffice.exe` 换成这一版（SHA-256 `5F492C536A2B8BB5602905882721523B09D3FF744BF2CF550141743DF1266DCF`），原来的（第 82 条验收版）改名 `OpenOffice.before-hover-fix.exe`，诊断版 `OpenOffice-hovertest.exe` 已删。
-    - **还没提交推送**（等用户决定）。
+    - **已提交推送：** 12-05 用户说“可以”后，只提交了第 82 条的文件、hover 修复、两份交接文档和 README（根目录两张预览图没提交），提交 `483f157` 并推送到 GitHub；没有出新版本。
 
 83. **用 Gemini 做第一轮“审美蒸馏”（只产出数据，没改程序；2026-12-04，Claude Code）：**
     - **用户要求：** 12-04 提出“让 agy 里的 Gemini 帮 AI 助手提升审美，本地模型也受益”，随后定“开发用 Gemini”“用 xhigh”。做法：开发时让 Gemini 评审并产出数据和规则，审核后写进程序，随程序发布、离线生效；运行时不调用 agy。
