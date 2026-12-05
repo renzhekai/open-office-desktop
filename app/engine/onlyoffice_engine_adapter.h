@@ -28,9 +28,16 @@ public:
     EngineResult requestClose(quint64 requestId, bool discardChanges) override;
     void cancelSaveDestination() override;
     void setEditorAppearance(bool dark) override;
+    void setWritingFeel(const WritingFeel& feel) override;
     bool supportsEditorCommand(const QString& name) const noexcept override;
     EngineResult requestEditorCommand(quint64 requestId, const QString& name,
                                       const QJsonObject& arguments) override;
+    bool supportsEditorAction(EditorAction action) const noexcept override;
+    bool triggerEditorAction(EditorAction action) override;
+    void answerOpenFiles(const QStringList& paths) override;
+    void answerExportDestination(const QString& path) override;
+    void answerPrint(bool accepted) override;
+    void stopSlideshow() override;
     QWidget* createEditorWidget(QWidget* parent) override;
 
 private:

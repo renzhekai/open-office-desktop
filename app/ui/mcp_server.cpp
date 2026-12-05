@@ -3,6 +3,8 @@
 #include "assistant/assistant_commands.h"
 #include "assistant/conversation_store.h"
 #include "assistant/local_assistant.h"
+#include "assistant/model_catalog.h"
+#include "engine/office_engine.h"
 #include "ui/assistant_ball.h"
 #include "ui/main_window.h"
 
@@ -13,6 +15,8 @@
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QJsonDocument>
+#include <QPageRanges>
+#include <QPrinter>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -323,6 +327,24 @@ QJsonArray McpServer::tools() const
                          QStringLiteral("测试用：把当前文档另存到这个路径（代替保存对话框里选的位置），等它保存完。"),
                          {{QStringLiteral("path"), stringProperty(QStringLiteral("保存到的完整路径，扩展名和文档类型一致。"))}},
                          {QStringLiteral("path")}));
+    const QJsonObject flag{{QStringLiteral("type"), QStringLiteral("boolean")}};
+    list.append(testTool(QStringLiteral("test.editor"),
+                         QStringLiteral("测试用：代替编辑器要问的对话框（插入的文件、导出位置、打印设置、打开链接），"
+                                        "可再按 打印… 或 导出为 PDF…、结束放映；返回编辑器的请求记录。设置一直有效，直到 reset。"),
+                         {{QStringLiteral("insertFiles"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
+                                                                      {QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+                                                                      {QStringLiteral("description"), QStringLiteral("插入时选中的文件（空数组：取消）。")}}},
+                          {QStringLiteral("exportTo"), stringProperty(QStringLiteral("导出到的完整路径（空字符串：取消）。"))},
+                          {QStringLiteral("printTo"), stringProperty(QStringLiteral("打印到这个 PDF 文件（空字符串：取消打印）。"))},
+                          {QStringLiteral("printPages"), stringProperty(QStringLiteral("可选：只打印这些页，例如 1,3-4。"))},
+                          {QStringLiteral("captureLinks"), flag},
+                          {QStringLiteral("endSlideshow"), flag},
+                          {QStringLiteral("action"), stringProperty(QStringLiteral("可选：print 或 exportPdf，设置好以后按这个菜单项。"))},
+                          {QStringLiteral("writingFeel"), QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
+                                                                      {QStringLiteral("description"),
+                                                                       QStringLiteral("可选：像在设置里一样打开或关闭写作手感，"
+                                                                                      "{typing, toolbar, markdown} 取 true/false。")}}},
+                          {QStringLiteral("reset"), flag}}));
     list.append(testTool(QStringLiteral("test.ask"), QStringLiteral("测试用：像用户一样在助手输入框里输入并发送，等助手做完，返回它说的话和可以按的按钮。"),
                          {{QStringLiteral("text"), stringProperty(QStringLiteral("要发送的文字（也可以是 / 指令）。"))},
                           {QStringLiteral("timeoutSeconds"), timeout}}, {QStringLiteral("text")}));
@@ -413,6 +435,68 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
             done(toolResult(report, !saved));
         });
         timer->start(250);
+        return;
+    }
+    if (name == QStringLiteral("test.editor")) {
+        // In place of the dialogs the editor's requests open; the requests and how they
+        // ended are in editorRequests. Nothing here opens a link or prints on paper.
+        if (arguments.value(QStringLiteral("reset")).toBool()) {
+            m_window->setOpenFilesChooser({});
+            m_window->setExportDestinationChooser({});
+            m_window->setPrintSetup({});
+            m_window->setLinkOpener({});
+        }
+        if (arguments.contains(QStringLiteral("writingFeel"))) {
+            const QJsonObject feel = arguments.value(QStringLiteral("writingFeel")).toObject();
+            QSettings settings = aiSettings();
+            for (const QString& key : {QStringLiteral("typing"), QStringLiteral("toolbar"), QStringLiteral("markdown")})
+                if (feel.contains(key)) settings.setValue(QStringLiteral("ui/writingFeel/") + key, feel.value(key).toBool());
+            settings.sync();
+            m_window->applyWritingFeel();
+        }
+        if (arguments.contains(QStringLiteral("insertFiles"))) {
+            QStringList files;
+            for (const QJsonValue& file : arguments.value(QStringLiteral("insertFiles")).toArray())
+                files << QFileInfo(file.toString()).absoluteFilePath();
+            m_window->setOpenFilesChooser([files](const QString&, bool) { return files; });
+        }
+        if (arguments.contains(QStringLiteral("exportTo"))) {
+            const QString target = arguments.value(QStringLiteral("exportTo")).toString();
+            const QString path = target.isEmpty() ? QString() : QFileInfo(target).absoluteFilePath();
+            m_window->setExportDestinationChooser([path](const QString&, const QString&) { return path; });
+        }
+        if (arguments.contains(QStringLiteral("printTo"))) {
+            const QString target = arguments.value(QStringLiteral("printTo")).toString();
+            const QString path = target.isEmpty() ? QString() : QFileInfo(target).absoluteFilePath();
+            const QString pages = arguments.value(QStringLiteral("printPages")).toString();
+            if (!path.isEmpty() && !path.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive))
+                return fail(QStringLiteral("invalid_path"), QStringLiteral("printTo 要一个 .pdf 路径。"));
+            m_window->setPrintSetup([path, pages](QPrinter* printer, int pageCount, int) {
+                if (path.isEmpty()) return false;
+                printer->setOutputFormat(QPrinter::PdfFormat);
+                printer->setOutputFileName(path);
+                if (const auto ranges = parsePageRanges(pages, pageCount); !ranges.isEmpty()) {
+                    QPageRanges chosen;
+                    for (const auto& range : ranges) chosen.addRange(range.first, range.second);
+                    printer->setPageRanges(chosen);
+                    printer->setPrintRange(QPrinter::PageRange);
+                }
+                return true;
+            });
+        }
+        if (arguments.value(QStringLiteral("captureLinks")).toBool())
+            m_window->setLinkOpener([](const QUrl&, bool) {}); // the request log shows each link and its decision
+        if (arguments.value(QStringLiteral("endSlideshow")).toBool()) m_window->endSlideshow();
+        const QString action = arguments.value(QStringLiteral("action")).toString();
+        if (!action.isEmpty()) {
+            const QString objectName = action == QStringLiteral("print") ? QStringLiteral("printAction")
+                : action == QStringLiteral("exportPdf") ? QStringLiteral("exportPdfAction") : QString();
+            auto* menuAction = objectName.isEmpty() ? nullptr : m_window->findChild<QAction*>(objectName);
+            if (!menuAction) return fail(QStringLiteral("invalid_action"), QStringLiteral("action 只能是 print 或 exportPdf。"));
+            if (!menuAction->isEnabled()) return fail(QStringLiteral("action_disabled"), QStringLiteral("现在不能用这个菜单项。"));
+            menuAction->trigger();
+        }
+        QTimer::singleShot(action.isEmpty() ? 0 : 300, this, [this, done] { done(toolResult(stateReport(), false)); });
         return;
     }
     if (name == QStringLiteral("test.dock")) {
@@ -621,7 +705,14 @@ QJsonObject McpServer::stateReport() const
                       {QStringLiteral("document"), m_window->openedDocumentPath()},
                       {QStringLiteral("documentBusy"), m_window->documentBusy()},
                       {QStringLiteral("conversation"), m_window->conversation().id},
-                      {QStringLiteral("conversationMessages"), int(m_window->conversation().messages.size())}};
+                      {QStringLiteral("conversationMessages"), int(m_window->conversation().messages.size())},
+                      {QStringLiteral("slideshow"), m_window->slideshowActive()},
+                      {QStringLiteral("editorRequests"), m_window->editorRequestLog()}};
+    const WritingFeel feel = m_window->writingFeel();
+    state.insert(QStringLiteral("writingFeel"), QJsonObject{{QStringLiteral("typing"), feel.typing},
+                                                            {QStringLiteral("toolbar"), feel.toolbar},
+                                                            {QStringLiteral("markdown"), feel.markdown},
+                                                            {QStringLiteral("reducedMotion"), feel.reducedMotion}});
     if (LocalAssistant* ai = m_window->localAssistant())
         state.insert(QStringLiteral("ai"), QJsonObject{{QStringLiteral("state"), aiStateName(ai->state())},
                                                        {QStringLiteral("model"), ai->model()},

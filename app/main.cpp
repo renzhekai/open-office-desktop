@@ -59,6 +59,8 @@ int main(int argc, char* argv[])
     parser.addOption({QStringLiteral("mcp-port"), QStringLiteral("Serve the assistant's commands over MCP on 127.0.0.1 (0: any free port); "
                                                                  "the URL and token go to mcp-endpoint.json in the profile."), QStringLiteral("port")});
     parser.addOption({QStringLiteral("mcp-test"), QStringLiteral("With --mcp-port: also the test tools that drive the assistant like a person.")});
+    parser.addOption({QStringLiteral("background-window"), QStringLiteral("Development: put the window off the screens and never "
+                                                                       "activate it, for automated checks.")});
     parser.addOption({QStringLiteral("relocation-log"), QStringLiteral("Report how moving the program went (started by the move helper)."), QStringLiteral("path")});
     parser.process(app);
     if (parser.isSet(QStringLiteral("select")) && parser.isSet(QStringLiteral("open")))
@@ -104,6 +106,13 @@ int main(int argc, char* argv[])
         window.selectDocument(parser.value(QStringLiteral("select")));
     if (parser.isSet(QStringLiteral("open")))
         window.selectDocument(parser.value(QStringLiteral("open")));
+    if (parser.isSet(QStringLiteral("background-window"))) {
+        // Automated checks run beside the person's work: nothing covers their screens
+        // or takes the keyboard, and a slideshow stays inside the window.
+        window.setAttribute(Qt::WA_ShowWithoutActivating);
+        window.setSlideshowKeepsWindowPlace(true);
+        window.move(-30000, -30000);
+    }
     window.show();
     if (parser.isSet(QStringLiteral("relocation-log"))) {
         const auto outcome = openoffice::readRelocationLog(parser.value(QStringLiteral("relocation-log")));

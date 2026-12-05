@@ -1,6 +1,7 @@
 #include "office_engine.h"
 
 #include <QFileInfo>
+#include <QRegularExpression>
 
 namespace openoffice {
 
@@ -10,6 +11,7 @@ OfficeEngine::OfficeEngine(QObject* parent)
     qRegisterMetaType<openoffice::DocumentKind>("openoffice::DocumentKind");
     qRegisterMetaType<openoffice::EngineOperation>("openoffice::EngineOperation");
     qRegisterMetaType<openoffice::EngineResult>("openoffice::EngineResult");
+    qRegisterMetaType<openoffice::EditorAction>("openoffice::EditorAction");
 }
 
 EngineResult OfficeEngine::requestClose(quint64 requestId, bool discardChanges)
@@ -53,6 +55,23 @@ DocumentKind classifyFileName(const QString& path)
         return DocumentKind::Pdf;
     }
     return DocumentKind::Unknown;
+}
+
+QList<QPair<int, int>> parsePageRanges(const QString& text, int pageCount)
+{
+    QList<QPair<int, int>> ranges;
+    static const QRegularExpression part(QStringLiteral(R"(^\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?$)"));
+    for (const QString& item : text.split(QLatin1Char(','))) {
+        const QRegularExpressionMatch match = part.match(item);
+        if (!match.hasMatch()) return {};
+        int from = match.captured(1).toInt();
+        int to = match.captured(2).isEmpty() ? from : match.captured(2).toInt();
+        if (to < from) std::swap(from, to);
+        from = qMax(from, 1);
+        to = qMin(to, pageCount);
+        if (from <= to) ranges.append({from, to});
+    }
+    return ranges;
 }
 
 } // namespace openoffice

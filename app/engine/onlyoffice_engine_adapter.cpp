@@ -47,6 +47,7 @@ bool OnlyOfficeEngineAdapter::canCreate(DocumentKind kind) const noexcept
 }
 void OnlyOfficeEngineAdapter::cancelSaveDestination() {}
 void OnlyOfficeEngineAdapter::setEditorAppearance(bool dark) { Q_UNUSED(dark); }
+void OnlyOfficeEngineAdapter::setWritingFeel(const WritingFeel& feel) { Q_UNUSED(feel); }
 bool OnlyOfficeEngineAdapter::supportsEditorCommand(const QString& name) const noexcept
 {
     Q_UNUSED(name);
@@ -68,6 +69,22 @@ EngineResult OnlyOfficeEngineAdapter::requestClose(quint64 requestId, bool disca
     Q_UNUSED(discardChanges);
     return unavailable();
 }
+
+// The baseline has no editor: no editor actions, and nothing ever waits for an answer.
+bool OnlyOfficeEngineAdapter::supportsEditorAction(EditorAction action) const noexcept
+{
+    Q_UNUSED(action);
+    return false;
+}
+bool OnlyOfficeEngineAdapter::triggerEditorAction(EditorAction action)
+{
+    Q_UNUSED(action);
+    return false;
+}
+void OnlyOfficeEngineAdapter::answerOpenFiles(const QStringList& paths) { Q_UNUSED(paths); }
+void OnlyOfficeEngineAdapter::answerExportDestination(const QString& path) { Q_UNUSED(path); }
+void OnlyOfficeEngineAdapter::answerPrint(bool accepted) { Q_UNUSED(accepted); }
+void OnlyOfficeEngineAdapter::stopSlideshow() {}
 
 EngineCapabilities OnlyOfficeEngineAdapter::capabilities() const noexcept
 {

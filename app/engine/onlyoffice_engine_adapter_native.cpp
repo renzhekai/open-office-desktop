@@ -1,6 +1,7 @@
 #include "onlyoffice_engine_adapter.h"
 
 #include <qascapplicationmanager.h>
+#include <qascprinter.h>
 #include <qcefview.h>
 #include <OfficeFileFormats.h>
 
@@ -12,22 +13,29 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QPageSize>
 #include <QPointer>
+#include <QPrinterInfo>
 #include <QSet>
 #include <QStackedLayout>
 #include <QThread>
 #include <QTimer>
 
 #include <algorithm>
+#include <cmath>
+#include <memory>
 #include <vector>
 #include <mutex>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <winspool.h>
 #endif
 
 // Native declarations/flows are from desktop-sdk ae6cf2a039355183c512fc314f7a9bd1a05a6a11.
@@ -80,6 +88,152 @@ int editableFormat(DocumentKind kind)
     case DocumentKind::Spreadsheet: return AVS_OFFICESTUDIO_FILE_SPREADSHEET_XLSX;
     case DocumentKind::Presentation: return AVS_OFFICESTUDIO_FILE_PRESENTATION_PPTX;
     default: return 0;
+    }
+}
+
+// Formats the editor can export a copy to (its 导出 / 下载为 commands), as the extension
+// the destination gets; empty for formats this host does not export.
+QString exportExtension(int format)
+{
+    switch (format) {
+    case AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDF:
+    case AVS_OFFICESTUDIO_FILE_CROSSPLATFORM_PDFA: return QStringLiteral("pdf");
+    case AVS_OFFICESTUDIO_FILE_DOCUMENT_ODT: return QStringLiteral("odt");
+    case AVS_OFFICESTUDIO_FILE_DOCUMENT_RTF: return QStringLiteral("rtf");
+    case AVS_OFFICESTUDIO_FILE_DOCUMENT_TXT: return QStringLiteral("txt");
+    case AVS_OFFICESTUDIO_FILE_SPREADSHEET_ODS: return QStringLiteral("ods");
+    case AVS_OFFICESTUDIO_FILE_SPREADSHEET_CSV: return QStringLiteral("csv");
+    case AVS_OFFICESTUDIO_FILE_PRESENTATION_ODP: return QStringLiteral("odp");
+    default: return {};
+    }
+}
+
+// Sets up the printer from the editor's print options (its print panel: pages,
+// copies, paper, sides), as upstream desktop-apps cprintdata.cpp reads them.
+void setUpPrinter(QPrinter& printer, const QString& optionsJson, int pageCount, int currentPage,
+                  const QString& documentName)
+{
+    printer.setDocName(documentName);
+    printer.setFromTo(1, pageCount);
+    printer.setOutputFileName(QString()); // a printer, unless the window picks a file
+    printer.setPrintRange(QPrinter::AllPages);
+    const QJsonObject native = QJsonDocument::fromJson(optionsJson.toUtf8()).object()
+        .value(QStringLiteral("nativeOptions")).toObject();
+    if (native.value(QStringLiteral("quickPrint")).toBool()) return; // the printer's own defaults
+    printer.setFullPage(true);
+    const QString printerName = native.value(QStringLiteral("printer")).toString();
+    if (!printerName.isEmpty() && !QPrinterInfo::printerInfo(printerName).isNull())
+        printer.setPrinterName(printerName);
+    printer.setColorMode(native.value(QStringLiteral("colorMode")).toBool(true) ? QPrinter::Color : QPrinter::GrayScale);
+    const QString pages = native.value(QStringLiteral("pages")).toString();
+    if (pages == QStringLiteral("current") && currentPage > 0) {
+        printer.setPrintRange(QPrinter::CurrentPage);
+    } else if (!pages.isEmpty() && pages != QStringLiteral("all")) {
+        const QList<QPair<int, int>> ranges = parsePageRanges(pages, pageCount);
+        if (!ranges.isEmpty()) {
+            QPageRanges chosen;
+            for (const auto& range : ranges) chosen.addRange(range.first, range.second);
+            printer.setPrintRange(QPrinter::PageRange);
+            printer.setPageRanges(chosen);
+        }
+    }
+    const bool landscape = native.value(QStringLiteral("paperOrientation")).toString() == QStringLiteral("landscape");
+    const QJsonObject paper = native.value(QStringLiteral("paperSize")).toObject();
+    const double width = std::ceil(paper.value(QStringLiteral("w")).toDouble()); // millimetres
+    const double height = std::ceil(paper.value(QStringLiteral("h")).toDouble());
+    if (width > 0 && height > 0)
+        printer.setPageSize(QPageSize(QSizeF(qMin(width, height), qMax(width, height)), QPageSize::Millimeter,
+                                      QString(), QPageSize::FuzzyMatch));
+    printer.setPageOrientation(landscape ? QPageLayout::Landscape : QPageLayout::Portrait);
+    const int copies = native.value(QStringLiteral("copies")).toInt(1);
+    if (copies > 1 && copies <= 999) printer.setCopyCount(copies);
+    const QString sides = native.value(QStringLiteral("sides")).toString();
+    if (sides == QStringLiteral("both-long")) printer.setDuplex(QPrinter::DuplexLongSide);
+    else if (sides == QStringLiteral("both-short")) printer.setDuplex(QPrinter::DuplexShortSide);
+    else if (sides == QStringLiteral("one")) printer.setDuplex(QPrinter::DuplexNone);
+}
+
+// Whether the person pressed the print panel's 系统对话框 button (not for quick print).
+bool wantsSystemDialog(const QString& optionsJson)
+{
+    const QJsonObject native = QJsonDocument::fromJson(optionsJson.toUtf8()).object()
+        .value(QStringLiteral("nativeOptions")).toObject();
+    return native.value(QStringLiteral("usesystemdialog")).toBool() && !native.value(QStringLiteral("quickPrint")).toBool();
+}
+
+// The printers for the editor's print panel, as upstream desktop-apps cprintdata.cpp
+// lists them: name, sides, colour and paper sizes in millimetres. Runs off the UI
+// thread: a network printer can take seconds to answer.
+QByteArray printersJson()
+{
+    QJsonArray printers;
+    QString current;
+#ifdef Q_OS_WIN
+    DWORD needed = 0;
+    DWORD returned = 0;
+    EnumPrintersW(PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS, nullptr, 4, nullptr, 0, &needed, &returned);
+    std::vector<BYTE> buffer(needed);
+    if (needed && EnumPrintersW(PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS, nullptr, 4, buffer.data(), needed,
+                                &needed, &returned)) {
+        const auto* info = reinterpret_cast<const PRINTER_INFO_4W*>(buffer.data());
+        constexpr int kPaperName = 64; // DC_PAPERNAMES: 64 characters a name
+        for (DWORD i = 0; i < returned; ++i) {
+            const wchar_t* name = info[i].pPrinterName;
+            QJsonObject printer{
+                {QStringLiteral("name"), QString::fromWCharArray(name)},
+                {QStringLiteral("duplex_supported"), DeviceCapabilitiesW(name, nullptr, DC_DUPLEX, nullptr, nullptr) == 1},
+                {QStringLiteral("color_supported"), DeviceCapabilitiesW(name, nullptr, DC_COLORDEVICE, nullptr, nullptr) == 1}};
+            const int names = DeviceCapabilitiesW(name, nullptr, DC_PAPERNAMES, nullptr, nullptr);
+            const int sizes = DeviceCapabilitiesW(name, nullptr, DC_PAPERSIZE, nullptr, nullptr);
+            if (names > 0 && names == sizes && names <= 1024) {
+                std::vector<wchar_t> paperNames(size_t(names) * kPaperName, L'\0');
+                std::vector<POINT> paperSizes(static_cast<size_t>(sizes));
+                if (DeviceCapabilitiesW(name, nullptr, DC_PAPERNAMES, paperNames.data(), nullptr) == names
+                    && DeviceCapabilitiesW(name, nullptr, DC_PAPERSIZE, reinterpret_cast<LPWSTR>(paperSizes.data()), nullptr) == sizes) {
+                    QJsonArray papers;
+                    for (int j = 0; j < names; ++j) {
+                        if (paperSizes[size_t(j)].x <= 0 || paperSizes[size_t(j)].y <= 0) continue;
+                        const wchar_t* paper = paperNames.data() + size_t(j) * kPaperName;
+                        papers.append(QJsonObject{{QStringLiteral("name"), QString::fromWCharArray(paper, int(wcsnlen(paper, kPaperName)))},
+                                                  {QStringLiteral("width"), paperSizes[size_t(j)].x / 10.0},
+                                                  {QStringLiteral("height"), paperSizes[size_t(j)].y / 10.0}});
+                    }
+                    printer.insert(QStringLiteral("paper_supported"), papers);
+                }
+            }
+            printers.append(printer);
+        }
+    }
+    DWORD length = 0;
+    GetDefaultPrinterW(nullptr, &length);
+    if (length > 0) {
+        std::vector<wchar_t> name(length, L'\0');
+        if (GetDefaultPrinterW(name.data(), &length)) current = QString::fromWCharArray(name.data());
+    }
+#endif
+    if (current.isEmpty() && !printers.isEmpty())
+        current = printers.first().toObject().value(QStringLiteral("name")).toString();
+    return QJsonDocument(QJsonObject{{QStringLiteral("current_printer"), current}, {QStringLiteral("printers"), printers}})
+        .toJson(QJsonDocument::Compact);
+}
+
+// The pages to print once the printer is set up (1-based, inclusive, inside the document).
+QList<QPair<int, int>> pagesToPrint(const QPrinter& printer, int pageCount, int currentPage)
+{
+    switch (printer.printRange()) {
+    case QPrinter::CurrentPage:
+        if (currentPage > 0 && currentPage <= pageCount) return {{currentPage, currentPage}};
+        return {};
+    case QPrinter::PageRange: {
+        QList<QPair<int, int>> ranges;
+        for (const QPageRanges::Range& range : printer.pageRanges().toRangeList()) {
+            const int from = qMax(range.from, 1), to = qMin(range.to, pageCount);
+            if (from <= to) ranges.append({from, to});
+        }
+        return ranges;
+    }
+    default:
+        return {{1, pageCount}};
     }
 }
 
@@ -988,6 +1142,34 @@ QString appearanceScript(bool dark)
         "}catch(e){}})();");
 }
 
+// 创作手感 (writing_feel.js, a resource). install: the whole file, which sets
+// itself up once per view and only in the text editor; otherwise only the
+// switches, for a view that already has it. Every non-ASCII code unit is written
+// as \uXXXX (same meaning in JavaScript strings, comments and identifiers) because
+// the script crosses std::string and CEF string conversions.
+QString writingFeelScript(const WritingFeel& feel, bool dark, bool install)
+{
+    static const QString body = [] {
+        QFile file(QStringLiteral(":/writing_feel.js"));
+        if (!file.open(QIODevice::ReadOnly)) return QString();
+        const QString source = QString::fromUtf8(file.readAll());
+        QString ascii;
+        ascii.reserve(source.size() + 64);
+        for (const QChar character : source) {
+            const ushort unit = character.unicode();
+            if (unit < 0x80) ascii += character;
+            else ascii += QStringLiteral("\\u%1").arg(unit, 4, 16, QLatin1Char('0'));
+        }
+        return ascii;
+    }();
+    if (install && body.isEmpty()) return {};
+    const auto flag = [](bool on) { return on ? QStringLiteral("true") : QStringLiteral("false"); };
+    const QString configure = QStringLiteral(
+        "\n;(function(){try{var f=window.__openOfficeFeel;if(f)f.configure({typing:%1,toolbar:%2,markdown:%3,reduced:%4,dark:%5});}catch(e){}})();")
+        .arg(flag(feel.typing), flag(feel.toolbar), flag(feel.markdown), flag(feel.reducedMotion), flag(dark));
+    return install ? body + configure : configure;
+}
+
 QString commandMessage(const QString& code, const QJsonObject& value, const QString& detail)
 {
     if (code == QStringLiteral("inserted"))
@@ -1231,6 +1413,8 @@ struct EventSnapshot {
     int messageType = 0;
     std::vector<std::wstring> arguments;
     std::vector<int> formats;
+    int pageCount = 0;    // ONBEFORE_PRINT_END
+    int currentPage = -1; // ONBEFORE_PRINT_END, 0-based
 };
 
 // Used only if teardown is requested while a browser is still alive. It has
@@ -1251,6 +1435,11 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
             // Not a session fault: commands are tagged, a late reply is ignored.
             finishCommand(refused("editor_command_timeout",
                 QStringLiteral("编辑器没有在 15 秒内回报结果，无法确认命令是否已执行。")));
+        });
+        exportTimer = new QTimer(owner);
+        exportTimer->setSingleShot(true);
+        QObject::connect(exportTimer, &QTimer::timeout, owner, [this] {
+            finishExport("export_timeout", QStringLiteral("导出超过 3 分钟没有完成，未确认导出的文件。"));
         });
         timer = new QTimer(owner);
         timer->setSingleShot(true);
@@ -1305,8 +1494,32 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
     DocumentKind currentKind = DocumentKind::Unknown;
     QString lastNativeError;
     int dialogViewId = -1; // Editor-initiated save dialog waiting for the UI.
+    // Other editor requests the UI answers: files to insert, an export destination,
+    // the printer. One of each at a time; never left unanswered while the view lives.
+    struct OpenFilesDialog {
+        int viewId = -1;
+        int type = 0; // the request's event type: the answer goes back as the same type
+    } openDialog;
+    struct ExportJob {
+        int viewId = -1;   // set from the request until the export is confirmed or fails
+        int format = 0;
+        QString path;      // empty while the UI chooses the destination
+        bool existed = false;
+        QDateTime previousModified;
+    } exportJob;
+    QTimer* exportTimer = nullptr;
+    struct PrintJob {
+        int viewId = -1;
+        int pageCount = 0;
+        int currentPage = 0; // 1-based, 0 when unknown
+        QAscPrinterContext* context = nullptr; // one reference, released once answered
+    } printJob;
+    QString printerConfig; // printer:config for the print panel, empty until listed
+    bool printersQueried = false;
+    bool slideshow = false; // the editor's slideshow is running in the current view
     bool darkAppearance = false;  // the window's appearance, applied to each loaded view
     bool appearanceChanged = false; // light views need a script only after a dark phase
+    WritingFeel writingFeel; // 创作手感 switches, applied to each loaded text view
     struct CommandPending {
         bool active = false;
         quint64 id = 0;
@@ -1389,8 +1602,10 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         if (!onOwnerThread()) return refused("wrong_thread", QStringLiteral("必须在界面线程请求引擎操作。"));
         if (!id || acceptedIds.contains(id)) return refused("invalid_request_id", QStringLiteral("请求编号无效或已使用。"));
         if (pending.active) return refused("engine_busy", QStringLiteral("上一个引擎操作尚未结束。"));
+        if (uiBusy()) return refused("engine_busy", QStringLiteral("编辑器正在等待插入文件、导出或打印完成。"));
         return {true, {}, {}};
     }
+    bool uiBusy() const { return openDialog.viewId >= 0 || exportJob.viewId >= 0 || printJob.viewId >= 0; }
 
     EngineResult begin(quint64 id, EngineOperation operation, const QString& path = {}, bool discard = false,
                        DocumentKind kind = DocumentKind::Unknown)
@@ -1435,6 +1650,225 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         log("save_destination_cancelled", -1, view);
     }
 
+    // Files to insert (pictures and other files the editor asks for): the same event
+    // type comes back with the chosen files; none means cancelled.
+    void replyOpenFiles(int id, int type, const QStringList& paths)
+    {
+        auto* response = new CAscMenuEvent(type);
+        auto* data = new CAscLocalOpenFileDialog;
+        data->put_Id(id);
+        data->put_IsMultiselect(true); // the answer is the file list, as upstream sends it
+        for (const QString& path : paths) data->get_Files().push_back(path.toStdWString());
+        response->m_pData = data;
+        manager->Apply(response); // Routed by the data's view id; the manager releases it.
+    }
+
+    void handleOpenFiles(const EventSnapshot& event)
+    {
+        const bool current = event.viewId == viewId && viewId >= 0 && ready && !faulted;
+        if (!current || pending.active || dialogViewId >= 0 || uiBusy()) {
+            replyOpenFiles(event.viewId, event.type, {}); // Never leave the editor waiting.
+            return;
+        }
+        openDialog = {event.viewId, event.type};
+        log("open_files_requested", event.type, event.viewId);
+        emit owner->openFilesRequested(event.type == ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_ADDIMAGE
+                                           ? QStringLiteral("image") : event.detail, event.flag);
+    }
+
+    void answerOpenFiles(const QStringList& paths)
+    {
+        if (openDialog.viewId < 0) return;
+        const OpenFilesDialog dialog = std::exchange(openDialog, {});
+        QStringList files;
+        for (const QString& path : paths) {
+            const QString file = canonicalFile(path);
+            if (!file.isEmpty() && QFileInfo(file).isFile()) files << file;
+        }
+        log(files.isEmpty() ? "open_files_cancelled" : "open_files_answered", dialog.type, dialog.viewId);
+        replyOpenFiles(dialog.viewId, dialog.type, files);
+    }
+
+    // An export to another format (导出为 PDF): the UI picks the destination.
+    bool beginExport(const EventSnapshot& event)
+    {
+        int format = 0;
+        for (const int offered : event.formats)
+            if (!exportExtension(offered).isEmpty()) { format = offered; break; }
+        if (!format) return false;
+        exportJob = {event.viewId, format, {}, false, {}};
+        QString base = QFileInfo(currentPath.isEmpty() ? event.path : currentPath).completeBaseName();
+        if (base.isEmpty()) base = QStringLiteral("导出");
+        const QString folder = currentPath.isEmpty() ? QString() : QFileInfo(currentPath).absolutePath();
+        const QString suggested = (folder.isEmpty() ? base : QDir(folder).filePath(base))
+            + QLatin1Char('.') + exportExtension(format);
+        log("export_destination_requested", event.type, event.viewId);
+        emit owner->exportDestinationRequested(suggested, exportExtension(format));
+        return true;
+    }
+
+    void answerExportDestination(const QString& path)
+    {
+        if (exportJob.viewId < 0 || !exportJob.path.isEmpty()) return;
+        const auto stop = [this](const char* code, const QString& message) {
+            const ExportJob job = std::exchange(exportJob, {});
+            replySavePath(job.viewId, QString(), job.format); // the editor stops waiting
+            if (code) emit owner->exportFinished(refused(code, message), QString());
+        };
+        if (path.isEmpty()) { stop(nullptr, {}); log("export_cancelled"); return; }
+        if (exportJob.viewId != viewId || !manager->GetViewById(exportJob.viewId)) {
+            stop("native_view_closed", QStringLiteral("文档已关闭，没有导出。"));
+            return;
+        }
+        const QString target = saveTarget(path);
+        const QString extension = exportExtension(exportJob.format);
+        if (target.isEmpty() || QFileInfo(target).suffix().compare(extension, Qt::CaseInsensitive) != 0) {
+            stop("invalid_export_path", QStringLiteral("请选择已有文件夹中的 .%1 文件。").arg(extension));
+            return;
+        }
+        if (samePath(target, currentPath)) {
+            stop("invalid_export_path", QStringLiteral("导出的文件不能覆盖正在编辑的文档。"));
+            return;
+        }
+        const QFileInfo existing(target);
+        if (existing.exists() && !existing.isWritable()) {
+            stop("document_read_only", QStringLiteral("所选文件不可写。"));
+            return;
+        }
+        exportJob.path = target;
+        exportJob.existed = existing.exists();
+        exportJob.previousModified = existing.exists() ? existing.lastModified() : QDateTime();
+        exportTimer->start(180000);
+        log("export_accepted", -1, exportJob.viewId);
+        replySavePath(exportJob.viewId, target, exportJob.format);
+    }
+
+    void finishExport(const char* failure = nullptr, const QString& message = {})
+    {
+        if (exportJob.viewId < 0 || exportJob.path.isEmpty()) return;
+        exportTimer->stop();
+        const ExportJob job = std::exchange(exportJob, {});
+        // The editor reports an export as a cancelled save (the document itself stays
+        // as it is), so the written file is the only proof the export happened.
+        const QFileInfo file(job.path);
+        const bool written = !failure && file.isFile() && file.size() > 0
+            && (!job.existed || file.lastModified() != job.previousModified);
+        log(written ? "export_finished" : "export_failed", -1, job.viewId);
+        emit owner->exportFinished(written
+            ? EngineResult{true, QStringLiteral("exported"), QStringLiteral("已导出。")}
+            : refused(failure ? failure : "export_unconfirmed",
+                      failure ? message : QStringLiteral("编辑器没有写出导出的文件（可能转换失败）。")), job.path);
+    }
+
+    // The printers for the print panel: read once a session, off the UI thread, then
+    // sent to every editor that becomes ready (upstream sends printer:config the same way).
+    void queryPrinters()
+    {
+        if (printersQueried) return;
+        printersQueried = true;
+        auto result = std::make_shared<QByteArray>();
+        QThread* thread = QThread::create([result] { *result = printersJson(); });
+        // owner is the receiver: if the engine is gone first, the answer is dropped.
+        QObject::connect(thread, &QThread::finished, owner, [this, result] {
+            printerConfig = QString::fromUtf8(*result);
+            log("printers_listed", -1, viewId);
+            sendPrinterConfig();
+        });
+        QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+        thread->start(QThread::LowPriority);
+    }
+
+    void sendPrinterConfig()
+    {
+        if (printerConfig.isEmpty() || !ready || faulted) return;
+        if (CCefViewEditor* view = editor()) sendEditorCommand(view, L"printer:config", printerConfig.toStdWString());
+    }
+
+    // Printing (upstream desktop-apps ceditortools.cpp): the editor has laid out the
+    // pages; the UI sets up the printer, then each page is drawn into it here.
+    void endPrint(int id)
+    {
+        if (CCefView* view = manager->GetViewById(id))
+            view->Apply(new CAscMenuEvent(ASC_MENU_EVENT_TYPE_CEF_PRINT_END)); // The view releases it.
+    }
+
+    void handlePrint(const EventSnapshot& event)
+    {
+        const bool current = event.viewId == viewId && viewId >= 0 && ready && !faulted;
+        if (!current || pending.active || dialogViewId >= 0 || uiBusy() || event.pageCount < 1) {
+            endPrint(event.viewId);
+            if (current)
+                emit owner->printFinished(event.pageCount < 1
+                    ? refused("print_no_pages", QStringLiteral("文档里没有可打印的页。"))
+                    : refused("engine_busy", QStringLiteral("编辑器正忙，没有打印。")));
+            return;
+        }
+        auto* context = new QAscPrinterContext(QPrinterInfo::defaultPrinter());
+        const int page = event.currentPage < 0 ? 0 : event.currentPage + 1;
+        QString name = QFileInfo(currentPath).completeBaseName();
+        if (name.isEmpty()) name = QStringLiteral("Open Office");
+        setUpPrinter(*context->getPrinter(), event.detail, event.pageCount, page, name);
+        printJob = {event.viewId, event.pageCount, page, context};
+        // As upstream: the panel's choice is final unless the person asked for the system
+        // dialog; without a usable printer (none installed) the dialog is the only way.
+        const bool systemDialog = wantsSystemDialog(event.detail) || !context->getPrinter()->isValid();
+        log(systemDialog ? "print_requested_dialog" : "print_requested", event.type, event.viewId);
+        emit owner->printRequested(context->getPrinter(), event.pageCount, page, systemDialog);
+    }
+
+    EngineResult drawPages(const PrintJob& job)
+    {
+        CCefView* view = manager->GetViewById(job.viewId);
+        if (!view || job.viewId != viewId) return refused("native_view_closed", QStringLiteral("文档已关闭，没有打印。"));
+        const QList<QPair<int, int>> ranges = pagesToPrint(*job.context->getPrinter(), job.pageCount, job.currentPage);
+        int total = 0;
+        for (const auto& range : ranges) total += range.second - range.first + 1;
+        if (!total) return refused("print_no_pages", QStringLiteral("所选范围里没有可打印的页。"));
+        if (!job.context->BeginPaint())
+            return refused("print_failed", QStringLiteral("打印机没有开始打印（可能离线，或输出文件不可写）。"));
+        QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+        int printed = 0;
+        for (const auto& range : ranges) {
+            job.context->SetPageOrientation(view->GetPrintPageOrientation(range.first - 1));
+            for (int page = range.first; page <= range.second; ++page) {
+                job.context->AddRef(); // The page event releases one reference.
+                auto* data = new CAscPrintPage;
+                data->put_Context(job.context);
+                data->put_Page(page - 1);
+                auto* event = new CAscMenuEvent(ASC_MENU_EVENT_TYPE_CEF_PRINT_PAGE);
+                event->m_pData = data;
+                view->Apply(event); // Draws the page now; the view releases the event.
+                if (++printed < total) {
+                    job.context->SetPageOrientation(view->GetPrintPageOrientation(page));
+                    job.context->getPrinter()->newPage();
+                }
+            }
+        }
+        job.context->EndPaint();
+        QGuiApplication::restoreOverrideCursor();
+        return {true, QStringLiteral("printed"), QStringLiteral("已打印 %1 页。").arg(total)};
+    }
+
+    void answerPrint(bool accepted)
+    {
+        if (printJob.viewId < 0) return;
+        const PrintJob job = std::exchange(printJob, {});
+        const EngineResult result = accepted ? drawPages(job)
+                                             : refused("print_cancelled", QStringLiteral("已取消打印。"));
+        job.context->Release();
+        endPrint(job.viewId);
+        log(result.ok ? "print_finished" : "print_not_done", -1, job.viewId);
+        emit owner->printFinished(result);
+    }
+
+    void setSlideshow(bool active)
+    {
+        if (slideshow == active) return; // the editor reports the start twice
+        slideshow = active;
+        log(active ? "slideshow_started" : "slideshow_ended", -1, viewId);
+        emit owner->slideshowChanged(active);
+    }
+
     void answerSaveQuestion(int id)
     {
         // Renderer actions such as some encryption operations ask the host for
@@ -1452,10 +1886,11 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
 
     // The same route the upstream desktop app uses for its menu commands:
     // web-apps' Desktop controller maps file:saveas to the editor's Save As.
-    static void sendEditorCommand(CCefViewEditor* view, const std::wstring& command)
+    static void sendEditorCommand(CCefViewEditor* view, const std::wstring& command, const std::wstring& param = {})
     {
         auto* data = new CAscExecCommandJS;
         data->put_Command(command);
+        if (!param.empty()) data->put_Param(param);
         data->put_FrameName(L"frameEditor");
         auto* event = new CAscMenuEvent(ASC_MENU_EVENT_TYPE_CEF_EXECUTE_COMMAND_JS);
         event->m_pData = data;
@@ -1531,6 +1966,20 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         log(darkAppearance ? "editor_appearance_dark" : "editor_appearance_light", -1, viewId);
     }
 
+    // install: a freshly loaded view; otherwise new switches or appearance for the
+    // current one (a no-op in views without the feel, such as spreadsheets).
+    void applyWritingFeel(bool install)
+    {
+        if (!ready || !editor() || currentKind != DocumentKind::Text) return;
+        const QString script = writingFeelScript(writingFeel, darkAppearance, install);
+        if (script.isEmpty()) {
+            log("writing_feel_missing", -1, viewId);
+            return;
+        }
+        editor()->ExecuteEditorScript(script.toStdString());
+        if (install) log("writing_feel_installed", -1, viewId);
+    }
+
     void completeLoad(bool replacing)
     {
         CCefViewEditor* loaded = editorOf(replacing ? incomingHost : host);
@@ -1555,6 +2004,7 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
             modified = incomingModified;
             incomingModified = false;
             show(host);
+            setSlideshow(false); // the slideshow belonged to the retired view
             retire(previous, previousId); // Only now: the new document is confirmed.
             loadRequested = true;
         }
@@ -1562,6 +2012,9 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         currentKind = pending.kind;
         ready = true;
         applyAppearance(); // a fresh view starts in the editor's default theme
+        applyWritingFeel(true);
+        queryPrinters();
+        sendPrinterConfig(); // a fresh view needs the printers too
         if (wasModified != modified) emit owner->modifiedChanged(modified);
         if (pending.operation == EngineOperation::Open)
             finish({true, QStringLiteral("opened"), QStringLiteral("文档已由 ONLYOFFICE 打开。")}, currentPath);
@@ -1584,7 +2037,8 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
                 auto* data = static_cast<CAscExecCommand*>(event->m_pData);
                 snapshot.command = QString::fromStdWString(data->get_Command());
                 if (snapshot.command == QStringLiteral("error:page")
-                    || snapshot.command == QStringLiteral("openoffice:command"))
+                    || snapshot.command == QStringLiteral("openoffice:command")
+                    || snapshot.command == QStringLiteral("openoffice:feel"))
                     snapshot.detail = QString::fromStdWString(data->get_Param());
                 break;
             }
@@ -1614,6 +2068,25 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
             case ASC_MENU_EVENT_TYPE_DOCUMENTEDITORS_SAVE_YES_NO:
                 snapshot.viewId = static_cast<CAscEditorSaveQuestion*>(event->m_pData)->get_Id();
                 break;
+            case ASC_MENU_EVENT_TYPE_DOCUMENTEDITORS_OPENFILENAME_DIALOG:
+            case ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_ADDIMAGE: {
+                auto* data = static_cast<CAscLocalOpenFileDialog*>(event->m_pData);
+                snapshot.viewId = data->get_Id();
+                snapshot.detail = QString::fromStdWString(data->get_Filter());
+                snapshot.flag = data->get_IsMultiselect();
+                break;
+            }
+            case ASC_MENU_EVENT_TYPE_CEF_ONBEFORE_PRINT_END: {
+                auto* data = static_cast<CAscPrintEnd*>(event->m_pData);
+                snapshot.viewId = data->get_Id();
+                snapshot.pageCount = data->get_PagesCount();
+                snapshot.currentPage = data->get_CurrentPage();
+                snapshot.detail = QString::fromStdWString(data->get_Options());
+                break;
+            }
+            case ASC_MENU_EVENT_TYPE_CEF_ONOPENLINK:
+                snapshot.detail = QString::fromStdWString(static_cast<CAscOnOpenExternalLink*>(event->m_pData)->get_Url());
+                break;
             case ASC_MENU_EVENT_TYPE_UI_THREAD_MESSAGE: {
                 auto* data = static_cast<CAscUIThreadMessage*>(event->m_pData);
                 snapshot.messageType = data->get_Type();
@@ -1641,6 +2114,13 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         case ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_SAVE:
             replySavePath(event.viewId, QString(), 0); // Never leave a closing view waiting.
             break;
+        case ASC_MENU_EVENT_TYPE_DOCUMENTEDITORS_OPENFILENAME_DIALOG:
+        case ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_ADDIMAGE:
+            replyOpenFiles(event.viewId, event.type, {});
+            break;
+        case ASC_MENU_EVENT_TYPE_CEF_ONBEFORE_PRINT_END:
+            endPrint(event.viewId);
+            break;
         case ASC_MENU_EVENT_TYPE_DOCUMENTEDITORS_SAVE_YES_NO:
             answerSaveQuestion(event.viewId);
             break;
@@ -1658,6 +2138,13 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
             break;
         case ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_SAVE:
             replySavePath(event.viewId, QString(), 0); // A loading document cannot be saved yet.
+            break;
+        case ASC_MENU_EVENT_TYPE_DOCUMENTEDITORS_OPENFILENAME_DIALOG:
+        case ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_ADDIMAGE:
+            replyOpenFiles(event.viewId, event.type, {});
+            break;
+        case ASC_MENU_EVENT_TYPE_CEF_ONBEFORE_PRINT_END:
+            endPrint(event.viewId);
             break;
         case ASC_MENU_EVENT_TYPE_DOCUMENTEDITORS_SAVE_YES_NO:
             answerSaveQuestion(event.viewId);
@@ -1704,7 +2191,7 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
                 finish(refused("save_format_unsupported", QStringLiteral("编辑器没有提供与文档相同的保存格式，已取消保存。")));
             return;
         }
-        if (current && !pending.active && ready && editable && dialogViewId < 0) {
+        if (current && !pending.active && ready && editable && dialogViewId < 0 && !uiBusy()) {
             // The editor's own Save As command, or saving a new document from
             // inside the editor. The UI answers through requestSave/cancel.
             dialogViewId = event.viewId;
@@ -1712,8 +2199,11 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
             emit owner->saveDestinationRequested(event.path, currentKind);
             return;
         }
-        // Exports to other formats and requests during other work are not
-        // supported yet: never leave the native dialog waiting.
+        // A copy in another format (导出为 PDF and the editor's 下载为).
+        if (current && !pending.active && ready && !editable && dialogViewId < 0 && !uiBusy()
+            && beginExport(event))
+            return;
+        // Other formats and requests during other work: never leave the native dialog waiting.
         replySavePath(event.viewId, QString(), format);
     }
 
@@ -1742,6 +2232,9 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         if (retiring.contains(event.viewId)) { handleRetiring(event); return; }
         if (incomingViewId >= 0 && event.viewId == incomingViewId) { handleIncoming(event); return; }
         if (event.type == ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_SAVE) { handleSaveDialog(event); return; }
+        if (event.type == ASC_MENU_EVENT_TYPE_DOCUMENTEDITORS_OPENFILENAME_DIALOG
+            || event.type == ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_ADDIMAGE) { handleOpenFiles(event); return; }
+        if (event.type == ASC_MENU_EVENT_TYPE_CEF_ONBEFORE_PRINT_END) { handlePrint(event); return; }
         if (event.type == ASC_MENU_EVENT_TYPE_DOCUMENTEDITORS_SAVE_YES_NO) {
             answerSaveQuestion(event.viewId);
             if (event.viewId == viewId && pending.active && pending.operation == EngineOperation::Save)
@@ -1759,6 +2252,13 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         case ASC_MENU_EVENT_TYPE_CEF_EXECUTE_COMMAND:
             if (event.command == QStringLiteral("openoffice:command")) {
                 handleCommandReply(event.detail);
+            } else if (event.command == QStringLiteral("openoffice:feel")) {
+                // Only the one known request; anything else from the page is ignored.
+                const QJsonObject request = QJsonDocument::fromJson(event.detail.left(256).toUtf8()).object();
+                if (ready && request.value(QStringLiteral("action")).toString() == QStringLiteral("askAi")) {
+                    log("writing_feel_ask_ai", -1, viewId);
+                    emit owner->assistantRequested();
+                }
             } else if (event.command == QStringLiteral("error:page")) {
                 lastNativeError = event.detail;
                 fault(refused("native_page_error", QStringLiteral("编辑器加载失败：") + event.detail.left(2048)));
@@ -1772,6 +2272,10 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
                 pending.confirmedSavePath = canonicalFile(event.path);
             break;
         case ASC_MENU_EVENT_TYPE_CEF_ONSAVE:
+            if (!exportJob.path.isEmpty() && exportJob.viewId == event.viewId) {
+                finishExport();
+                break;
+            }
             if (pending.active && pending.operation == EngineOperation::Save && !faulted) {
                 const QString actual = pending.confirmedSavePath;
                 if (event.flag) {
@@ -1796,8 +2300,19 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
                 }
             }
             break;
+        case ASC_MENU_EVENT_TYPE_CEF_ONFULLSCREENENTER:
+            setSlideshow(true);
+            break;
+        case ASC_MENU_EVENT_TYPE_CEF_ONFULLSCREENLEAVE:
+            setSlideshow(false);
+            break;
+        case ASC_MENU_EVENT_TYPE_CEF_ONOPENLINK:
+            if (!event.detail.isEmpty()) emit owner->linkActivated(event.detail);
+            break;
         case ASC_MENU_EVENT_TYPE_CEF_DESTROYWINDOW:
             if (host) host->detachNativePointer();
+            setSlideshow(false);
+            finishExport("native_view_closed", QStringLiteral("编辑器在导出完成前关闭。"));
             closed = true;
             ready = false;
             viewId = -1;
@@ -2092,6 +2607,70 @@ void OnlyOfficeEngineAdapter::setEditorAppearance(bool dark)
     native_->appearanceChanged = native_->appearanceChanged || dark != native_->darkAppearance;
     native_->darkAppearance = dark;
     native_->applyAppearance();
+    native_->applyWritingFeel(false); // the toolbar follows the appearance
+}
+
+void OnlyOfficeEngineAdapter::setWritingFeel(const WritingFeel& feel)
+{
+    if (!native_ || !native_->onOwnerThread() || native_->writingFeel == feel) return;
+    native_->writingFeel = feel;
+    native_->applyWritingFeel(false);
+}
+
+bool OnlyOfficeEngineAdapter::supportsEditorAction(EditorAction action) const noexcept
+{
+    Q_UNUSED(action); // print and PDF export work in all three editors
+    return capabilities().edit && editableFormat(native_->currentKind);
+}
+
+bool OnlyOfficeEngineAdapter::triggerEditorAction(EditorAction action)
+{
+    if (!supportsEditorAction(action) || !native_->onOwnerThread() || !native_->editor()) return false;
+    Native& state = *native_;
+    if (state.pending.active || state.incomingViewId >= 0 || state.dialogViewId >= 0 || state.uiBusy())
+        return false;
+    switch (action) {
+    case EditorAction::Print:
+        // The editor's own print panel (preview, pages, paper); its Print button comes
+        // back as ONBEFORE_PRINT_END, like upstream's menu command.
+        Native::sendEditorCommand(state.editor(), L"file:print");
+        return true;
+    case EditorAction::ExportPdf:
+        // The editor's download as PDF: its destination comes back as LOCALFILE_SAVE.
+        state.editor()->ExecuteEditorScript(
+            "(function(){try{var api=(window.Asc&&window.Asc.editor)||window.editor;"
+            "if(api)api.asc_DownloadAs(new Asc.asc_CDownloadOptions(Asc.c_oAscFileType.PDF));}catch(e){}})();");
+        return true;
+    }
+    return false;
+}
+
+void OnlyOfficeEngineAdapter::answerOpenFiles(const QStringList& paths)
+{
+    if (native_ && native_->onOwnerThread()) native_->answerOpenFiles(paths);
+}
+
+void OnlyOfficeEngineAdapter::answerExportDestination(const QString& path)
+{
+    if (native_ && native_->onOwnerThread()) native_->answerExportDestination(path);
+}
+
+void OnlyOfficeEngineAdapter::answerPrint(bool accepted)
+{
+    if (native_ && native_->onOwnerThread()) native_->answerPrint(accepted);
+}
+
+void OnlyOfficeEngineAdapter::stopSlideshow()
+{
+    if (!native_ || !native_->onOwnerThread() || !native_->slideshow) return;
+    // Upstream's way out of a slideshow the host ends (ceditorwindow_p.h onFullScreen).
+    if (CCefView* view = native_->manager ? native_->manager->GetViewById(native_->viewId) : nullptr) {
+        auto* command = new CAscExecCommandJS;
+        command->put_Command(L"editor:stopDemonstration");
+        auto* event = new CAscMenuEvent(ASC_MENU_EVENT_TYPE_CEF_EDITOR_EXECUTE_COMMAND);
+        event->m_pData = command;
+        view->Apply(event); // The view releases it.
+    }
 }
 
 bool OnlyOfficeEngineAdapter::supportsEditorCommand(const QString& name) const noexcept
@@ -2110,7 +2689,7 @@ EngineResult OnlyOfficeEngineAdapter::requestEditorCommand(quint64 requestId, co
     if (!supportsEditorCommand(name)) return refused("unsupported_command", QStringLiteral("编辑器不支持这个命令。"));
     if (!requestId || state.acceptedIds.contains(requestId))
         return refused("invalid_request_id", QStringLiteral("请求编号无效或已使用。"));
-    if (state.pending.active || state.incomingViewId >= 0 || state.dialogViewId >= 0)
+    if (state.pending.active || state.incomingViewId >= 0 || state.dialogViewId >= 0 || state.uiBusy())
         return refused("engine_busy", QStringLiteral("文档操作进行中，请稍后再执行命令。"));
     if (state.command.active) return refused("engine_busy", QStringLiteral("上一条编辑器命令尚未完成。"));
     if (state.editor()->IsBuilding() || state.editor()->IsSaveLocked())

@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新：2026-12-05（本机时间），更新者：Claude Code（Opus 5.5），第 82 条补记 hover 修复并提交推送  
+最后更新：2026-12-05（北京时间），更新者：Claude Code（Opus 5.5），第 86 条把第一批打字手感做进真实编辑器  
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -23,7 +23,7 @@
 
 **新版前端 HTML 视觉原型与 AI 合并接入说明（2026-12-03～04，独立目录，未改动任何老代码，第 73–77 条）：** `frontend-v2-prototype/`（直接双击 `index.html` 即可离线浏览，无需构建）。采用“42px 无边框一体化标题栏 + 编辑时自动收窄 52px 左侧轨 + AI 悬浮玻璃球⇄右侧停靠栏双形态 + 深浅色全适配分页设置中心”，落地 `requirements.md` 全部 10 条视觉打磨规范、Q 弹物理微交互与 AI 思考态动效、创作手感引擎及高跟手速度全链路调校，严守零假数据规范。另已在 `frontend-v2-prototype/AI合并接入说明.md` 写好供另一 AI 快速合并到 Qt 6 + ONLYOFFICE 桌面端的完整指南，明确要求**合并后彻底去除所有面向用户展示、演示与解释的文字和检验组件**并给出逐行清理表与零残留校验正则。
 
-**最新进展（2026-12-05）：** 第 82 条（阶段 1 动效）已验收（全量编译 0 警告、CTest 全过、截图核对、加固两处），12-05 连同 hover 修复已提交推送（`483f157`），没有出新版本。首页“新建演示”卡片经常没有 hover 效果的问题已修好（用户 12-05 用诊断版复测说“应该已经修复了”）：诊断日志证实 Qt 偶尔把鼠标交给这张卡片却不发进入事件，“鼠标在卡片上移动也算”的兜底补上了 hover，这次又补上手形光标；临时诊断代码已删，全量编译 0 警告、CTest 全过。Qt 为什么跳过进入事件还没查明。第 83 条用 Gemini（xhigh）出了第一轮审美数据（14 个风格包、检查规则、表格美化改进、演示版式），还没写进程序。
+**最新进展（2026-12-05）：** 第 86 条：第一批“写作手感”已做进真实的文字编辑器（出字浮现、删除淡出、光标滑动和柔和闪烁、选中文字后的小工具条和“问 AI”、段首“# ”“## ”“### ”“> ”变标题或引用），设置“常规与外观”里三个开关，减弱动态效果时不动；全量编译 0 警告、CTest 全过（界面 60、契约 24、助手 57），离屏真实编辑器里由程序自己注入后逐项验证过；**和第 84 条一样还没提交，也没出新版本**。第 85 条查明了原型的手感为什么一直没进程序。第 84 条：阶段 2 的编辑器五项功能（插入图片、打印、导出 PDF、演示全屏放映、打开链接）已做完，全量编译 0 警告、CTest 全过（界面 59、契约 23、助手 57），并在不弹到用户屏幕的离屏窗口里用真实编辑器逐项验证过（文字、表格、演示都试了）；**还没提交，也没出新版本**，等用户确认。之前：第 82 条（阶段 1 动效）已验收（全量编译 0 警告、CTest 全过、截图核对、加固两处），12-05 连同 hover 修复已提交推送（`483f157`），没有出新版本。首页“新建演示”卡片经常没有 hover 效果的问题已修好（用户 12-05 用诊断版复测说“应该已经修复了”）：诊断日志证实 Qt 偶尔把鼠标交给这张卡片却不发进入事件，“鼠标在卡片上移动也算”的兜底补上了 hover，这次又补上手形光标；临时诊断代码已删，全量编译 0 警告、CTest 全过。Qt 为什么跳过进入事件还没查明。第 83 条用 Gemini（xhigh）出了第一轮审美数据（14 个风格包、检查规则、表格美化改进、演示版式），还没写进程序。
 
 **已经达到：** 上一个默认入口 `build/full-source-run-local-ai/OpenOffice.exe`（2026-11-07 用户第二次要求“设为默认入口”，第 13 节第 33 条）能启动，能打开、编辑、保存现有 DOCX，退出后能重开。它还能新建 DOCX、首次保存时选位置、另存为，在同一窗口换文档（第 26、27 条）。它带有 AI 助手悬浮球（第 29、30 条），并能接本机 Ollama 本地模型（第 32 条）。原生核心、V8、转换器、桌面核心以及编辑器的 5 个 WASM 引擎均已从源码编译（边界：PDF 加载器模板 JS 与两个原生桥 JS 取自官方生成文件；CEF、Qt 为第三方预编译）。已验收的 `build/full-source-run-assistant-ball-r7`（上一个默认入口，2026-11-07 的安装包装的是它）、`build/full-source-run-host-saveas-r2`（更早的默认入口，2026-11-06 的安装包和便携包装的是它）、`build/full-source-run-wasm-candidate`、`build/full-source-run` 与 `build/native-engine-run` 保留为回退。
 
@@ -118,7 +118,7 @@
 0. AI 助手（内置引擎，见第 39 条“接手先做”）：`local_ai_smoke` 复查和 r3–r6 装配已完成（第 41、43–47 条）；在真实编辑器里走完整流程（含迁移）并用 `scripts/verify_office_ai_session.py` 核对（进行中，见“正在做”）；补上 llama.cpp 的 MIT 许可证原文；之后问用户是否设为默认入口、重新生成安装包。再往后：把命令清单接成真正的 MCP 服务。
 1. 在一台干净的 Windows 电脑（或虚拟机）上试装安装包；考虑代码签名。
 2. XLSX/PPTX/PDF 的界面流程与回归：打开、新建（目前只开放新建文字文档）、保存、另存为。
-3. 导出为其他格式（如 PDF）：编辑器自己菜单里的导出目前会被取消，见第 26 条。
+3. 导出为其他格式：PDF 已能导出（窗口菜单“导出为 PDF…”和编辑器自己的“下载为/打印为 PDF”，第 84 条）；编辑器“下载为”里的 ODT、RTF、TXT、ODS、CSV、ODP 走同一条路，只做了代码没逐个实测。
 4. 复杂文档兼容性与回归样本集；在默认入口上补测 PDF、拼写、图元在界面中的路径。
 5. 许可证与源码交付清单（安装包已有，尚未正式发布）。
 
@@ -1454,6 +1454,57 @@ python -B scripts/verify_full_source_docx_sample.py
     - **调用方法：** `%LOCALAPPDATA%\agy\bin\agy.exe -p "<提示>" --model gemini-4-neon-xhigh --mode plan --print-timeout 1800s`，在只放材料的空目录 `build/gemini-design/` 里运行（agy 是能读写文件的智能体，这样它碰不到项目代码）。材料由 `build/wasm-source/tmp/gemini_brief.py` 生成：现有 9 个风格包、`paletteFor` 的 Python 移植算出的实际颜色和对比度（`gemini_palette.py`）、风格包字段约束、三种文档现在怎么套样式、表格命令清单、12-01 用户反馈。不含任何个人信息。
     - **产出（`build/gemini-design/answer-1.json`，可读摘要 `answer-1-summary.md`；`build/` 不进 git）：** 9 个现有包的修订（steady-blue 保留，其余调色相/彩度、行距、段距、场景权重；公文包行距 1.75 贴近 GB/T 9704）和 5 个新包（财税松绿、求职靛蓝、暖棕信笺、极简墨黑、学院酒红），`gemini_check.py` 按程序的 `readPack` 规则检查 14 个全过、字体都是 Windows 自带；表格检查 9 条、文档检查 9 条、演示检查 8 条（带阈值和能用的修复命令，缺的命令单独列出）；表格美化计划改进 10 条（按列类型对齐、统一小数位和千分位、日期格式、识别总标题行、三线表只画三条线、合计行加粗、清理杂乱字号、行高和冻结首行要新命令、`cells.fit` 留白）；6 个 16:9 演示版式（封面、章节、标题+要点、两栏对比、三个大数字、结尾，带区域坐标和字数规则）。
     - **还没做：** 把这些落进程序（风格包写进 `app/assistant/style_packs.json`、表格美化计划改进写进 `defaultSheetStyle`、检查规则做成本地检查、版式留给“一句话生成整份演示”）。先做哪些等用户点头；Gemini 给的命令参数有几处和程序实际不符（例如 `borders` 是布尔值），落地时逐条核对。
+
+84. **阶段 2：编辑器五项功能——插入图片、打印、导出 PDF、演示全屏放映、打开链接（2026-12-05，Claude Code）：**
+    - **用户要求：** 12-05 问“现在开始阶段 2 的编辑器五项功能吗？”，用户答“可以”。这五项是 12-01 调查列出的缺口：以前编辑器发来的这些请求宿主都不处理，编辑器就一直等或直接取消。
+    - **做法（按上游 desktop-apps 的流程，`app/engine/`、`app/ui/`）：**
+      - **引擎接口（`office_engine.h`）：** 新增 `EditorAction{Print, ExportPdf}`、`supportsEditorAction/triggerEditorAction`（窗口菜单“打印…”“导出为 PDF…”）、四个回答函数 `answerOpenFiles/answerExportDestination/answerPrint/stopSlideshow`，信号 `openFilesRequested`、`exportDestinationRequested`、`exportFinished`、`printRequested(printer, 页数, 当前页, systemDialog)`、`printFinished`、`slideshowChanged`、`linkActivated`；`parsePageRanges` 读编辑器写的页码范围（“1-3,5”）。office_engine 因为信号里有 `QPrinter*` 改为公开链接 `Qt6::PrintSupport`（运行目录本来就有 `Qt6PrintSupport.dll`）。
+      - **插入图片：** 编辑器的打开文件请求（7015 和 7010）交给窗口：弹系统文件框（图片筛选和上游一致，记住上次的文件夹），把选中的文件按同一种事件回给编辑器；取消、文档不对、正忙都回空列表，编辑器不会卡住。
+      - **导出：** 窗口菜单“导出为 PDF…”让编辑器走自己的 `asc_DownloadAs(PDF)`；编辑器问保存位置（7008）时，不可编辑的格式（pdf、odt、rtf、txt、ods、csv、odp）走导出：窗口选位置→回给编辑器。编辑器导出成功也回 `IsCancel=true`（上游行为），所以成功与否由宿主检查文件：存在、大于 0、原来就有的话修改时间要变；180 秒没结果算超时。当前文档的路径不变；不能导出到当前文档本身、只读文件、扩展名不对的路径。
+      - **打印：** 窗口菜单“打印…”（Ctrl+P）打开编辑器自己的打印面板（`file:print`），面板里选打印机、页码、份数、纸张、单双面；按“打印”后编辑器排好版（5001–5003），引擎按面板选项设好 `QAscPrinterContext` 的打印机，**只有用户在面板里点“系统对话框”（或没有能用的打印机）才弹系统打印对话框**，否则直接按面板的选择打（和上游一样）；然后逐页让编辑器画进打印机，结束时一定发 `PRINT_END`。“打印为 PDF”就是导出。
+      - **打印机列表：** 面板要宿主发 `printer:config` 才会列出打印机、启用“打印”按钮（第一次实测时按钮是灰的，查上游 `cprintdata.cpp` 才知道）。现在每份文档就绪时，引擎在后台线程用 `EnumPrinters/DeviceCapabilities` 读一次（名称、单双面、彩色、纸张毫米数，网络打印机可能慢几秒，不卡界面），读完发给编辑器。
+      - **演示全屏放映：** 编辑器开始放映（3101）时窗口藏起顶栏、侧栏、状态栏和助手，全屏；结束（3102）时恢复原来的最大化或普通窗口。用别的办法离开全屏（Win+↓ 等）时，窗口发 `editor:stopDemonstration` 让编辑器也结束放映（`endSlideshow()`）。
+      - **打开链接（1015）：** `linkDecision`：http/https（要有主机名）和 mailto 直接打开；本机的文档、图片、媒体文件和文件夹**先问再开**（白名单：docx/doc/odt/rtf/txt/md/pdf/xlsx/xls/ods/csv/pptx/ppt/odp、常见图片和音视频）；程序、脚本、安装包（msix、appinstaller）、快捷方式、加载项（xll）、磁盘映像（iso/vhd 打开会挂载）、带宏文档（docm）、其他协议（javascript:、ms-settings: 等）一律不开；**网络共享路径（`\\server`、`file:////server`）在碰文件系统之前就拒绝**（Windows 连共享时会发出登录凭据的哈希）。0.5 秒内连发的链接只处理第一个（防宏刷屏）。编辑器自己对非网页链接也会先警告一次。
+      - **测试接口：** 窗口的四个替身（插入的文件、导出位置、打印设置、链接打开）和请求记录 `editorRequestLog`（最多 50 条，只在内存）；MCP 测试工具 `test.editor`（`insertFiles`、`exportTo`、`printTo`+`printPages`、`captureLinks`、`endSlideshow`、`action: print|exportPdf`、`reset`），`test.state` 多了 `slideshow` 和 `editorRequests`。
+      - **开发启动参数 `--background-window`：** 窗口放到屏幕外、不抢焦点，放映时也不全屏，给自动验证用，不会盖住用户的屏幕。`build/wasm-source/tmp/mcp_dev.py start <标签> --background` 会带上它。
+    - **测试：** 全量编译 0 警告；CTest 全过：界面 59 项（新增 3 项：编辑器请求都有回答、放映藏栏和恢复加链接判断、MCP `test.editor`）、契约 23 项（新增 2 项：基线引擎不提供编辑器动作、页码范围解析）、助手 57 项。其中一次全量运行里旧测试 `badCommandsNeverReachThePersonAndChangesAreDescribed` 偶发失败（“执行”按钮数 0），单独连跑 6 次、全量再跑 2 次都过，和本次改动无关，是已有的时序问题。
+    - **真实编辑器验证（离屏窗口、全新配置、内置模型，没用用户的设置；`build/assistant-live/dev-s84a`～`s84d`，`build/` 不进 git）：**
+      - 插入图片：文字文档里点编辑器的插入图片→回给它 PNG→文档里的图片 0→1；演示文稿里幻灯片对象 2→3。编辑器问的筛选名是 `images`。
+      - 导出 PDF：文字文档 0.6 秒导出 130 KB 的 PDF 2.0，渲染核对有图片、文字、表格，当前文档仍是 docx；表格导出整本（2 个工作表 2 页）。
+      - 打印（测试替身改成打印到 PDF，没有打到真打印机）：打印面板列出本机 3 台打印机，按“打印”→“已打印 1 页”，渲染核对内容正确；默认打印机报告不支持彩色，所以面板选了黑白，和上游一致。表格的打印面板（按钮 id 不同）也通过，按面板默认只打当前工作表。
+      - 放映：演示里开始放映→窗口进入放映状态；编辑器结束放映→窗口恢复；窗口 `endSlideshow`→编辑器真的退出放映。
+      - 链接：从编辑器里打开 https、mailto→打开；本机 docx 和文件夹→先问；setup.exe、setup.msix、ms-settings:→拒绝。网络共享路径只在单元测试里验证（真实环境里试会去连那台机器）。
+    - **没做 / 没验证：** 没在可见窗口里看全屏放映的样子（会弹到用户屏幕上）；没打到真打印机；系统打印对话框只做了代码；ODT/RTF/TXT/ODS/CSV/ODP 导出没逐个实测；`--background-window` 下 Chromium 照常渲染（导出、打印都对），但没测长时间运行。
+    - **改动文件：** `CMakeLists.txt`、`app/engine/office_engine.{h,cpp}`、`app/engine/onlyoffice_engine_adapter.{h,cpp}`、`app/engine/onlyoffice_engine_adapter_native.cpp`、`app/ui/main_window.{h,cpp}`、`app/ui/mcp_server.cpp`、`app/main.cpp`、`tests/native/native_ui_test.cpp`、`tests/native/engine_contract_test.cpp`；文档：`README.md`（新增“编辑器功能”一节，删掉过时的“表格、演示不能打开”，开发用法里写了 `test.editor` 和 `--background-window`）、两份交接文档。开发用的补丁脚本在 `build/wasm-source/tmp/patch_*_84.py`（不进 git）。
+    - **状态：** 还没提交、没推送、没出新版本（按 12-01 起的规则，功能做完一批再出包）。下一步等用户决定：提交推送；之后是阶段 2 的助手进阶（数据透视表、条件格式、冻结窗格、多列排序、幻灯片图片/版式/主题、一句话生成整份演示）或阶段 3 把第 83 条的 Gemini 审美数据写进程序。
+
+85. **用户问“为什么没有融合完整我之前说的前端，打字优化都没了”：查明原因，给出在真实编辑器里补做的方案（2026-12-05，Claude Code，只查没改代码）：**
+    - **原因：** “打字优化”是第 75、76 条 Antigravity 在 `frontend-v2-prototype/js/writing_fx.js` 里做的“创作手感”（关键帧出字、轻烟退格、液态光标、平滑拖选、选区浮动格式条和“问 AI”、专注段落、打字机居中、Markdown 快转、行首“+”、表格平滑选框、演示翻页过渡）。它只作用在原型的 HTML 模拟画布上（`contenteditable` 和 `Range.getClientRects()`），而真实的 ONLYOFFICE 正文是 CEF 里的 canvas 自己画的。第 77 条的合并说明第 2.2 节写明“不能直接注入 `writing_fx.js`”，建议先合壳层、以后再通过编辑器脚本做叠加层；第 79 条合并照此把它列进“还没合的”，第 82 条阶段 1 也只补了壳层动效。所以这些手感从来没进过真实程序（`app/`、`tests/` 里搜不到任何相关代码）。当时没有在回复里跟用户讲清楚这一点，只写在交接文档里。
+    - **真实编辑器里能做到什么（看了上游 sdkjs `word/Drawing/DrawingDocument.js`）：**
+      - 文字光标是叠在 canvas 上的单独小元素 `#id_target_cursor`，位置用 `style.left/top` 设：可以做成平滑滑行（风险低）。
+      - 正文字形画在 canvas 上，不能逐字做动画；但可以在刚打出的字的位置（光标移动前后之间）盖一层和纸面同色的薄层，100 ms 内淡出、轻微上浮，看起来就是“关键帧出字”；退格可以先取下要删的那块像素再淡出（中等）。
+      - 选区浮动条和“问 AI”：监听编辑器的选区变化、取选区位置，显示小工具条，“问 AI”把选中文字交给助手（中等）。
+      - Markdown 快转：编辑器本来就会把“- ”“1. ”变成列表，“# ”变标题要另加（中等）。
+      - 平滑拖选（选区画在编辑器的叠加 canvas 上，要拦它的绘制）、专注段落、打字机居中、表格平滑选框、演示翻页过渡：风险高，放最后；Ctrl+滚轮缩放编辑器本来就有。
+    - **状态：** 只查明原因、提出方案，等用户决定先做哪些；没改代码。第 84 条的改动也还没提交。
+
+86. **把第一批“写作手感”做进真实的文字编辑器（2026-12-05，Claude Code）：**
+    - **用户要求：** 第 85 条之后问“先把能做的第一批打字手感做进真实编辑器吗？”，用户答“可以”。第一批：光标滑动和柔和闪烁、关键帧出字（100 ms）、退格淡出（105 ms）、选区小工具条（B/I/U/H1/H2/问 AI）、段首 Markdown 变标题/引用。只做文字文档；要有设置开关、减弱动态效果时关掉、真实编辑器验证。
+    - **做法：**
+      - **编辑器里的脚本 `app/engine/writing_feel.js`（新文件，编进程序资源 `:/writing_feel.js`）：** 只在文字编辑器（不含 PDF）里装一次。正文是 canvas，所以都是叠在上面的小层，文档本身只经编辑器自己的操作改（能撤销）。
+        - 光标：给 `#id_target_cursor` 加类名，打字或点击后 400 ms 内移动时用 80 ms 过渡滑过去，跳得远（横 700、竖 300 像素以上）或旋转的文字不滑；闪烁从硬切换成 110/180 ms 淡入淡出。
+        - 出字：包住 `asc_enterText`、`asc_correctEnterText` 和输入法的开始/结束，记下光标打字前后的位置；编辑器画完这一帧后（包住 `WordControl.OnPaint`），从画布读出新字那一小块，盖一层纸面色，再把字的像素做成透明底的副本，100 ms 从小、低、模糊浮到清晰，220 ms 后两层都拿掉，和编辑器自己画的一模一样。纸面色取那块里最多的颜色，字和纸差别太小（深色页面也一样处理）就不做。
+        - 退格：按下 Backspace 时先取下光标左边约一个字宽的像素，删掉后在原处 105 ms 上浮淡出。
+        - 小工具条：编辑器自己吃掉了 mousedown/mouseup，只能听 pointerdown/pointerup。鼠标在正文里松开且有选中文字时，在选区上方（放不下就下方）弹出；加粗、斜体、下划线按当前格式显示按下状态，用 `put_TextPrBold/Italic/Underline` 切换，选区和焦点都不丢；H1/H2 对整段用 `SetParagraphStyle`（包在 `StartAction/FinalizeAction` 里，一步撤销；再按一次变回正文）。用 `put_Style` 的话只选了半段时会套成“标题字符样式”，第一次实测踩到。打字、滚动、点别处、窗口失焦都会收起；深色外观有深色样式。
+        - Markdown：段落原来是空的、光标在段尾，打出“#”“##”“###”“>”再打空格时，删掉这几个字符并套标题 1/2/3 或“引用”样式，作为一步，撤销一次就回到“## ”。
+        - `window.__openOfficeFeel.configure({typing, toolbar, markdown, reduced, dark})` 改开关，`state()` 给测试看计数和错误。
+      - **引擎（`office_engine.h`、`onlyoffice_engine_adapter*.cpp`）：** 新增 `WritingFeel{typing, toolbar, markdown, reducedMotion}`、`setWritingFeel()`、信号 `assistantRequested()`。文字文档每次就绪（含同窗口换文档）时在深浅色之后执行整份脚本加 `configure`，以后开关或深浅色变了只发 `configure`。脚本里的中文在读入时统一转成 `\uXXXX`（脚本要经过 std::string 和 CEF 字符串转换，非 ASCII 会坏）。“问 AI”发 `openoffice:feel` `{"action":"askAi"}`，宿主只认这一种，引擎日志记 `writing_feel_installed`、`writing_feel_ask_ai`。
+      - **窗口和设置（`main_window.cpp`、`ai_settings_dialog.cpp`、`mcp_server.cpp`）：** “常规与外观”新加“写作手感（文字文档）”三项开关，默认开，存 `ui/writingFeel/typing|toolbar|markdown`；减弱动态效果（含 Windows“显示动画”关掉）时打字动效和工具条弹出动画不放。“问 AI”让助手出来（藏起来了也拿回来）、展开、按选区换成润色/纠错/翻译这些操作，选区不变。MCP `test.state` 多了 `writingFeel`，`test.editor` 能用 `writingFeel` 像在设置里一样开关。
+    - **测试：** 全量编译 0 警告；CTest 全过：界面 60 项（新增：三个开关和减弱动态效果都传到编辑器、“问 AI”没文档时不动、有文档时把藏起来的助手拿回来并展开）、契约 24 项（新增：没有编辑器时开关无害、脚本确实编进了程序）、助手 57 项。
+    - **真实编辑器验证（离屏窗口、全新配置、内置模型，`build/assistant-live/dev-f86a`；脚本由程序自己注入，不是手动注入）：** 装好且 0 错误；打“中”45 ms 时盖层和浮现层都在、约 350 ms 后都拿掉；退格有淡出层；新段落打“## ”变标题 2，撤销一次回到“## ”；拖选后工具条出现在选区上方；点“问 AI”后窗口记下 `assistant.fromEditor`，助手展开并显示“已选中 12 字：en Office 兼容”和润色、纠错、精简、扩写、正式、翻译（截图 `build/assistant-live/feel86/window-askai-assistant.png`）；切深色后 `dark` 传到编辑器，工具条变深色（`toolbar-dark.png`）；三个开关关掉后不再有动效层、光标恢复原样、“# ”保留为文字、拖选不出工具条，再打开又恢复。手动注入阶段（第 85 条之后、接宿主之前）还看过逐帧冻结图：出字从淡、模糊到清晰，最后一帧和编辑器原样一致。
+    - **没做 / 没验证：** 没在可见窗口里亲眼看手感（会弹到用户屏幕上），请用户自己试；表格单元格、页眉页脚、缩放很大或旋转的文字里没专门试；减弱动态效果只在单元测试里验证传到了引擎，没在真实编辑器里开关；长文档里的性能没量（每次按键只读光标附近一小块像素）；快速连打时只给最后一个字做浮现（空格不算字，会把前一个的浮现取消）；表格、演示文稿没有手感（第一批只做文字）。第二批（平滑拖选、专注段落、打字机居中、表格平滑选框、演示翻页过渡）风险高，等用户决定。
+    - **改动文件：** 新增 `app/engine/writing_feel.js`；改 `CMakeLists.txt`（资源）、`app/engine/office_engine.h`、`app/engine/onlyoffice_engine_adapter.{h,cpp}`、`app/engine/onlyoffice_engine_adapter_native.cpp`、`app/ui/main_window.{h,cpp}`、`app/ui/ai_settings_dialog.{h,cpp}`、`app/ui/mcp_server.cpp`、`tests/native/native_ui_test.cpp`、`tests/native/engine_contract_test.cpp`；`README.md`、两份交接文档。开发用的验证步骤在 `build/wasm-source/tmp/f86_steps*.json`（用 `cdp_steps.mjs` 跑），文档脚本 `doc_86.py`。
+    - **状态：** 还没提交、没推送、没出新版本（第 84 条也一样）；等用户确认后一起提交。
 
 ## 附录 A：requirements.md 完整原文
 

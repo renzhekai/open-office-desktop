@@ -46,6 +46,7 @@ signals:
     void relocateRequested(); // 迁移到其他位置…: the main window closes and moves the program
     void reducedMotionChanged(bool reduced);
     void darkRequested(bool dark); // the 深色外观 switch
+    void writingFeelChanged();     // one of the 写作手感 switches (saved already)
 
 private:
     void rebuild();

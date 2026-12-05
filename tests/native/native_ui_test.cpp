@@ -29,6 +29,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPointer>
+#include <QPrinter>
 #include <QPushButton>
 #include <QEventLoop>
 #include <QNetworkAccessManager>
@@ -38,7 +39,9 @@
 #include <QStorageInfo>
 #include <QUuid>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QTimer>
+#include <QToolBar>
 #include <QWindow>
 #include <QtTest>
 
@@ -82,6 +85,9 @@ public:
     }
     void cancelSaveDestination() override { ++cancelDestinationCalls; }
     void setEditorAppearance(bool dark) override { appearance << dark; }
+    void setWritingFeel(const openoffice::WritingFeel& feel) override { writingFeels << feel; }
+    void askAssistant() { emit assistantRequested(); } // 问 AI on the editor's selection toolbar
+    QList<openoffice::WritingFeel> writingFeels;
     bool supportsEditorCommand(const QString& name) const noexcept override { return editorCommands.contains(name); }
     openoffice::EngineResult requestEditorCommand(quint64 id, const QString& name, const QJsonObject& arguments) override
     {
@@ -147,6 +153,36 @@ public:
     void changeModified(bool value) { modified = value; emit modifiedChanged(value); }
     void changeCapabilities(openoffice::EngineCapabilities value) { currentCapabilities = value; emit capabilitiesChanged(); }
     void askDestination(const QString& suggested) { emit saveDestinationRequested(suggested, openoffice::DocumentKind::Text); }
+    // The editor's other requests: files to insert, an export, a print, a slideshow, a link.
+    bool supportsEditorAction(openoffice::EditorAction) const noexcept override { return editorActions; }
+    bool triggerEditorAction(openoffice::EditorAction action) override
+    {
+        triggeredActions << action;
+        return acceptRequests;
+    }
+    void answerOpenFiles(const QStringList& paths) override { openFilesAnswers << paths; }
+    void answerExportDestination(const QString& path) override { exportAnswers << path; }
+    void answerPrint(bool accepted) override { printAnswers << accepted; }
+    void stopSlideshow() override { ++stopSlideshowCalls; }
+    void askOpenFiles(const QString& filter, bool multiple) { emit openFilesRequested(filter, multiple); }
+    void askExport(const QString& suggested, const QString& format) { emit exportDestinationRequested(suggested, format); }
+    void finishExport(bool ok, const QString& path, const QString& message)
+    {
+        emit exportFinished({ok, ok ? QStringLiteral("exported") : QStringLiteral("export_failed"), message}, path);
+    }
+    void askPrint(QPrinter* printer, int pages, int current, bool systemDialog = false)
+    {
+        emit printRequested(printer, pages, current, systemDialog);
+    }
+    void finishPrint(bool ok, const QString& code, const QString& message) { emit printFinished({ok, code, message}); }
+    void changeSlideshow(bool active) { emit slideshowChanged(active); }
+    void clickLink(const QString& url) { emit linkActivated(url); }
+    bool editorActions = true;
+    QList<openoffice::EditorAction> triggeredActions;
+    QList<QStringList> openFilesAnswers;
+    QStringList exportAnswers;
+    QList<bool> printAnswers;
+    int stopSlideshowCalls = 0;
     openoffice::EngineCapabilities currentCapabilities{true, true, true, true, true, true};
     bool textOnlyCreation = false;
     QStringList editorCommands{QStringLiteral("text.insert"), QStringLiteral("selection.getText"),
@@ -1022,6 +1058,240 @@ private slots:
         QCOMPARE(stack->currentWidget()->objectName(), QStringLiteral("editorHostPage"));
     }
 
+    void editorRequestsAreAnsweredAndNeverLeftWaiting()
+    {
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        const auto feedback = [&window] {
+            return window.findChild<QLabel*>(QStringLiteral("editorActivityStatusLabel"))->text();
+        };
+        // No document yet: nothing to print or export, and a request is still answered.
+        QVERIFY(!action(window, "printAction")->isEnabled());
+        QVERIFY(!action(window, "exportPdfAction")->isEnabled());
+        engine.askOpenFiles(QStringLiteral("image"), true);
+        QTRY_COMPARE(engine.openFilesAnswers.size(), 1);
+        QVERIFY(engine.openFilesAnswers.last().isEmpty());
+
+        openFixture(window, engine, "text-table.docx");
+        QVERIFY(action(window, "printAction")->isEnabled());
+        QVERIFY(action(window, "exportPdfAction")->isEnabled());
+        QCOMPARE(action(window, "printAction")->shortcut(), QKeySequence(QKeySequence::Print));
+        engine.editorActions = false; // a document the editor only shows
+        engine.changeCapabilities(engine.currentCapabilities);
+        QTRY_VERIFY(!action(window, "printAction")->isEnabled());
+        engine.editorActions = true;
+        engine.changeCapabilities(engine.currentCapabilities);
+        QTRY_VERIFY(action(window, "printAction")->isEnabled());
+
+        // 插入图片: the chosen files go back; cancelling answers an empty list.
+        QString askedFilter;
+        bool askedMultiple = false;
+        QStringList chosen{QStringLiteral("C:/pictures/a.png"), QStringLiteral("C:/pictures/b.jpg")};
+        window.setOpenFilesChooser([&](const QString& filter, bool multiple) {
+            askedFilter = filter;
+            askedMultiple = multiple;
+            return chosen;
+        });
+        engine.askOpenFiles(QStringLiteral("image"), true);
+        QTRY_COMPARE(engine.openFilesAnswers.size(), 2);
+        QCOMPARE(engine.openFilesAnswers.last(), chosen);
+        QCOMPARE(askedFilter, QStringLiteral("image"));
+        QVERIFY(askedMultiple);
+        chosen.clear();
+        engine.askOpenFiles(QStringLiteral("image"), false);
+        QTRY_COMPARE(engine.openFilesAnswers.size(), 3);
+        QVERIFY(engine.openFilesAnswers.last().isEmpty());
+
+        // The window's menu items go to the editor, which asks back.
+        action(window, "printAction")->trigger();
+        action(window, "exportPdfAction")->trigger();
+        QCOMPARE(engine.triggeredActions, (QList<openoffice::EditorAction>{openoffice::EditorAction::Print,
+                                                                            openoffice::EditorAction::ExportPdf}));
+
+        // 导出为 PDF: the place goes back, and the outcome is shown once the engine confirms it.
+        QString exportTo = QStringLiteral("C:/out/a.pdf");
+        QString suggested;
+        QString format;
+        window.setExportDestinationChooser([&](const QString& path, const QString& type) {
+            suggested = path;
+            format = type;
+            return exportTo;
+        });
+        engine.askExport(QStringLiteral("C:/docs/a.pdf"), QStringLiteral("pdf"));
+        QTRY_COMPARE(engine.exportAnswers.size(), 1);
+        QCOMPARE(engine.exportAnswers.last(), exportTo);
+        QCOMPARE(suggested, QStringLiteral("C:/docs/a.pdf"));
+        QCOMPARE(format, QStringLiteral("pdf"));
+        engine.finishExport(true, exportTo, QStringLiteral("ok"));
+        QTRY_VERIFY(feedback().startsWith(QStringLiteral("已导出")));
+        engine.finishExport(false, exportTo, QStringLiteral("文件没有写出来。"));
+        QTRY_COMPARE(feedback(), QStringLiteral("导出失败：文件没有写出来。"));
+        exportTo.clear();
+        engine.askExport(QStringLiteral("C:/docs/a.pdf"), QStringLiteral("pdf"));
+        QTRY_COMPARE(engine.exportAnswers.size(), 2);
+        QVERIFY(engine.exportAnswers.last().isEmpty());
+        QCOMPARE(feedback(), QStringLiteral("已取消导出。"));
+
+        // 打印: the editor's pages come back with a printer to set up; cancelling still answers.
+        QPrinter printer;
+        printer.setOutputFormat(QPrinter::PdfFormat);
+        QPrinter* setUp = nullptr;
+        int pages = 0;
+        int current = 0;
+        bool accept = true;
+        window.setPrintSetup([&](QPrinter* given, int pageCount, int currentPage) {
+            setUp = given;
+            pages = pageCount;
+            current = currentPage;
+            return accept;
+        });
+        engine.askPrint(&printer, 7, 3);
+        QTRY_COMPARE(engine.printAnswers, QList<bool>{true});
+        QCOMPARE(setUp, &printer);
+        QCOMPARE(pages, 7);
+        QCOMPARE(current, 3);
+        engine.finishPrint(true, QStringLiteral("printed"), QStringLiteral("已打印 7 页。"));
+        QTRY_COMPARE(feedback(), QStringLiteral("已打印 7 页。"));
+        accept = false;
+        engine.askPrint(&printer, 7, 3);
+        QTRY_COMPARE(engine.printAnswers.size(), 2);
+        QVERIFY(!engine.printAnswers.last());
+        engine.finishPrint(false, QStringLiteral("print_cancelled"), QStringLiteral("已取消打印。"));
+        QTRY_COMPARE(feedback(), QStringLiteral("已取消打印。"));
+        // Without the test seam: the choices made in the print panel are final (no second dialog).
+        window.setPrintSetup({});
+        engine.askPrint(&printer, 7, 3, false);
+        QTRY_COMPARE(engine.printAnswers.size(), 3);
+        QVERIFY(engine.printAnswers.last());
+
+        // Every request and how it ended is kept for the test tools.
+        const QJsonArray log = window.editorRequestLog();
+        QVERIFY(log.size() >= 10);
+        QCOMPARE(log.last().toObject().value(QStringLiteral("event")).toString(), QStringLiteral("print.setup"));
+        QVERIFY(!log.last().toObject().value(QStringLiteral("systemDialog")).toBool());
+    }
+
+    void slideshowShowsOnlyTheSlidesAndLinksAreChecked()
+    {
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        window.show();
+        openFixture(window, engine, "text-shape.pptx");
+        auto* topBar = window.findChild<QToolBar*>(QStringLiteral("mainToolBar"));
+        auto* sidebar = window.findChild<QWidget*>(QStringLiteral("sidebar"));
+        QVERIFY(topBar && sidebar);
+        QVERIFY(topBar->isVisible() && sidebar->isVisible() && window.statusBar()->isVisible());
+
+        engine.changeSlideshow(true);
+        QTRY_VERIFY(window.slideshowActive());
+        QVERIFY(window.isFullScreen());
+        QVERIFY(!topBar->isVisible() && !sidebar->isVisible() && !window.statusBar()->isVisible());
+        engine.changeSlideshow(false);
+        QTRY_VERIFY(!window.slideshowActive());
+        QVERIFY(!window.isFullScreen());
+        QVERIFY(topBar->isVisible() && sidebar->isVisible() && window.statusBar()->isVisible());
+        // Leaving full screen another way ends the slideshow in the editor too.
+        engine.changeSlideshow(true);
+        QTRY_VERIFY(window.isFullScreen());
+        window.showNormal();
+        QTRY_VERIFY(!window.slideshowActive());
+        QCOMPARE(engine.stopSlideshowCalls, 1);
+        QVERIFY(topBar->isVisible());
+        window.endSlideshow(); // nothing running: nothing to stop
+        QCOMPARE(engine.stopSlideshowCalls, 1);
+
+        // Links: web and mail open; a file on this computer asks first; programs and the rest are refused.
+        using openoffice::LinkDecision;
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const QString document = folder.filePath(QStringLiteral("说明.docx"));
+        const QString program = folder.filePath(QStringLiteral("setup.exe"));
+        for (const QString& path : {document, program}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("x");
+        }
+        QCOMPARE(openoffice::linkDecision(QUrl(QStringLiteral("https://example.com/a?b=1"))), LinkDecision::Open);
+        QCOMPARE(openoffice::linkDecision(QUrl(QStringLiteral("mailto:someone@example.com"))), LinkDecision::Open);
+        QCOMPARE(openoffice::linkDecision(QUrl(QStringLiteral("http://"))), LinkDecision::Refuse);
+        QCOMPARE(openoffice::linkDecision(QUrl::fromLocalFile(document)), LinkDecision::Ask);
+        QCOMPARE(openoffice::linkDecision(QUrl::fromLocalFile(program)), LinkDecision::Refuse);
+        QCOMPARE(openoffice::linkDecision(QUrl::fromLocalFile(folder.filePath(QStringLiteral("没有.docx")))), LinkDecision::Refuse);
+        QCOMPARE(openoffice::linkDecision(QUrl(QStringLiteral("file://server/share/a.docx"))), LinkDecision::Refuse);
+        QCOMPARE(openoffice::linkDecision(QUrl(QStringLiteral("file:////server/share/a.docx"))), LinkDecision::Refuse);
+        QCOMPARE(openoffice::linkDecision(QUrl::fromLocalFile(folder.path())), LinkDecision::Ask);
+        for (const char* risky : {"setup.msix", "app.appinstaller", "fix.diagcab", "disk.iso", "dark.theme", "addin.xll",
+                                  "macro.docm", "run.lnk"}) {
+            const QString path = folder.filePath(QString::fromLatin1(risky));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("x");
+            file.close();
+            QVERIFY2(openoffice::linkDecision(QUrl::fromLocalFile(path)) == LinkDecision::Refuse, risky);
+        }
+        QCOMPARE(openoffice::linkDecision(QUrl(QStringLiteral("javascript:alert(1)"))), LinkDecision::Refuse);
+        QCOMPARE(openoffice::linkDecision(QUrl(QStringLiteral("ms-settings:privacy"))), LinkDecision::Refuse);
+        QCOMPARE(openoffice::linkDecision(QUrl(QStringLiteral("docs/a.docx"))), LinkDecision::Refuse);
+
+        QList<QPair<QUrl, bool>> opened;
+        window.setLinkOpener([&opened](const QUrl& url, bool askFirst) { opened.append({url, askFirst}); });
+        engine.clickLink(QStringLiteral("https://example.com/a"));
+        QTRY_COMPARE(opened.size(), 1);
+        QVERIFY(!opened.last().second);
+        engine.clickLink(QStringLiteral("https://example.com/b")); // the same burst: dropped
+        QTest::qWait(600);
+        QCOMPARE(opened.size(), 1);
+        engine.clickLink(QUrl::fromLocalFile(document).toString());
+        QTRY_COMPARE(opened.size(), 2);
+        QVERIFY(opened.last().second);
+        QTest::qWait(600);
+        engine.clickLink(QUrl::fromLocalFile(program).toString());
+        QTRY_VERIFY(window.findChild<QLabel*>(QStringLiteral("editorActivityStatusLabel"))->text().startsWith(QStringLiteral("没有打开这个链接")));
+        QCOMPARE(opened.size(), 2);
+    }
+
+    void mcpEditorToolAnswersTheEditorsQuestions()
+    {
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        openFixture(window, engine, "text-table.docx");
+        openoffice::McpServer server(&window, true);
+        QString error;
+        QVERIFY2(server.listen(0, &error), qPrintable(error));
+        QTemporaryDir folder;
+        const QString pdf = folder.filePath(QStringLiteral("导出.pdf"));
+        const QString picture = folder.filePath(QStringLiteral("a.png"));
+        const QJsonObject set = mcpCall(server, 1, QStringLiteral("test.editor"),
+                                        {{QStringLiteral("exportTo"), pdf},
+                                         {QStringLiteral("insertFiles"), QJsonArray{picture}},
+                                         {QStringLiteral("printTo"), folder.filePath(QStringLiteral("打印.pdf"))},
+                                         {QStringLiteral("printPages"), QStringLiteral("2-3")},
+                                         {QStringLiteral("captureLinks"), true},
+                                         {QStringLiteral("action"), QStringLiteral("exportPdf")}})
+                                    .value(QStringLiteral("structuredContent")).toObject();
+        QVERIFY2(set.contains(QStringLiteral("editorRequests")), QJsonDocument(set).toJson().constData());
+        QCOMPARE(engine.triggeredActions, QList<openoffice::EditorAction>{openoffice::EditorAction::ExportPdf});
+        engine.askExport(QStringLiteral("a.pdf"), QStringLiteral("pdf"));
+        QTRY_COMPARE(engine.exportAnswers, QStringList{QFileInfo(pdf).absoluteFilePath()});
+        engine.askOpenFiles(QStringLiteral("image"), true);
+        QTRY_COMPARE(engine.openFilesAnswers.size(), 1);
+        QCOMPARE(engine.openFilesAnswers.last(), QStringList{QFileInfo(picture).absoluteFilePath()});
+        QPrinter printer;
+        engine.askPrint(&printer, 5, 1);
+        QTRY_COMPARE(engine.printAnswers, QList<bool>{true});
+        QCOMPARE(printer.outputFormat(), QPrinter::PdfFormat);
+        QCOMPARE(printer.printRange(), QPrinter::PageRange);
+        QCOMPARE(printer.pageRanges().firstPage(), 2);
+        QCOMPARE(printer.pageRanges().lastPage(), 3);
+
+        const QJsonObject reset = mcpCall(server, 2, QStringLiteral("test.editor"), {{QStringLiteral("reset"), true}})
+                                      .value(QStringLiteral("structuredContent")).toObject();
+        QVERIFY(!reset.value(QStringLiteral("slideshow")).toBool());
+        QCOMPARE(mcpCall(server, 3, QStringLiteral("test.editor"), {{QStringLiteral("action"), QStringLiteral("format")}})
+                     .value(QStringLiteral("structuredContent")).toObject().value(QStringLiteral("code")).toString(),
+                 QStringLiteral("invalid_action"));
+    }
+
     void continuousCornersStayInsideTheirRect()
     {
         const QRectF box(10, 20, 220, 96);
@@ -1107,6 +1377,70 @@ private slots:
             QCOMPARE(openoffice::art::prefersReducedMotion(), reduced);
         }
         openoffice::aiSettings().remove(QStringLiteral("ui/reducedMotion"));
+    }
+
+    void writingFeelSwitchesReachTheEditorAndAskAiOpensTheAssistant()
+    {
+        ScopedEnvironment env("OPEN_OFFICE_REDUCED_MOTION", "0");
+        openoffice::aiSettings().remove(QStringLiteral("ui/writingFeel"));
+        openoffice::aiSettings().remove(QStringLiteral("ui/reducedMotion"));
+        openoffice::art::setReducedMotionPreference(false);
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        // On by default, and the editor has the switches before any document opens.
+        QVERIFY(!engine.writingFeels.isEmpty());
+        QVERIFY(engine.writingFeels.last().typing && engine.writingFeels.last().toolbar
+                && engine.writingFeels.last().markdown && !engine.writingFeels.last().reducedMotion);
+
+        openoffice::AiSettingsDialog* dialog = window.openAiSettings();
+        const struct {
+            const char* name;
+            const char* key;
+            bool openoffice::WritingFeel::*field;
+        } switches[] = {{"settingsWritingTyping", "ui/writingFeel/typing", &openoffice::WritingFeel::typing},
+                        {"settingsWritingToolbar", "ui/writingFeel/toolbar", &openoffice::WritingFeel::toolbar},
+                        {"settingsWritingMarkdown", "ui/writingFeel/markdown", &openoffice::WritingFeel::markdown}};
+        for (const auto& item : switches) {
+            auto* box = dialog->findChild<QCheckBox*>(QLatin1String(item.name));
+            QVERIFY2(box, item.name);
+            QVERIFY(box->isChecked());
+            box->setChecked(false);
+            QCOMPARE(openoffice::aiSettings().value(QLatin1String(item.key)).toBool(), false);
+            QCOMPARE(engine.writingFeels.last().*item.field, false);
+            QCOMPARE(window.writingFeel().*item.field, false);
+            box->setChecked(true);
+            QCOMPARE(engine.writingFeels.last().*item.field, true);
+        }
+        // Reduced motion turns the editor's motion off too.
+        auto* reduced = dialog->findChild<QCheckBox*>(QStringLiteral("settingsReducedMotion"));
+        QVERIFY(reduced);
+        reduced->setChecked(true);
+        QVERIFY(engine.writingFeels.last().reducedMotion);
+        reduced->setChecked(false);
+        QVERIFY(!engine.writingFeels.last().reducedMotion);
+        dialog->close();
+        openoffice::aiSettings().remove(QStringLiteral("ui/writingFeel"));
+        openoffice::aiSettings().remove(QStringLiteral("ui/reducedMotion"));
+
+        // 问 AI: nothing to open without a document; with one the assistant comes back and opens.
+        auto* ball = window.findChild<openoffice::AssistantBall*>(QStringLiteral("assistantBall"));
+        QVERIFY(ball);
+        window.show();
+        engine.askAssistant();
+        QTest::qWait(30);
+        QVERIFY(!ball->isVisible());
+        openFixture(window, engine, "text-table.docx");
+        QTRY_VERIFY(ball->isVisible());
+        action(window, "assistantAction")->trigger(); // the person hid the ball
+        QTRY_VERIFY(!ball->isVisible());
+        engine.askAssistant();
+        QTRY_VERIFY(ball->isVisible());
+        QTRY_VERIFY(ball->expanded());
+        QVERIFY(action(window, "assistantAction")->isChecked());
+        const QJsonArray log = window.editorRequestLog();
+        QVERIFY(std::any_of(log.begin(), log.end(), [](const QJsonValue& entry) {
+            return entry.toObject().value(QStringLiteral("event")).toString() == QStringLiteral("assistant.fromEditor");
+        }));
     }
 
     void createCardHoverFollowsMouseMovesWithoutEnter()

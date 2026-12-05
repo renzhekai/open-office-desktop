@@ -7,9 +7,12 @@
 #include "ui/relocation.h"
 
 #include <QPointer>
+#include <QElapsedTimer>
 #include <QHash>
+#include <QJsonArray>
 #include <QMainWindow>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
@@ -26,6 +29,8 @@ class QTimer;
 class QToolBar;
 class QToolButton;
 class QAbstractButton;
+class QPrinter;
+class QUrl;
 class QVBoxLayout;
 
 namespace openoffice {
@@ -36,8 +41,16 @@ class AiSettingsDialog;
 class LocalAssistant;
 class OfficeEngine;
 enum class DocumentKind;
+enum class EditorAction;
 enum class EngineOperation;
 struct EngineResult;
+struct WritingFeel;
+
+// Links clicked in a document: web and mail links open; a document, picture or
+// folder on this computer opens only after asking; anything else is refused
+// (programs, scripts, installers, network shares, other schemes).
+enum class LinkDecision { Open, Ask, Refuse };
+LinkDecision linkDecision(const QUrl& url);
 
 class MainWindow final : public QMainWindow {
 public:
@@ -52,6 +65,32 @@ public:
     // empty string for cancel.
     using SaveDestinationChooser = std::function<QString(const QString& suggestedPath, DocumentKind kind)>;
     void setSaveDestinationChooser(SaveDestinationChooser chooser) { m_saveDestinationChooser = std::move(chooser); }
+    // Test seams for what the editor asks the window (no system dialog opens): files
+    // to insert (an empty list cancels), an export destination (empty cancels), the
+    // printer set-up (false cancels), and a link that may be opened (in place of the
+    // question for a local file and of opening it; askFirst: a local file).
+    using OpenFilesChooser = std::function<QStringList(const QString& filter, bool multiple)>;
+    void setOpenFilesChooser(OpenFilesChooser chooser) { m_openFilesChooser = std::move(chooser); }
+    using ExportDestinationChooser = std::function<QString(const QString& suggestedPath, const QString& format)>;
+    void setExportDestinationChooser(ExportDestinationChooser chooser) { m_exportDestinationChooser = std::move(chooser); }
+    using PrintSetup = std::function<bool(QPrinter* printer, int pageCount, int currentPage)>;
+    void setPrintSetup(PrintSetup setup) { m_printSetup = std::move(setup); }
+    using LinkOpener = std::function<void(const QUrl& url, bool askFirst)>;
+    void setLinkOpener(LinkOpener opener) { m_linkOpener = std::move(opener); }
+    // Development: a test window placed off the screens stays there in a slideshow
+    // (only the window's own bars hide) instead of going full screen on a monitor.
+    void setSlideshowKeepsWindowPlace(bool keep) { m_slideshowKeepsPlace = keep; }
+    bool slideshowActive() const { return m_slideshow; }
+    // Ends the editor's slideshow from the window (it left full screen another way).
+    void endSlideshow();
+    // What the editor asked and how it ended (insert files, export, print, slideshow,
+    // links), newest last, for the MCP test tools. Paths and links stay in memory only.
+    QJsonArray editorRequestLog() const { return m_editorRequestLog; }
+    // The 写作手感 switches of 常规与外观 (each on unless turned off) and reduced
+    // motion, as the editor gets them; applyWritingFeel reads them again and passes
+    // them on (the settings switches and the MCP test tool call it).
+    WritingFeel writingFeel() const;
+    void applyWritingFeel();
     // Assistant interface: runs one schema-checked command (from the panel, or
     // later a model/MCP client). The outcome is shown in the panel and logged.
     void runAssistantCommand(const AssistantCommand& command);
@@ -108,6 +147,18 @@ private:
     void saveDocument();
     void saveDocumentAs();
     void answerSaveDestination(const QString& suggestedPath, DocumentKind kind);
+    // The editor's other requests (插入图片, 导出, 打印, 放映, 链接) and the window's own
+    // 打印 / 导出为 PDF menu items.
+    void runEditorAction(EditorAction action);
+    void answerOpenFiles(const QString& filter, bool multiple);
+    void answerExportDestination(const QString& suggestedPath, const QString& format);
+    void handleExportFinished(const EngineResult& result, const QString& path);
+    void answerPrint(QPrinter* printer, int pageCount, int currentPage, bool systemDialog);
+    void handlePrintFinished(const EngineResult& result);
+    void setSlideshow(bool active);
+    void openLink(const QString& text);
+    void logEditorRequest(QJsonObject entry);
+    void openAssistantFromEditor(); // 问 AI on the editor's selection toolbar
     QString chooseSaveDestination(const QString& suggestedPath, DocumentKind kind, const QString& caption);
     bool attachEditorView();
     bool prepareReplacement(const std::function<void()>& retry, bool& discardChanges);
@@ -193,6 +244,8 @@ private:
     QAction* m_openDocumentAction = nullptr;
     QAction* m_saveDocumentAction = nullptr;
     QAction* m_saveAsAction = nullptr;
+    QAction* m_printAction = nullptr;
+    QAction* m_exportPdfAction = nullptr;
     QAction* m_editorPageAction = nullptr;
     QAction* m_assistantAction = nullptr;
     AssistantBall* m_assistantBall = nullptr;
@@ -287,6 +340,16 @@ private:
     DocumentKind m_openedKind;
     QJsonObject m_sheetRead; // the sheet as last read for the model (to check the columns it chooses)
     SaveDestinationChooser m_saveDestinationChooser;
+    OpenFilesChooser m_openFilesChooser;
+    ExportDestinationChooser m_exportDestinationChooser;
+    PrintSetup m_printSetup;
+    LinkOpener m_linkOpener;
+    QString m_lastInsertFolder; // where the last inserted picture came from
+    QJsonArray m_editorRequestLog;
+    QElapsedTimer m_lastLink;   // links opened in a burst (a macro) are dropped
+    bool m_slideshow = false;
+    bool m_slideshowKeepsPlace = false;
+    bool m_slideshowWasMaximized = false;
     FolderChooser m_relocationFolderChooser;
     RelocationPlan m_relocation; // set once the person confirmed; cleared if closing fails
     void dropRelocation();

@@ -10,7 +10,7 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets PrintSupport)
 
 option(OPEN_OFFICE_WITH_ONLYOFFICE "Build the real ONLYOFFICE native adapter" OFF)
 set(ONLYOFFICE_SOURCE_ROOT "${CMAKE_SOURCE_DIR}/upstream/DesktopEditors" CACHE PATH "Pinned upstream source")
@@ -59,7 +59,10 @@ add_library(office_engine STATIC
     app/engine/onlyoffice_engine_adapter.h
     ${office_adapter_source})
 target_include_directories(office_engine PUBLIC app)
-target_link_libraries(office_engine PUBLIC Qt6::Widgets)
+# PrintSupport: the editor prints through a QPrinter the window sets up (printRequested).
+target_link_libraries(office_engine PUBLIC Qt6::Widgets Qt6::PrintSupport)
+# 创作手感 of the text editor: run inside the editor page (setWritingFeel).
+qt_add_resources(office_engine "writing_feel" PREFIX "/" BASE "app/engine" FILES app/engine/writing_feel.js)
 if(OPEN_OFFICE_WITH_ONLYOFFICE)
     target_compile_definitions(office_engine PUBLIC OPEN_OFFICE_WITH_ONLYOFFICE=1)
     target_compile_definitions(office_engine PRIVATE WIN32 WIN64 NOMINMAX)

@@ -212,6 +212,55 @@ private slots:
         QVERIFY(classifyDocument(QString()) == DocumentKind::Unknown);
     }
 
+    void unavailableEngineOffersNoEditorActions()
+    {
+        OnlyOfficeEngineAdapter engine;
+        QVERIFY(!engine.supportsEditorAction(EditorAction::Print));
+        QVERIFY(!engine.supportsEditorAction(EditorAction::ExportPdf));
+        QVERIFY(!engine.triggerEditorAction(EditorAction::Print));
+        QSignalSpy exports(&engine, &OfficeEngine::exportFinished);
+        QSignalSpy prints(&engine, &OfficeEngine::printFinished);
+        engine.answerOpenFiles({QStringLiteral("C:/a.png")});
+        engine.answerExportDestination(QStringLiteral("C:/a.pdf"));
+        engine.answerPrint(true);
+        engine.stopSlideshow();
+        QCOMPARE(exports.count(), 0);
+        QCOMPARE(prints.count(), 0);
+    }
+
+    void writingFeelIsHarmlessWithoutAnEditor()
+    {
+        OnlyOfficeEngineAdapter engine;
+        QSignalSpy assistant(&engine, &OfficeEngine::assistantRequested);
+        WritingFeel feel;
+        QVERIFY(feel.typing && feel.toolbar && feel.markdown && !feel.reducedMotion);
+        engine.setWritingFeel(feel);
+        feel.typing = false;
+        feel.reducedMotion = true;
+        QVERIFY(feel != WritingFeel{});
+        engine.setWritingFeel(feel);
+        QCOMPARE(assistant.count(), 0);
+        // The script the text editor runs is built into the program.
+        QFile script(QStringLiteral(":/writing_feel.js"));
+        QVERIFY(script.open(QIODevice::ReadOnly));
+        const QByteArray body = script.readAll();
+        QVERIFY(body.contains("window.__openOfficeFeel") && body.contains("configure"));
+        QVERIFY(body.contains("openoffice:feel"));
+    }
+
+    void printPageRangesAreReadLikeTheEditorWritesThem()
+    {
+        using Ranges = QList<QPair<int, int>>;
+        QCOMPARE(parsePageRanges(QStringLiteral("1-3, 5"), 9), (Ranges{{1, 3}, {5, 5}}));
+        QCOMPARE(parsePageRanges(QStringLiteral(" 4 - 2 "), 9), (Ranges{{2, 4}}));
+        QCOMPARE(parsePageRanges(QStringLiteral("7-20"), 9), (Ranges{{7, 9}}));   // clipped to the document
+        QCOMPARE(parsePageRanges(QStringLiteral("0-2"), 9), (Ranges{{1, 2}}));
+        QCOMPARE(parsePageRanges(QStringLiteral("12"), 9), Ranges{});             // past the end
+        QCOMPARE(parsePageRanges(QStringLiteral("1,a"), 9), Ranges{});            // anything unreadable: nothing
+        QCOMPARE(parsePageRanges(QStringLiteral("1-2-3"), 9), Ranges{});
+        QCOMPARE(parsePageRanges(QString(), 9), Ranges{});
+    }
+
 private:
     static void writeFixture(const QString& path, const QByteArray& contents)
     {

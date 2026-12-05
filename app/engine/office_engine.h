@@ -1,9 +1,13 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QList>
 #include <QMetaType>
 #include <QObject>
+#include <QPair>
+#include <QPrinter>
 #include <QString>
+#include <QStringList>
 
 class QWidget;
 
@@ -24,6 +28,12 @@ enum class EngineOperation {
     Close
 };
 
+// Features of the embedded editor the window also offers from its own menu.
+enum class EditorAction {
+    Print,     // the editor's print panel; the print itself comes back as printRequested
+    ExportPdf  // a PDF copy; its destination comes back as exportDestinationRequested
+};
+
 struct EngineCapabilities {
     bool available = false;
     bool open = false;
@@ -34,6 +44,24 @@ struct EngineCapabilities {
     // new document that has no path yet.
     bool saveAs = false;
 };
+
+// 创作手感 of the text editor. typing: new characters emerge, deleted ones fade and
+// the caret glides; toolbar: a small bar over selected text (bold, italic,
+// underline, headings, 问 AI); markdown: "# ", "## ", "### " and "> " typed at the
+// start of an empty paragraph turn it into a heading or quote (one undo step).
+// reducedMotion turns the motion off whatever typing says.
+struct WritingFeel {
+    bool typing = true;
+    bool toolbar = true;
+    bool markdown = true;
+    bool reducedMotion = false;
+};
+inline bool operator==(const WritingFeel& a, const WritingFeel& b)
+{
+    return a.typing == b.typing && a.toolbar == b.toolbar && a.markdown == b.markdown
+        && a.reducedMotion == b.reducedMotion;
+}
+inline bool operator!=(const WritingFeel& a, const WritingFeel& b) { return !(a == b); }
 
 struct EngineResult {
     // For request* return values, ok means accepted for asynchronous execution,
@@ -49,6 +77,9 @@ DocumentKind classifyDocument(const QString& path);
 // Classifies a file name by extension only; the file need not exist (for
 // example a save destination chosen by the user).
 DocumentKind classifyFileName(const QString& path);
+// Page ranges such as "1-3, 5" (1-based, inclusive), clipped to pageCount. Empty when
+// the text names no page inside the document or is malformed.
+QList<QPair<int, int>> parsePageRanges(const QString& text, int pageCount);
 
 // A session owned by the application, not a launcher for another office app.
 // An implementation must advertise only operations it can actually perform.
@@ -92,6 +123,9 @@ public:
     // (its interface theme and, when dark, a dimmed document page). Display
     // only: the document file is never changed. Engines without one ignore it.
     virtual void setEditorAppearance(bool dark) { Q_UNUSED(dark); }
+    // Applies to every text document loaded now or later. Engines without an
+    // embedded text editor ignore it.
+    virtual void setWritingFeel(const WritingFeel& feel) { Q_UNUSED(feel); }
     // Editor-level commands of the assistant interface (assistant_commands.h),
     // e.g. text.insert. The caller validates arguments first. The same
     // accepted/completed contract applies, but completion is reported by
@@ -108,6 +142,28 @@ public:
     // editor host are destroyed. The same accepted/completed contract applies;
     // Close completions need not identify a document path or kind.
     virtual EngineResult requestClose(quint64 requestId, bool discardChanges);
+
+    // The window's own 打印 and 导出为 PDF menu items. The editor then asks through
+    // printRequested / exportDestinationRequested, as when its own menu is used.
+    virtual bool supportsEditorAction(EditorAction action) const noexcept
+    {
+        Q_UNUSED(action);
+        return false;
+    }
+    virtual bool triggerEditorAction(EditorAction action)
+    {
+        Q_UNUSED(action);
+        return false;
+    }
+    // Answer openFilesRequested with the chosen files; an empty list cancels.
+    virtual void answerOpenFiles(const QStringList& paths) { Q_UNUSED(paths); }
+    // Answer exportDestinationRequested with the chosen file; an empty path cancels.
+    virtual void answerExportDestination(const QString& path) { Q_UNUSED(path); }
+    // Answer printRequested once its printer is set up (printer, pages, copies);
+    // false cancels.
+    virtual void answerPrint(bool accepted) { Q_UNUSED(accepted); }
+    // Ends the editor's slideshow when the window leaves full screen some other way.
+    virtual void stopSlideshow() {}
 
     // Returns an actual embedded editor, owned by parent, or nullptr when no
     // editor is available. An unavailable engine must not return a mock editor.
@@ -132,6 +188,31 @@ signals:
     void saveDestinationRequested(QString suggestedPath, openoffice::DocumentKind kind);
     // value carries the command's result (for example selected text) on success.
     void editorCommandFinished(quint64 requestId, openoffice::EngineResult result, QJsonObject value);
+    // The editor asks for files to insert, for example pictures (插入图片). filter is
+    // "image" or "images" for pictures, "any" or empty for any file (upstream names).
+    // The editor waits until the UI answers with answerOpenFiles.
+    void openFilesRequested(QString filter, bool multiple);
+    // The editor asks where to export a copy in another format (导出为 PDF): format is
+    // the extension, e.g. "pdf". The current document keeps its own path. The editor
+    // waits until the UI answers with answerExportDestination; exportFinished follows
+    // an accepted destination.
+    void exportDestinationRequested(QString suggestedPath, QString format);
+    void exportFinished(openoffice::EngineResult result, QString path);
+    // The editor has pageCount pages ready to print; currentPage is 1-based, 0 when
+    // unknown. The printer belongs to the engine, is set up from the editor's print
+    // panel (printer, range, copies, paper, sides) and stays valid until answerPrint.
+    // systemDialog: the person asked for the system print dialog in that panel (or no
+    // printer is usable without it); otherwise the panel's choice is final.
+    // printFinished follows the answer.
+    void printRequested(QPrinter* printer, int pageCount, int currentPage, bool systemDialog);
+    void printFinished(openoffice::EngineResult result);
+    // The editor's slideshow started or ended: the window shows only the editor, full screen.
+    void slideshowChanged(bool active);
+    // The user opened a link in the document. The window decides whether to open it.
+    void linkActivated(QString url);
+    // The person asked for the assistant from inside the editor (问 AI on the
+    // selection toolbar). The selection stays as it was.
+    void assistantRequested();
 };
 
 } // namespace openoffice
@@ -139,3 +220,4 @@ signals:
 Q_DECLARE_METATYPE(openoffice::DocumentKind)
 Q_DECLARE_METATYPE(openoffice::EngineOperation)
 Q_DECLARE_METATYPE(openoffice::EngineResult)
+Q_DECLARE_METATYPE(openoffice::EditorAction)

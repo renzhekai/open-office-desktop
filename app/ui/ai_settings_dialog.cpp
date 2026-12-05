@@ -2,6 +2,7 @@
 
 #include "assistant/engine_client.h"
 #include "assistant/local_assistant.h"
+#include "assistant/model_catalog.h"
 #include "assistant/style_profile.h"
 #include "ui/style_profile_dialog.h"
 #include "ui/theme_tokens.h"
@@ -149,6 +150,24 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
         emit reducedMotionChanged(checked);
     });
     general->addWidget(reduced);
+    // 创作手感 in the text editor; MainWindow reads the same keys (writingFeelSettings).
+    general->addWidget(text(QStringLiteral("写作手感（文字文档）"), "aiSettingsHeading", this));
+    const auto feelSwitch = [this, general](const QString& label, const char* name, const QString& key) {
+        auto* box = new QCheckBox(label, this);
+        box->setObjectName(QString::fromLatin1(name));
+        box->setChecked(aiSettings().value(key, true).toBool());
+        connect(box, &QCheckBox::toggled, this, [this, key](bool checked) {
+            aiSettings().setValue(key, checked);
+            emit writingFeelChanged();
+        });
+        general->addWidget(box);
+    };
+    feelSwitch(QStringLiteral("打字动效（出字浮现、删除淡出、光标滑动；减弱动态效果时不显示）"), "settingsWritingTyping",
+               QStringLiteral("ui/writingFeel/typing"));
+    feelSwitch(QStringLiteral("选中文字后显示小工具条（加粗、标题、问 AI）"), "settingsWritingToolbar",
+               QStringLiteral("ui/writingFeel/toolbar"));
+    feelSwitch(QStringLiteral("段首输入“# ”“## ”“### ”“> ”自动变成标题或引用"), "settingsWritingMarkdown",
+               QStringLiteral("ui/writingFeel/markdown"));
     general->addWidget(text(QStringLiteral("引擎"), "aiSettingsHeading", this));
     m_engine = text(QString(), "aiSettingsEngine", this);
     general->addWidget(m_engine);

@@ -43,6 +43,8 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPolygonF>
+#include <QPrintDialog>
+#include <QPrinter>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -53,6 +55,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWindow>
 #include <QStyleHints>
@@ -327,6 +330,22 @@ QString untitledStem(DocumentKind kind)
 
 // Standard Save/Discard/Cancel buttons with Chinese labels: no Qt translation
 // catalog is shipped, so QMessageBox would otherwise show English text.
+// The local files a document link may open (after asking): documents, pictures and
+// media that open in a viewer. Everything else is refused: programs, scripts,
+// installers, shortcuts, add-ins, disk images (they mount) and macro documents.
+bool opensAsDocument(const QString& suffix)
+{
+    static const QStringList documents{
+        QStringLiteral("docx"), QStringLiteral("doc"), QStringLiteral("odt"), QStringLiteral("rtf"),
+        QStringLiteral("txt"), QStringLiteral("md"), QStringLiteral("pdf"), QStringLiteral("xlsx"),
+        QStringLiteral("xls"), QStringLiteral("ods"), QStringLiteral("csv"), QStringLiteral("pptx"),
+        QStringLiteral("ppt"), QStringLiteral("odp"), QStringLiteral("png"), QStringLiteral("jpg"),
+        QStringLiteral("jpeg"), QStringLiteral("gif"), QStringLiteral("bmp"), QStringLiteral("webp"),
+        QStringLiteral("tif"), QStringLiteral("tiff"), QStringLiteral("mp3"), QStringLiteral("wav"),
+        QStringLiteral("m4a"), QStringLiteral("mp4"), QStringLiteral("mov"), QStringLiteral("wmv")};
+    return documents.contains(suffix.toLower());
+}
+
 QMessageBox::StandardButton askToSaveChanges(QWidget* parent, const QString& text)
 {
     QMessageBox box(QMessageBox::Warning, QStringLiteral("保存修改"), text,
@@ -440,9 +459,20 @@ MainWindow::MainWindow(OfficeEngine* engine, QWidget* parent)
                 &MainWindow::answerSaveDestination, Qt::QueuedConnection);
         connect(m_engine, &OfficeEngine::editorCommandFinished, this,
                 &MainWindow::handleEditorCommandFinished, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::openFilesRequested, this, &MainWindow::answerOpenFiles, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::exportDestinationRequested, this,
+                &MainWindow::answerExportDestination, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::exportFinished, this, &MainWindow::handleExportFinished, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::printRequested, this, &MainWindow::answerPrint, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::printFinished, this, &MainWindow::handlePrintFinished, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::slideshowChanged, this, &MainWindow::setSlideshow, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::linkActivated, this, &MainWindow::openLink, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::assistantRequested, this, &MainWindow::openAssistantFromEditor,
+                Qt::QueuedConnection);
     }
     refreshCapabilities();
     applyTheme();
+    applyWritingFeel();
     refreshRecentDocuments();
     if (m_aiStatusPill) m_aiStatusPill->setText(QStringLiteral("本地 AI：打开助手时检测"));
     if (aiSettings().value(QStringLiteral("ui/assistantDocked")).toBool()) {
@@ -476,6 +506,16 @@ void MainWindow::buildActions()
     m_saveAsAction->setObjectName(QStringLiteral("saveAsDocumentAction"));
     m_saveAsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
     connect(m_saveAsAction, &QAction::triggered, this, &MainWindow::saveDocumentAs);
+
+    m_printAction = new QAction(QStringLiteral("打印…"), this);
+    m_printAction->setObjectName(QStringLiteral("printAction"));
+    m_printAction->setShortcut(QKeySequence::Print);
+    m_printAction->setToolTip(QStringLiteral("打印（Ctrl+P）：先在编辑器里预览和选页"));
+    connect(m_printAction, &QAction::triggered, this, [this] { runEditorAction(EditorAction::Print); });
+    m_exportPdfAction = new QAction(QStringLiteral("导出为 PDF…"), this);
+    m_exportPdfAction->setObjectName(QStringLiteral("exportPdfAction"));
+    m_exportPdfAction->setToolTip(QStringLiteral("把当前文档另存一份 PDF，正在编辑的文档不变"));
+    connect(m_exportPdfAction, &QAction::triggered, this, [this] { runEditorAction(EditorAction::ExportPdf); });
 
     m_editorPageAction = new QAction(lineIcon(Glyph::Document), QStringLiteral("编辑器"), this);
     m_editorPageAction->setObjectName(QStringLiteral("editorPageAction"));
@@ -539,7 +579,8 @@ void MainWindow::buildActions()
         setRailCollapsed(!m_railCollapsed, true);
     });
     // Shortcuts work without a menu bar: the actions belong to the window.
-    addActions({m_selectFileAction, m_openDocumentAction, m_saveDocumentAction, m_saveAsAction, m_assistantAction, quitAction});
+    addActions({m_selectFileAction, m_openDocumentAction, m_saveDocumentAction, m_saveAsAction, m_printAction,
+                m_assistantAction, quitAction});
 
     // The program's menu, under its name at the left of the top bar.
     auto* appMenu = new QMenu(this);
@@ -548,6 +589,8 @@ void MainWindow::buildActions()
     appMenu->addActions({m_createTextAction, m_createSpreadsheetAction, m_createPresentationAction});
     appMenu->addSeparator();
     appMenu->addActions({m_selectFileAction, m_saveDocumentAction, m_saveAsAction});
+    appMenu->addSeparator();
+    appMenu->addActions({m_exportPdfAction, m_printAction});
     appMenu->addSection(QStringLiteral("视图与设置"));
     appMenu->addActions({railAction, m_assistantAction, m_themeAction, m_settingsAction, aboutAction});
     appMenu->addSeparator();
@@ -764,6 +807,8 @@ bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* res
 bool MainWindow::event(QEvent* e)
 {
     const bool handled = QMainWindow::event(e);
+    if (e->type() == QEvent::WindowStateChange && m_slideshow && !m_slideshowKeepsPlace && !isFullScreen())
+        endSlideshow(); // Left full screen some other way (Win+Down, another program).
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     if (m_integratedTitle && (e->type() == QEvent::DevicePixelRatioChange || e->type() == QEvent::WindowStateChange
                              || e->type() == QEvent::ScreenChangeInternal))
@@ -1393,6 +1438,258 @@ QString MainWindow::chooseSaveDestination(const QString& suggestedPath, Document
     dialog.selectFile(start);
     if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return {};
     return dialog.selectedFiles().constFirst();
+}
+
+void MainWindow::runEditorAction(EditorAction action)
+{
+    const bool print = action == EditorAction::Print;
+    if (!m_documentOpened || documentBusy() || !m_engine || !m_engine->supportsEditorAction(action)) {
+        showFeedback(print ? QStringLiteral("当前没有可打印的文档。") : QStringLiteral("当前没有可导出的文档。"), true);
+        return;
+    }
+    m_workspace->setCurrentWidget(m_editorPage);
+    logEditorRequest({{QStringLiteral("event"), print ? QStringLiteral("print.menu") : QStringLiteral("export.menu")}});
+    if (!m_engine->triggerEditorAction(action))
+        showFeedback(QStringLiteral("编辑器正忙（正在保存、导出或打印），请稍后再试。"), true);
+}
+
+void MainWindow::answerOpenFiles(const QString& filter, bool multiple)
+{
+    // The editor waits for this answer (插入图片, and other files it asks for).
+    QStringList files;
+    if (m_documentOpened && m_openFilesChooser) {
+        files = m_openFilesChooser(filter, multiple);
+    } else if (m_documentOpened) {
+        // The formats the editor reads (upstream desktop-apps cfiledialog.cpp).
+        const bool images = filter == QStringLiteral("image") || filter == QStringLiteral("images");
+        QString filters = QStringLiteral("所有文件 (*)");
+        if (images) {
+            filters = QStringLiteral("图片 (*.png *.jpg *.jpeg *.jpe *.jfif *.jif *.gif *.bmp *.tif *.tiff *.svg *.webp "
+                                     "*.heic *.heif *.avif);;") + filters;
+        } else if (filter == QStringLiteral("word")) {
+            filters = QStringLiteral("文档 (*.docx *.doc *.odt *.rtf *.txt);;") + filters;
+        } else if (filter == QStringLiteral("cell")) {
+            filters = QStringLiteral("表格 (*.xlsx *.xls *.ods *.csv);;") + filters;
+        } else if (filter == QStringLiteral("slide")) {
+            filters = QStringLiteral("演示文稿 (*.pptx *.ppt *.odp);;") + filters;
+        } else if (filter == QStringLiteral("csv/txt")) {
+            filters = QStringLiteral("文本 (*.txt *.csv);;") + filters;
+        } else if (filter == QStringLiteral("video")) {
+            filters = QStringLiteral("视频 (*.mp4 *.mov *.avi *.wmv *.mkv *.webm);;") + filters;
+        } else if (filter == QStringLiteral("audio")) {
+            filters = QStringLiteral("音频 (*.mp3 *.wav *.m4a *.wma *.ogg *.flac);;") + filters;
+        } else if (filter.contains(QStringLiteral("xml"))) {
+            filters = QStringLiteral("XML (*.xml);;") + filters;
+        }
+        const QString start = !m_lastInsertFolder.isEmpty() ? m_lastInsertFolder
+            : QStandardPaths::writableLocation(images ? QStandardPaths::PicturesLocation : QStandardPaths::DocumentsLocation);
+        const QString caption = images ? QStringLiteral("插入图片") : QStringLiteral("选择文件");
+        if (multiple) {
+            files = QFileDialog::getOpenFileNames(this, caption, start, filters);
+        } else if (const QString file = QFileDialog::getOpenFileName(this, caption, start, filters); !file.isEmpty()) {
+            files << file;
+        }
+        if (!files.isEmpty()) m_lastInsertFolder = QFileInfo(files.constFirst()).absolutePath();
+    }
+    logEditorRequest({{QStringLiteral("event"), QStringLiteral("openFiles")}, {QStringLiteral("filter"), filter},
+                      {QStringLiteral("multiple"), multiple}, {QStringLiteral("files"), int(files.size())}});
+    m_engine->answerOpenFiles(files);
+}
+
+void MainWindow::answerExportDestination(const QString& suggestedPath, const QString& format)
+{
+    // The editor waits for this answer (导出为 PDF, or its own 下载为).
+    QString destination;
+    if (m_documentOpened && m_exportDestinationChooser) {
+        destination = m_exportDestinationChooser(suggestedPath, format);
+    } else if (m_documentOpened) {
+        QString start = QDir::fromNativeSeparators(suggestedPath);
+        if (QFileInfo(start).isRelative())
+            start = QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).filePath(start);
+        const QString name = format.toUpper();
+        QFileDialog dialog(this, QStringLiteral("导出为 %1").arg(name), start,
+                           QStringLiteral("%1 文件 (*.%2)").arg(name, format));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(format); // Overwrite confirmation stays on.
+        dialog.selectFile(start);
+        if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty())
+            destination = dialog.selectedFiles().constFirst();
+    }
+    logEditorRequest({{QStringLiteral("event"), QStringLiteral("export.destination")}, {QStringLiteral("format"), format},
+                      {QStringLiteral("chosen"), !destination.isEmpty()}});
+    if (destination.isEmpty()) showFeedback(QStringLiteral("已取消导出。"));
+    else showFeedback(QStringLiteral("正在导出 %1…").arg(QFileInfo(destination).fileName()));
+    m_engine->answerExportDestination(destination);
+}
+
+void MainWindow::handleExportFinished(const EngineResult& result, const QString& path)
+{
+    logEditorRequest({{QStringLiteral("event"), QStringLiteral("export.finished")}, {QStringLiteral("ok"), result.ok},
+                      {QStringLiteral("code"), result.code}, {QStringLiteral("path"), path}});
+    showFeedback(result.ok ? QStringLiteral("已导出：%1").arg(QDir::toNativeSeparators(path))
+                           : QStringLiteral("导出失败：%1").arg(result.message), !result.ok);
+}
+
+void MainWindow::answerPrint(QPrinter* printer, int pageCount, int currentPage, bool systemDialog)
+{
+    // The editor has laid the pages out with the choices made in its print panel; the
+    // system dialog opens only when asked for there.
+    bool accepted = false;
+    if (m_documentOpened && printer && m_printSetup) {
+        accepted = m_printSetup(printer, pageCount, currentPage);
+    } else if (m_documentOpened && printer && !systemDialog) {
+        accepted = true;
+    } else if (m_documentOpened && printer) {
+        QPrintDialog dialog(printer, this);
+        dialog.setWindowTitle(QStringLiteral("打印"));
+        dialog.setMinMax(1, pageCount);
+        dialog.setOption(QAbstractPrintDialog::PrintPageRange, true);
+        dialog.setOption(QAbstractPrintDialog::PrintToFile, true);
+        dialog.setOption(QAbstractPrintDialog::PrintCurrentPage, currentPage > 0);
+        accepted = dialog.exec() == QDialog::Accepted;
+    }
+    logEditorRequest({{QStringLiteral("event"), QStringLiteral("print.setup")}, {QStringLiteral("pages"), pageCount},
+                      {QStringLiteral("systemDialog"), systemDialog}, {QStringLiteral("accepted"), accepted}});
+    if (accepted) showFeedback(QStringLiteral("正在打印…"));
+    m_engine->answerPrint(accepted);
+}
+
+void MainWindow::handlePrintFinished(const EngineResult& result)
+{
+    logEditorRequest({{QStringLiteral("event"), QStringLiteral("print.finished")}, {QStringLiteral("ok"), result.ok},
+                      {QStringLiteral("code"), result.code}, {QStringLiteral("message"), result.message}});
+    if (result.code == QStringLiteral("print_cancelled")) showFeedback(result.message);
+    else showFeedback(result.ok ? result.message : QStringLiteral("没有打印：%1").arg(result.message), !result.ok);
+}
+
+void MainWindow::setSlideshow(bool active)
+{
+    // The editor's slideshow: only the slides, full screen; everything comes back after.
+    if (active == m_slideshow) return;
+    if (active && !m_documentOpened) {
+        m_engine->stopSlideshow();
+        return;
+    }
+    m_slideshow = active;
+    logEditorRequest({{QStringLiteral("event"), active ? QStringLiteral("slideshow.start") : QStringLiteral("slideshow.end")}});
+    if (active) {
+        m_slideshowWasMaximized = isMaximized();
+        m_workspace->setCurrentWidget(m_editorPage);
+        m_topBar->hide();
+        m_sidebar->hide();
+        statusBar()->hide();
+        updateAssistantVisibility();
+        if (!m_slideshowKeepsPlace) showFullScreen();
+        return;
+    }
+    m_topBar->show();
+    m_sidebar->show();
+    statusBar()->show();
+    if (!m_slideshowKeepsPlace && isFullScreen()) {
+        if (m_slideshowWasMaximized) showMaximized();
+        else showNormal();
+    }
+    updateAssistantVisibility();
+}
+
+void MainWindow::endSlideshow()
+{
+    if (!m_slideshow) return;
+    m_engine->stopSlideshow();
+    setSlideshow(false);
+}
+
+LinkDecision linkDecision(const QUrl& url)
+{
+    if (!url.isValid() || url.isRelative()) return LinkDecision::Refuse;
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QStringLiteral("http") || scheme == QStringLiteral("https"))
+        return url.host().isEmpty() ? LinkDecision::Refuse : LinkDecision::Open;
+    if (scheme == QStringLiteral("mailto"))
+        return url.path().isEmpty() ? LinkDecision::Refuse : LinkDecision::Open;
+    if (scheme == QStringLiteral("file")) {
+        // Only this computer's files. A share on another computer (\\server) is refused before
+        // the file system is touched: even looking a file up there sends the Windows login.
+        const QString local = url.toLocalFile();
+        if (!url.host().isEmpty() || local.isEmpty() || local.startsWith(QStringLiteral("//"))
+            || local.startsWith(QStringLiteral("\\\\")))
+            return LinkDecision::Refuse;
+        const QFileInfo file(local);
+        if (file.isDir() || (file.isFile() && opensAsDocument(file.suffix()))) return LinkDecision::Ask;
+        return LinkDecision::Refuse;
+    }
+    return LinkDecision::Refuse;
+}
+
+void MainWindow::openLink(const QString& text)
+{
+    if (!m_documentOpened) return;
+    const QUrl url(text.trimmed(), QUrl::TolerantMode);
+    const LinkDecision decision = linkDecision(url);
+    // A burst of links (a macro) opens nothing after the first.
+    const bool burst = m_lastLink.isValid() && m_lastLink.elapsed() < 500;
+    logEditorRequest({{QStringLiteral("event"), QStringLiteral("link")}, {QStringLiteral("url"), url.toString()},
+                      {QStringLiteral("decision"), burst ? QStringLiteral("dropped")
+                                                   : decision == LinkDecision::Open ? QStringLiteral("open")
+                                                   : decision == LinkDecision::Ask ? QStringLiteral("ask")
+                                                                                   : QStringLiteral("refuse")}});
+    if (burst) return;
+    m_lastLink.start();
+    if (decision == LinkDecision::Refuse) {
+        showFeedback(QStringLiteral("没有打开这个链接：只打开网页、邮件地址和本机的文档、图片，不打开程序、脚本和安装包。"), true);
+        return;
+    }
+    if (m_linkOpener) {
+        m_linkOpener(url, decision == LinkDecision::Ask);
+        return;
+    }
+    if (decision == LinkDecision::Ask) {
+        QMessageBox box(QMessageBox::Question, QStringLiteral("打开本机文件"),
+                        QStringLiteral("文档里的链接要用系统程序打开：\n%1\n\n只在你信任这份文档时打开。要打开吗？")
+                            .arg(QDir::toNativeSeparators(url.toLocalFile())),
+                        QMessageBox::Open | QMessageBox::Cancel, this);
+        box.setDefaultButton(QMessageBox::Cancel);
+        if (box.exec() != QMessageBox::Open) return;
+    }
+    if (!QDesktopServices::openUrl(url)) showFeedback(QStringLiteral("系统里没有能打开这个链接的程序。"), true);
+}
+
+void MainWindow::logEditorRequest(QJsonObject entry)
+{
+    entry.insert(QStringLiteral("at"), QDateTime::currentDateTime().toString(Qt::ISODateWithMs));
+    m_editorRequestLog.append(entry);
+    while (m_editorRequestLog.size() > 50) m_editorRequestLog.removeFirst();
+}
+
+WritingFeel MainWindow::writingFeel() const
+{
+    QSettings settings = aiSettings();
+    WritingFeel feel;
+    feel.typing = settings.value(QStringLiteral("ui/writingFeel/typing"), true).toBool();
+    feel.toolbar = settings.value(QStringLiteral("ui/writingFeel/toolbar"), true).toBool();
+    feel.markdown = settings.value(QStringLiteral("ui/writingFeel/markdown"), true).toBool();
+    feel.reducedMotion = art::prefersReducedMotion();
+    return feel;
+}
+
+void MainWindow::applyWritingFeel()
+{
+    if (m_engine) m_engine->setWritingFeel(writingFeel());
+}
+
+// The selection stays in the document: the assistant opens with the actions for it.
+void MainWindow::openAssistantFromEditor()
+{
+    logEditorRequest({{QStringLiteral("event"), QStringLiteral("assistant.fromEditor")}});
+    if (!m_documentOpened || !m_assistantBall || m_slideshow) return;
+    m_assistantAction->setChecked(true); // a hidden ball comes back (toggled)
+    updateAssistantVisibility();
+    const bool wasOpen = m_assistantBall->expanded() || m_assistantBall->docked();
+    m_assistantBall->expand(); // a closed floating ball reports opened, which refreshes its actions
+    if (wasOpen) {
+        if (m_localAi->state() == LocalAiState::Unknown) m_localAi->refresh();
+        refreshQuickActions();
+    }
 }
 
 bool MainWindow::prepareReplacement(const std::function<void()>& retry, bool& discardChanges)
@@ -2402,6 +2699,8 @@ AiSettingsDialog* MainWindow::openAiSettings()
         m_aiSettings->setAttribute(Qt::WA_DeleteOnClose);
         connect(m_aiSettings, &AiSettingsDialog::relocateRequested, this, &MainWindow::relocateApplication);
         connect(m_aiSettings, &AiSettingsDialog::reducedMotionChanged, m_assistantBall, &AssistantBall::refreshMotion);
+        connect(m_aiSettings, &AiSettingsDialog::reducedMotionChanged, this, &MainWindow::applyWritingFeel);
+        connect(m_aiSettings, &AiSettingsDialog::writingFeelChanged, this, &MainWindow::applyWritingFeel);
         connect(m_aiSettings, &AiSettingsDialog::darkRequested, this, [this](bool dark) {
             if (m_themeAction->isChecked() != dark) m_themeAction->trigger();
         });
@@ -2876,7 +3175,7 @@ void MainWindow::updateAssistantVisibility()
 {
     if (!m_assistantBall) return;
     const bool show = isVisible() && !isMinimized() && m_assistantAction->isChecked() && m_documentOpened
-        && m_workspace->currentWidget() == m_editorPage;
+        && m_workspace->currentWidget() == m_editorPage && !m_slideshow;
     if (m_dockWidth->state() != QAbstractAnimation::Running || !show) {
         if (!show) m_dockWidth->stop();
         m_dockSpace->setFixedWidth(m_assistantBall->docked() ? 400 : 0);
@@ -3179,6 +3478,9 @@ void MainWindow::refreshCapabilities()
     m_openDocumentAction->setEnabled(ready && idle && capabilities.open && !m_selectedPath.isEmpty());
     m_saveDocumentAction->setEnabled(ready && idle && capabilities.save && m_documentOpened);
     m_saveAsAction->setEnabled(ready && idle && capabilities.saveAs && m_documentOpened);
+    m_printAction->setEnabled(ready && idle && m_documentOpened && m_engine->supportsEditorAction(EditorAction::Print));
+    m_exportPdfAction->setEnabled(ready && idle && m_documentOpened
+                                  && m_engine->supportsEditorAction(EditorAction::ExportPdf));
     m_editorPageAction->setEnabled(m_documentOpened || m_pendingRequestId);
     if (!m_documentOpened) m_editorPageAction->setText(QStringLiteral("编辑器"));
     updateTopBar();
