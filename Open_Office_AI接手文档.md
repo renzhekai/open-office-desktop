@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-12，Codex。第 98 条完成阶段 1 A1 默认 gold 打包瘦身和真实安装验收，本轮未提交、未发布。
+最后更新于 2026-12-12，Codex。第 99 条完成阶段 2 A2 首页懒加载、编辑器生命周期与两次真实试装，本轮未提交、未发布。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -17,7 +17,7 @@
 
 ## 0. 当前速览
 
-**2026-12-12，Codex，第 98 条。** 最新本机包为 `dist/OpenOffice-Setup-0.1.0-dev-20261212-win64.exe`，默认打包源为 `build/full-source-run-phase1-a1`。保留 r22、r23、WASM 原目录和旧安装包。以下旧版本记录仅作历史参考。
+**2026-12-12，Codex，第 99 条。** 最新本机包为 `dist/OpenOffice-Setup-0.1.0-dev-20261212-2-win64.exe`，默认打包源为 `build/full-source-run-phase2-a2`。宿主和插件必须配套，实测见 `build/assistant-live/phase2-lazy/summary.json`。保留 r22、r23、WASM、A1 原目录和旧安装包。以下旧版本记录仅作历史参考。
 
 **最终目标：** 用户自己的 Windows 开源办公软件。第一版不含 AI，功能接近 Microsoft Office，所有功能免费，文件兼容性高；第二阶段再加本地部署的 AI 助手和专用 MCP。底座已定为 ONLYOFFICE v10.0.0，保留其署名和标识。详见第 2 节和附录 A。
 
@@ -239,11 +239,15 @@
 | 2026-11-21 | 开始做表格和演示文稿 | 第 66 条：先让表格和演示文稿能新建、打开、编辑、保存（r18） |
 | 2026-11-22 | 现在再试（发布 r18） | 第 68 条 |
 | 2026-11-22～23 | 继续做 / 继续 | 第 69 条：助手直接改表格和幻灯片（r19） |
+| 2026-12-12 | A2 方案已批准，直接实现、编译、CTest、装配、性能及 Windows 验收。禁改 upstream 和旧目录，禁提交 | 第 99 条，已完成本机验证，保留性能差距 |
 
 ## 3. 目录、代码与运行入口
 
 | 路径 | 作用与边界 |
 | --- | --- |
+| `build/full-source-run-phase2-a2/` | A2 当前默认目录，`OpenOffice.exe` 与 `openoffice_native_engine.dll` 的哈希来自同一构建记录。旧版目录只读。 |
+| `app/engine/onlyoffice_engine_adapter_lazy.cpp`、`native_backend.h` | 运行依赖检查、工厂和信号转发。原生实现位于插件，首页不依赖 CEF。 |
+| `app/ui/single_instance.cpp`、`app/hardware_limits.cpp` | 单实例通信与 Windows 物理内存、Job 限额检查。 |
 | `build/full-source-run-host-saveas-r2/OpenOffice.exe` | 回退：上一个默认入口（2026-11-06 至 11-07），安装包装的是它；在 `build/full-source-run-wasm-candidate` 基础上只换了宿主（新建、另存为、同进程换文档、中文提示按钮）；差异见目录内 `openoffice-host-candidate.json` |
 | `build/full-source-run-wasm-candidate/OpenOffice.exe` | 回退：上一个默认入口（2026-11-05 至 11-06），在 `build/full-source-run` 基础上换用源码重建的 5 个 WASM；差异清单见目录内 `openoffice-wasm-candidate.json` |
 | `build/full-source-run/OpenOffice.exe` | 回退：已验收的原生源码核心版本（WASM 为官方资产）；整个目录必须保留 |
@@ -420,7 +424,7 @@ CEF 109 与 Qt 没有在本项目从源码重编。字体、空白模板等非�
 
 ## 8. 未完成清单与接手顺序
 
-A1 已获用户正式批准并完成。当前打包使用 `scripts/gold_runtime.py` 统一候选目录和旧源筛选。继续保留渲染、媒体、CRT、全 CPU 后端及编辑功能，安装文件独立展开。无本轮待决项。跨机验证仍需真实无 AVX2、驱动异常及 exFAT 环境。用户要求本轮不得执行 git commit。
+A2 已在 Windows 11 本机完成验证。后续关注首页工作集和新二进制首次进程创建延迟。当前打包使用 `scripts/gold_runtime.py` 统一候选目录和旧源筛选。继续保留渲染、媒体、CRT、全 CPU 后端及编辑功能，安装文件独立展开。无本轮待决项。跨机验证仍需真实无 AVX2、驱动异常及 exFAT 环境。用户要求本轮不得执行 git commit。
 
 ### 8.1 下一工程目标：补齐源码资产
 
@@ -1671,6 +1675,16 @@ python -B scripts/verify_full_source_docx_sample.py
     - **构建**。`scripts/build_full_source_host.cmd phase1-a1-1` 零警告，CTest 三套件 24、63、61 项均通过，0 跳过。使用 `python -I scripts/stage_host_candidate_runtime.py --target build/full-source-run-phase1-a1 --build-label phase1-a1-1 --ai-engine dependencies/llama.cpp-b12202` 装配，`python -I scripts/complete_runtime_extras.py build/full-source-run-phase1-a1` 新增 562 份主题相关文件、用英文原文补齐 442 个中文语言包缺失键，5 个编辑器复查均无缺键。单独调用 x2t 未传字体参数时首次转换失败，改用生成的 AllFonts.js 和字体目录后 DOCX、XLSX、PPTX 均转出可读 PDF，同时补齐表格缓存。候选目录由 r23 的 21,642 文件、1,821,029,456 字节降至 6,529 文件、1,401,590,569 字节，不计用户资料。
     - **打包**。`python -I scripts/build_installer.py --source build/full-source-run-phase1-a1 --test`。ISCC 与五个 CRT 文件签名有效，宿主和 AI 文件哈希通过。按 SHA-256 分组后逐字节比对，`build/installer-manifests/OpenOffice-Setup-0.1.0-dev-20261212-win64.iss` 中 6,540 个目标使用 5,956 份压缩源，减少 584 次重复，原始重复内容 79,901,463 字节。编译进程 67.33 秒，ISCC 内部 57.141 秒。新包 363,658,505 字节，SHA-256 `3410f0285af5d74cb91521159a7ff154f5d60c7b0aaa4b216ecfeadcfa884273`，未给安装包本身签名。r23 原包 664,223,422 字节。直接用 r23 运行无清单的 Inno 通配分支，实装 6,620 个载荷与 Python 过滤结果全部一致，旧 AI 结构保留。
     - **验收**。默认静默安装、`--retest dist/OpenOffice-Setup-0.1.0-dev-20261212-win64.exe --check-cn-space-path` 均通过。6,542 个安装文件含两份卸载文件，全部 6,540 个载荷哈希一致，链接数 0，Clean PATH 从本地加载 CRT，卸载目录及 HKCU 登记已清除。额外在中文空格目录打开真实 DOCX，软件渲染子进程带 `--use-angle=swiftshader-webgl` 和 `--disable-gpu-compositing`。Qwen3-1.7B-Q8_0 真实推理通过，Vulkan 29/29 层上卡，模拟无 ICD 的 CPU 未加载 Vulkan。强制终止正在加载的本次 Vulkan 子进程，LocalEngine 自动改用 CPU 完成校对。复制真实模型，用项目迁移脚本执行同盘迁移、复核模型哈希和卸载登记、从新位置卸载，旧新目录均消失。常规记录在 `evidence/installer/` 和 `evidence/host-candidate/`，额外记录在 `build/assistant-live/phase1-pack/`。未做实体老 CPU、故障驱动或 exFAT 跨机验证。
+
+99. **阶段 2 A2 真懒加载与 Windows 实测（2026-12-12，Codex）**。用户和监理已经 review 批准，代码基于 `afbf1ea`。未改 upstream、r22、r23、wasm-candidate 和 phase1-a1，未提交、未发布。
+    - **源码和生命周期**。核对实际构建输入 `build/full-source/DesktopEditors/desktop-sdk/ChromiumBasedEditors/lib/`。在 `src/cefapplication.cpp:624–664`，RunMessageLoop 才把运行标志置真，Windows 的 Close 在真时只退出循环。主程序现在只进入 Qt 的 exec，插件没有嵌套运行 RunMessageLoop。`src/applicationmanager.cpp:1292` 在最后一个视图销毁时要求退出，默认 `qt_wrapper/src/qexternalmessageloop.cpp` 会退出整个 Qt 程序。插件只接管 Exit，保留 Qt 定时器与队列，等待 DESTROYWINDOW 再释放容器。真正关窗后先 CloseApplication 再释放 application 和 manager。首页看不到原生四个 DLL 和 helper，PrintSupport 只有宿主打印界面的延迟导入。
+    - **字体和资源**。`applicationmanager.cpp:321–360` 的异步分支不轮询阻塞，`cefview.cpp:5353` 对 AllFonts.js 的等待受编译条件限制。插件 CheckFonts(true) 后按请求号用 Qt 定时器等 IsInitFonts 再调用打开或新建，实测首份扫描约 905 ms。总物理内存或 Job 上限不超过 8 GiB 时不预热 AI，Qt 图像缓存上限 4 MiB，使用上游支持的 disable-gpu-canvas2d。Windows CEF 还直接读 GetCommandLineW。软件模式实见 swiftshader-webgl、vk_swiftshader.dll 和 disable-gpu-compositing，没有黑屏。
+    - **IPC**。规范化安装目录和用户 SID 做 SHA-256，QLocalServer 限当前用户，QLockFile 选主，转发用绝对路径并等接收确认。自动化参数独立。测得二次启动 43.00 ms，带文件转发 38.26 ms，主窗恢复前台，2,639.20 ms 加载完指定文档。中文路径安装副本与主目录同时运行，另一次转发 36.51 ms，主目录未加载编辑器。不能把转发时间当作文档就绪时间。
+    - **构建与装配**。`scripts/build_full_source_host.cmd phase2-a2-5` 干净构建 71 步，0 编译警告，CTest 3/3，24+67+61=152，0 跳过。首轮资源与首页兼容问题、转发窗口标题、Windows 宏冲突均已修正。CMake 提示缺少可选 WrapVulkanHeaders。`python -I scripts/stage_host_candidate_runtime.py --target build/full-source-run-phase2-a2 --build-label phase2-a2-5 --ai-engine dependencies/llama.cpp-b12202` 后执行 `python -I scripts/complete_runtime_extras.py build/full-source-run-phase2-a2`。562 个主题资源，442 个缺键以英文补齐，五套语言包零缺键。实际打开表格生成 sdk-all.cache，候选目录不计用户资料共 6,540 文件、1,404,276,639 字节。A1 的 98 个 DLL 全部逐一 SHA-256 相同，包括全部 14 个 CPU 后端。根目录和 converter 各有五个 app-local CRT。
+    - **启动测量**。同一台 Windows 11 26300，DWM 首帧从创建进程前计到窗口首次绘制及 DwmFlush。旧基准冷 1,302–1,338 ms、热 456 ms。用 A1 副本同口径复跑两组为 4,621.07/480.32 和 1,578.35/503.45 ms。A2 后台窗口三组为 10,504.04/404.32、416.23/408.12、384.72/409.18 ms，第一组进程创建本身占 10,089.93 ms，原因未查明。冷指新 profile，未清 OS 文件缓存。可见窗口 416.71/423.04 ms，工作集 108.43/108.78 MiB、Private 45.24/45.09 MiB。工作集未达 45–60 MiB 目标。首页一个进程、PDH 无该 PID 的专用 GPU 分配，文件检查 111–283 μs。
+    - **真实编辑与退出**。首页直接退出 34.26 ms。空白 DOCX 新建 2,122.40 ms，写入撤销重做、另存、关窗 184.07 ms。首次打开 paper.docx 2,367.75 ms，读回 781 字，与 A1 可见窗口截图逐像素一致。写入撤销重做、保存和压缩包 XML 复核通过。回首页 750 ms 采样已无 renderer，2.9 秒进程树 WS 784.84→314.91 MiB、Private 732.48→307.45 MiB，保留 GPU 和两个 utility。重开 XLSX 1,777.38 ms，H1 写入读回保存，再直接换回 DOCX 复核，关窗 219.44 ms。命令行直开至就绪 2,863.91 ms，读写保存后关窗 200.14 ms。四条路径退出码全为 0，Job 内残留均为 0。仅 System32、软件渲染、中文空格文件及目录、2 个逻辑核加 3 GiB Job 均完成真文档读回。模拟限制不能代替跨设备测试。
+    - **安装**。`python -I scripts/build_installer.py --source build/full-source-run-phase2-a2 --same-day 2 --test`。编译 63.69 秒，364,255,565 字节，SHA-256 `ce81e5a0432aa74d42ce9182434c47d2db7a16de3b4f2dc60708147227684b3e`。插件与安装包均为未签名本机构建，插件按构建哈希校验，编译器和 CRT 签名有效。载荷 6,541、独立压缩源 5,957，减少重复 584 个、79,901,463 字节。默认试装 6,543 文件，载荷全部哈希一致，0 链接。另用中文空格安装路径完成并行及文档实测。两次卸载目录和 HKCU 卸载项均已清除。
+    - **证据**。`build/assistant-live/phase2-lazy/` 内的 `matrix.py`、`installed.py`、`audit.py`、`summary.py` 和 `summary.json`。看 `final/`、`installed/`、`visible/`、各 `*-background/`、`baseline-render2/layout/` 下的 report.json、截图和事件日志。早期 probe 目录用于定位问题，未计入终版结论。
 
 ## 附录 A：requirements.md 完整原文
 

@@ -464,7 +464,7 @@ void MainWindow::buildActions()
 {
     m_homeAction = new QAction(lineIcon(Glyph::Home), QStringLiteral("开始"), this);
     m_homeAction->setObjectName(QStringLiteral("homeAction"));
-    connect(m_homeAction, &QAction::triggered, this, [this] { m_workspace->setCurrentWidget(m_homePage); });
+    connect(m_homeAction, &QAction::triggered, this, &MainWindow::returnHome);
 
     m_selectFileAction = new QAction(lineIcon(Glyph::Folder), QStringLiteral("打开本地文件"), this);
     m_selectFileAction->setObjectName(QStringLiteral("selectFileAction"));
@@ -1278,9 +1278,23 @@ void MainWindow::selectDocument(const QString& path)
         + QStringLiteral("  ·  修改于 ") + info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
     m_selectionStateLabel->setText(QStringLiteral("文件已选择 · 尚未打开"));
     if (m_selectionCard) m_selectionCard->show();
-    m_workspace->setCurrentWidget(m_homePage);
+    // A pending replacement (including its save prompt) still belongs to the current editor.
+    if (!m_documentOpened || !m_engine->needsCloseHandshake()) m_workspace->setCurrentWidget(m_homePage);
     refreshCapabilities();
     showFeedback(QStringLiteral("已读取文件基本信息，尚未调用编辑引擎。"));
+}
+
+void MainWindow::returnHome()
+{
+    if (!m_engine || !m_engine->needsCloseHandshake()) {
+        m_workspace->setCurrentWidget(m_homePage);
+        return;
+    }
+    bool discard = false;
+    if (documentBusy() || !prepareReplacement([this] { returnHome(); }, discard)) return;
+    m_returningHome = true;
+    const auto id = beginRequest(EngineOperation::Close);
+    handleRequestAccepted(m_engine->requestClose(id, discard));
 }
 
 void MainWindow::openSelectedDocument()
@@ -1682,7 +1696,7 @@ bool MainWindow::prepareReplacement(const std::function<void()>& retry, bool& di
     if (m_pendingRequestId || m_waitingForSavedState) return false;
     if (!m_documentOpened || !(m_documentModified || m_engine->documentModified())) return true;
     const auto choice = askToSaveChanges(this,
-        QStringLiteral("当前文档有未保存的修改。打开或新建其他文档前是否保存？"));
+        QStringLiteral("当前文档有未保存的修改。继续前是否保存？"));
     if (choice == QMessageBox::Discard) {
         discardChanges = true;
         return true;
@@ -3302,7 +3316,7 @@ quint64 MainWindow::beginRequest(EngineOperation operation)
 void MainWindow::handleRequestAccepted(const EngineResult& result)
 {
     if (!result.ok) {
-        if (m_pendingOperation == EngineOperation::Close) dropRelocation();
+        if (m_pendingOperation == EngineOperation::Close) { m_returningHome = false; dropRelocation(); }
         m_pendingRequestId = 0;
         resetCloseAfterSave();
         refreshCapabilities();
@@ -3335,6 +3349,8 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
         QTimer::singleShot(0, this, [this, command, outcome, done, quiet] { finishAssistantCommand(command, outcome, done, quiet); });
     }
     if (operation == EngineOperation::Close) {
+        const bool home = m_returningHome;
+        m_returningHome = false;
         resetCloseAfterSave();
         if (!result.ok) {
             dropRelocation();
@@ -3344,6 +3360,21 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
         }
         // Close has no document result and must bypass open/save path guards.
         // Keep the editor host alive until this acknowledgement is received.
+        if (home) {
+            if (m_editorView) m_editorView->deleteLater();
+            m_editorView = nullptr;
+            m_documentOpened = m_documentModified = false;
+            m_openedPath.clear();
+            m_untitledTitle.clear();
+            m_openedKind = DocumentKind::Unknown;
+            m_localAi->setDocumentKind({});
+            m_editorTitleLabel->clear();
+            setWindowModified(false);
+            m_workspace->setCurrentWidget(m_homePage);
+            refreshCapabilities();
+            showFeedback(QStringLiteral("文档已关闭。"));
+            return;
+        }
         m_closeHandshakeCompleted = true;
         close();
         return;
@@ -3445,7 +3476,7 @@ void MainWindow::updateDocumentTitle()
                                          QColor(m_openedKind == DocumentKind::Spreadsheet ? "#0F9D73"
                                                 : m_openedKind == DocumentKind::Presentation ? "#D97226" : "#2F6BFF"), 18));
     m_editorPageAction->setToolTip(m_documentModified ? name + QStringLiteral("（有未保存的修改）") : name);
-    setWindowTitle((m_documentModified ? QStringLiteral("● ") : QString()) + name + QStringLiteral(" - Open Office"));
+    setWindowTitle(name + QStringLiteral("[*] - Open Office"));
     setWindowModified(m_documentModified);
 }
 
@@ -3495,6 +3526,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         return;
     }
     if (m_pendingRequestId) {
+        if (m_pendingOperation == EngineOperation::Close) m_returningHome = false;
         showFeedback(m_pendingOperation == EngineOperation::Close
             ? QStringLiteral("正在关闭文档…")
             : QStringLiteral("请等待当前文档操作结束后再关闭窗口。"),
@@ -3530,8 +3562,9 @@ void MainWindow::refreshCapabilities()
 {
     const auto capabilities = m_engine ? m_engine->capabilities() : EngineCapabilities{};
     const bool ready = capabilities.available;
-    setWindowTitle(ready ? QStringLiteral("Open Office[*] · 开发版")
-                         : QStringLiteral("Open Office[*] · 开发原型"));
+    if (!m_documentOpened)
+        setWindowTitle(ready ? QStringLiteral("Open Office[*] · 开发版")
+                             : QStringLiteral("Open Office[*] · 开发原型"));
     const bool idle = m_pendingRequestId == 0 && !m_waitingForSavedState;
     const bool sessionOpenLocked = ready && !capabilities.open && m_documentOpened;
     const QString openUnavailable = sessionOpenLocked
@@ -3569,7 +3602,7 @@ void MainWindow::refreshCapabilities()
     m_attributionLabel->setText(ready
         ? QStringLiteral("基于 ONLYOFFICE · 原开发者 Ascensio System SIA")
         : QStringLiteral("ONLYOFFICE 接入准备中 · 未包含上游引擎"));
-    m_engineStatusLabel->setText(ready ? QStringLiteral("开发版 · ONLYOFFICE 引擎已连接")
+    m_engineStatusLabel->setText(ready ? QStringLiteral("开发版 · ONLYOFFICE 引擎可用")
                                        : QStringLiteral("开发原型 · ONLYOFFICE 引擎未接入"));
     if (m_engineBanner) m_engineBanner->setVisible(!ready || sessionOpenLocked);
     m_engineDescriptionLabel->setText(!ready

@@ -1,3 +1,9 @@
+#include "ui/single_instance.h"
+#include "engine/onlyoffice_engine_adapter.h"
+#include <QThread>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include "engine/onlyoffice_engine_adapter.h"
 #include "fake_ollama.h"
 #include "ui/assistant_art.h"
@@ -380,6 +386,87 @@ private slots:
         // Settings go to a file of the tests' own, never the person's.
         QVERIFY(m_settings.isValid());
         qputenv("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(m_settings.filePath(QStringLiteral("settings.ini"))));
+    }
+
+    void singleInstanceForwardsAbsoluteUnicodePath()
+    {
+        using openoffice::SingleInstance;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto channel = SingleInstance::channel(dir.path());
+        SingleInstance server;
+        QCOMPARE(server.start(channel, {}), SingleInstance::Primary);
+        QSignalSpy requests(&server, &SingleInstance::requested);
+        const auto path = dir.filePath(QStringLiteral("中文 路径.docx"));
+        auto result = SingleInstance::Failed;
+        std::unique_ptr<QThread> client(QThread::create([&] {
+            SingleInstance second;
+            result = second.start(channel, path);
+        }));
+        client->start();
+        QTRY_VERIFY_WITH_TIMEOUT(client->isFinished(), 8000);
+        QVERIFY(client->wait());
+        QCOMPARE(result, SingleInstance::Forwarded);
+        QCOMPARE(requests.count(), 1);
+        QCOMPARE(requests.first().first().toString(), path);
+    }
+
+    void singleInstanceIsolatesInstallationsAndAutomation()
+    {
+        using openoffice::SingleInstance;
+        QTemporaryDir first, second;
+        QVERIFY(first.isValid() && second.isValid());
+        QVERIFY(SingleInstance::channel(first.path()) != SingleInstance::channel(second.path()));
+        QCOMPARE(SingleInstance::channel(first.path()), SingleInstance::channel(first.filePath(".")));
+        QVERIFY(SingleInstance::eligible({}));
+        QVERIFY(SingleInstance::eligible({"open"}));
+        for (const auto* option : {"engine-profile", "smoke-report", "background-window", "mcp-port", "exit-after-ms"})
+            QVERIFY(!SingleInstance::eligible({"open", QString::fromLatin1(option)}));
+    }
+
+#ifdef OPEN_OFFICE_WITH_ONLYOFFICE
+    void homeAndFailedPreflightNeverLoadNativeEngine()
+    {
+        openoffice::OnlyOfficeEngineAdapter engine;
+        openoffice::MainWindow window(&engine);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QCOMPARE(engine.initializeNative(dir.path(), dir.filePath("profile"), 0, nullptr).code,
+                 QStringLiteral("runtime_location_mismatch"));
+        QVERIFY(!engine.capabilities().available);
+        QVERIFY(!engine.needsCloseHandshake());
+        for (const auto* name : {L"openoffice_native_engine.dll", L"ascdocumentscore.dll",
+                                 L"openoffice_qt6_documentscore.dll", L"libcef.dll"})
+            QVERIFY(!GetModuleHandleW(name));
+    }
+#endif
+
+    void homeWaitsForCloseAndAllowsReopening()
+    {
+        ControlledEngine engine;
+        engine.closeHandshake = true;
+        openoffice::MainWindow window(&engine);
+        window.show();
+        openFixture(window, engine, "text-table.docx");
+        QTRY_VERIFY(window.documentOpened());
+        engine.changeModified(true);
+        QTRY_VERIFY(window.isWindowModified());
+        answerClosePrompt(QMessageBox::Cancel);
+        action(window, "homeAction")->trigger();
+        QCOMPARE(engine.closeCalls, 0);
+        answerClosePrompt(QMessageBox::Discard);
+        action(window, "homeAction")->trigger();
+        QCOMPARE(engine.closeCalls, 1);
+        QVERIFY(engine.lastDiscardChanges);
+        QVERIFY(window.documentOpened() && engine.view);
+        QVERIFY(window.windowTitle().contains(QStringLiteral("text-table.docx")));
+        engine.changeModified(false);
+        engine.complete(engine.lastId, openoffice::EngineOperation::Close, true, {});
+        QTRY_VERIFY(!window.documentOpened() && !engine.view);
+        QVERIFY(window.isVisible());
+        QVERIFY(!action(window, "saveDocumentAction")->isEnabled());
+        openFixture(window, engine, "text-table.docx");
+        QTRY_VERIFY(window.documentOpened() && engine.view);
     }
 
     void windowAndTitleBarUseFluentSheetAtEverySize()

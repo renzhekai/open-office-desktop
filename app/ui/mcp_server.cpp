@@ -339,7 +339,7 @@ QJsonArray McpServer::tools() const
                           {QStringLiteral("printPages"), stringProperty(QStringLiteral("可选：只打印这些页，例如 1,3-4。"))},
                           {QStringLiteral("captureLinks"), flag},
                           {QStringLiteral("endSlideshow"), flag},
-                          {QStringLiteral("action"), stringProperty(QStringLiteral("可选：print 或 exportPdf，设置好以后按这个菜单项。"))},
+                          {QStringLiteral("action"), stringProperty(QStringLiteral("可选：home、print 或 exportPdf，设置好以后按这个菜单项。"))},
                           {QStringLiteral("writingFeel"), QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
                                                                       {QStringLiteral("description"),
                                                                        QStringLiteral("可选：像在设置里一样打开或关闭写作手感，"
@@ -501,10 +501,11 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
         if (arguments.value(QStringLiteral("endSlideshow")).toBool()) m_window->endSlideshow();
         const QString action = arguments.value(QStringLiteral("action")).toString();
         if (!action.isEmpty()) {
-            const QString objectName = action == QStringLiteral("print") ? QStringLiteral("printAction")
+            const QString objectName = action == QStringLiteral("home") ? QStringLiteral("homeAction")
+                : action == QStringLiteral("print") ? QStringLiteral("printAction")
                 : action == QStringLiteral("exportPdf") ? QStringLiteral("exportPdfAction") : QString();
             auto* menuAction = objectName.isEmpty() ? nullptr : m_window->findChild<QAction*>(objectName);
-            if (!menuAction) return fail(QStringLiteral("invalid_action"), QStringLiteral("action 只能是 print 或 exportPdf。"));
+            if (!menuAction) return fail(QStringLiteral("invalid_action"), QStringLiteral("action 只能是 home、print 或 exportPdf。"));
             if (!menuAction->isEnabled()) return fail(QStringLiteral("action_disabled"), QStringLiteral("现在不能用这个菜单项。"));
             menuAction->trigger();
         }

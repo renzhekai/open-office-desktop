@@ -4,7 +4,7 @@
 
 Copies the WASM candidate runtime build/full-source-run-wasm-candidate (the default entry when this
 script was written) without user state, the stage inventory or foreign offline help.
-Replaces OpenOffice.exe with build/full-source-host/bin/OpenOffice.exe
+Stages the matched OpenOffice.exe and openoffice_native_engine.dll from build/full-source-host/bin
 from a passing build_full_source_host.cmd run. The copy is made in a sibling staging directory,
 verified file by file, then renamed. Nothing in the source runtime is modified; an existing target is
 never overwritten. The marker openoffice-host-candidate.json records the replaced host and the build
@@ -37,6 +37,7 @@ from gold_runtime import gold_files, STAGE_MANIFEST
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "build" / "full-source-run-wasm-candidate"
 HOST = ROOT / "build" / "full-source-host" / "bin" / "OpenOffice.exe"
+PLUGIN = HOST.with_name("openoffice_native_engine.dll")
 HOST_EVIDENCE = ROOT / "build" / "full-source" / "host-evidence"
 TEST_RESULTS = [ROOT / "build" / "full-source-host" / name
                 for name in ("engine-contract-results.txt", "native-ui-results.txt", "assistant-results.txt")]
@@ -108,8 +109,11 @@ def main():
     if not ctest_log.is_file() or "100% tests passed" not in ctest_log.read_text(encoding="utf-8", errors="replace"):
         sys.exit(f"{ctest_log} does not record a passing CTest run")
     build_log = logs / "build.log"
-    if not build_log.is_file() or HOST.stat().st_mtime < build_log.stat().st_mtime - 600:
-        sys.exit("the host executable is not from the named build")
+    recorded = {Path(row["Path"]).name: row["Hash"].lower()
+                for row in json.loads((logs / "host-files.json").read_text(encoding="utf-8-sig"))}
+    for binary in (HOST, PLUGIN):
+        if not binary.is_file() or sha256(binary) != recorded.get(binary.name):
+            sys.exit(f"{binary.name} does not match the tested build")
     for results in TEST_RESULTS:
         if not results.is_file() or ", 0 failed," not in results.read_text(encoding="utf-8", errors="replace"):
             sys.exit(f"{results} does not record a passing suite")
@@ -145,6 +149,19 @@ def main():
         sys.exit(f"verification failed: {mismatches} mismatches, {verified} verified, {copied} copied; "
                  f"staging kept at {staging}")
 
+    from build_installer import CRT, CRT_FILES, CRT_DESTINATIONS
+    extra = [(PLUGIN, PLUGIN.name)] + [(CRT / name, (Path(folder) / name).as_posix())
+                                      for folder in CRT_DESTINATIONS for name in CRT_FILES]
+    for binary, rel in extra:
+        target_file = staging / rel
+        if target_file.exists():
+            sys.exit(f"unexpected runtime collision: {rel}")
+        shutil.copy2(binary, target_file)
+        if sha256(target_file) != (recorded[PLUGIN.name] if binary == PLUGIN else sha256(binary)):
+            sys.exit(f"copy verification failed: {rel}")
+        copied += 1
+    if host_sha != recorded[HOST.name]:
+        sys.exit("host changed during staging")
     engine_record = stage_engine(engine_source, staging / "ai-engine") if engine_source else None
 
     marker = {
@@ -156,6 +173,8 @@ def main():
         "note": "WASM marker preserved. Stage inventory, user profile and selected help languages omitted.",
         "skipped_top_level": sorted(SKIP_TOP_LEVEL),
         "files_copied": copied, "files_verified_identical": verified,
+        "native_engine": {"path": PLUGIN.name, "sha256": recorded[PLUGIN.name], "bytes": PLUGIN.stat().st_size,
+                          "build_label": args.build_label, "built_from": str(PLUGIN)},
         "host": {"path": "OpenOffice.exe", "previous_sha256": previous, "sha256": host_sha,
                  "bytes": destination.stat().st_size, "built_from": str(HOST),
                  "build_label": args.build_label,

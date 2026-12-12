@@ -259,6 +259,7 @@ def native_outputs(plan, include_host):
                 plan.error("Wrapper cache does not use isolated input: " + key)
         plan.require_input(cache, "wrapper_build_configuration", WRAPPERS)
     if include_host:
+        plan.add_file(HOST / "bin/openoffice_native_engine.dll", "openoffice_native_engine.dll", "locally_built_host", HOST)
         plan.add_file(HOST / "bin/OpenOffice.exe", "OpenOffice.exe", "locally_built_host", HOST)
         cache = HOST / "CMakeCache.txt"
         if not cache.is_file():
@@ -517,7 +518,7 @@ def stage(report, finish_host):
             raise ValueError("Only this script's engine-only stage can be finished")
         old = {item["destination"].casefold(): item for item in previous["files"]}
         actual = {p.relative_to(TARGET).as_posix().casefold() for p in TARGET.rglob("*") if p.is_file()}
-        allowed_existing = set(old) | {MARKER_NAME.casefold(), "openoffice.exe"}
+        allowed_existing = set(old) | {MARKER_NAME.casefold(), "openoffice.exe", "openoffice_native_engine.dll"}
         if not ((set(old) | {MARKER_NAME.casefold()}) <= actual) or not actual <= allowed_existing:
             raise ValueError("Engine-only stage has added or missing files; inspect before finishing")
         for name, item in old.items():
@@ -525,21 +526,22 @@ def stage(report, finish_host):
             if name not in files or files[name]["sha256"] != item["sha256"] or digest(target) != item["sha256"]:
                 raise ValueError("Engine-only stage or source changed: " + item["destination"])
         additions = [item for name, item in files.items() if name not in old]
-        if {item["destination"] for item in additions} != {"OpenOffice.exe"}:
+        if {item["destination"] for item in additions} != {"OpenOffice.exe", "openoffice_native_engine.dll"}:
             raise ValueError("Finishing is limited to the newly built host")
-        host = TARGET / "OpenOffice.exe"
-        if host.exists():
-            checked_source(host, TARGET)
-            if host.stat().st_size != additions[0]["bytes"] or digest(host) != additions[0]["sha256"]:
-                raise ValueError("Existing intermediate host does not match this build")
-        else:
-            pending = TARGET.parent / (".full-source-host.staging-" + uuid.uuid4().hex)
-            pending.mkdir()
-            report["pending_directory"] = str(pending)
-            copy_record(additions[0], pending)
-            (pending / "OpenOffice.exe").rename(host)
-            report["retained_host_transaction_directory"] = str(pending)
-            report.pop("pending_directory")
+        pending = TARGET.parent / (".full-source-host.staging-" + uuid.uuid4().hex)
+        pending.mkdir()
+        report["pending_directory"] = str(pending)
+        for item in additions:
+            host = TARGET / item["destination"]
+            if host.exists():
+                checked_source(host, TARGET)
+                if host.stat().st_size != item["bytes"] or digest(host) != item["sha256"]:
+                    raise ValueError("Existing intermediate host does not match this build")
+            else:
+                copy_record(item, pending)
+                (pending / item["destination"]).rename(host)
+        report["retained_host_transaction_directory"] = str(pending)
+        report.pop("pending_directory")
         committed = {**report, "staged": True, "status": "staged_pending_runtime_validation"}
         temporary = TARGET.parent / (".full-source-marker-" + uuid.uuid4().hex + ".json")
         write_json(temporary, committed)

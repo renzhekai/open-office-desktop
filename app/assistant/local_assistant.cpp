@@ -1,4 +1,5 @@
 #include "local_assistant.h"
+#include "hardware_limits.h"
 
 #include "markdown_html.h"
 
@@ -656,6 +657,8 @@ bool LocalAssistant::runTask(const TaskSpec& spec, const TaskInput& input)
 
 void LocalAssistant::warmUp()
 {
+    // Leave RAM for the document. Explicit requests still load the chosen model.
+    if (constrainedMemory()) return;
     if (m_state != LocalAiState::Ready || m_model.isEmpty() || cloud()) return;
     if (builtin()) {
         const CatalogModel* model = findCatalogModel(m_model);

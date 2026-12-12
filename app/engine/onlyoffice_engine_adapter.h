@@ -41,6 +41,9 @@ public:
     QWidget* createEditorWidget(QWidget* parent) override;
 
 private:
+#ifdef OPEN_OFFICE_WITH_ONLYOFFICE
+    EngineResult ensureLoaded();
+#endif
     struct Native;
     std::unique_ptr<Native> native_;
 };

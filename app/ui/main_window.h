@@ -172,6 +172,7 @@ private:
     void openAssistantFromEditor(); // 问 AI on the editor's selection toolbar
     QString chooseSaveDestination(const QString& suggestedPath, DocumentKind kind, const QString& caption);
     bool attachEditorView();
+    void returnHome();
     bool prepareReplacement(const std::function<void()>& retry, bool& discardChanges);
     void runReplaceAfterSave();
     void updateAssistantVisibility(); // the ball shows with an open document page
@@ -381,6 +382,7 @@ private:
     bool m_waitingForSavedState = false;
     bool m_editorPausedForClose = false;
     bool m_editorWasEnabledBeforeClose = true;
+    bool m_returningHome = false;
     bool m_closeHandshakeCompleted = false;
     quint64 m_nextRequestId = 0;
     quint64 m_pendingRequestId = 0;

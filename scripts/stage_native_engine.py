@@ -21,6 +21,7 @@ WRAPPERS = ROOT / "build/native-onlyoffice-qt6/bin"
 QT_BIN = Path("D:/Qt/6.11.1/msvc2022_64/bin")
 MARKER = TARGET / "openoffice-development-stage.json"
 OWN_FILES = {
+    "openoffice_native_engine.dll": ROOT / "build/native-engine/bin/openoffice_native_engine.dll",
     "OpenOffice.exe": ROOT / "build/native-engine/bin/OpenOffice.exe",
     "openoffice_qt6_documentscore.dll": WRAPPERS / "openoffice_qt6_documentscore.dll",
     "openoffice_qt6_videoplayer.dll": WRAPPERS / "openoffice_qt6_videoplayer.dll",

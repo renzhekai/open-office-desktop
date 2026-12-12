@@ -1,4 +1,8 @@
-#include "onlyoffice_engine_adapter.h"
+#include "hardware_limits.h"
+#include "native_backend.h"
+#include <qexternalmessageloop.h>
+#include <QPixmapCache>
+#include <functional>
 #include "assistant/assistant_commands.h"
 #include "assistant/document_style.h"
 
@@ -247,16 +251,6 @@ AscEditorType editorType(DocumentKind kind)
     case DocumentKind::Spreadsheet: return AscEditorType::etSpreadsheet;
     case DocumentKind::Presentation: return AscEditorType::etPresentation;
     default: return AscEditorType::etDocument;
-    }
-}
-
-QString blankSeed(DocumentKind kind)
-{
-    switch (kind) {
-    case DocumentKind::Text: return QStringLiteral("converter/empty/zh-CN/new.docx");
-    case DocumentKind::Spreadsheet: return QStringLiteral("converter/empty/zh-CN/new.xlsx");
-    case DocumentKind::Presentation: return QStringLiteral("converter/empty/zh-CN/new.pptx");
-    default: return {};
     }
 }
 
@@ -1604,8 +1598,17 @@ protected:
     }
 };
 
+// OnDestroyWindow calls ExitMessageLoop when the last browser goes away.
+// Qt owns the outer loop. Keep the queued pump and timer alive for reopening.
+class EditorPump final : public QExternalMessageLoop {
+public:
+    using QExternalMessageLoop::QExternalMessageLoop;
+    void Exit() override {}
+};
+
 class ApplicationManager final : public QAscApplicationManager {
 public:
+    IExternalMessageLoop* GetExternalMessageLoop() override { return new EditorPump(this); }
     bool externalLoopInitialized = false;
     bool IsExternalEventLoop() override
     {
@@ -1640,8 +1643,51 @@ CAscCefMenuEventListener& droppedEventSink()
 }
 } // namespace
 
-struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
-    explicit Native(OnlyOfficeEngineAdapter* adapter) : owner(adapter)
+class NativeAdapter final : public NativeBackend {
+public:
+    explicit NativeAdapter(QObject* parent = nullptr);
+    ~NativeAdapter() override;
+
+    EngineResult initializeNative(const QString& runtimeRoot, const QString& profileRoot,
+                                  int argc, char** argv) override;
+    int subprocessResult(bool& used) const override;
+    void shutdownNative() override;
+
+    EngineCapabilities capabilities() const noexcept override;
+    bool documentModified() const noexcept override;
+    bool needsCloseHandshake() const noexcept override;
+    bool canCreate(DocumentKind kind) const noexcept override;
+    EngineResult requestOpen(quint64 requestId, const QString& path, bool discardCurrentChanges) override;
+    EngineResult requestSave(quint64 requestId, const QString& path) override;
+    EngineResult requestCreate(quint64 requestId, DocumentKind kind, const QString& title,
+                               bool discardCurrentChanges) override;
+    EngineResult requestClose(quint64 requestId, bool discardChanges) override;
+    void cancelSaveDestination() override;
+    void setEditorAppearance(bool dark) override;
+    void setWritingFeel(const WritingFeel& feel) override;
+    bool supportsEditorCommand(const QString& name) const noexcept override;
+    EngineResult requestEditorCommand(quint64 requestId, const QString& name,
+                                      const QJsonObject& arguments) override;
+    bool supportsEditorAction(EditorAction action) const noexcept override;
+    bool triggerEditorAction(EditorAction action) override;
+    void answerOpenFiles(const QStringList& paths) override;
+    void answerExportDestination(const QString& path) override;
+    void answerPrint(bool accepted) override;
+    void stopSlideshow() override;
+    QWidget* createEditorWidget(QWidget* parent) override;
+
+private:
+    struct Native;
+    std::unique_ptr<Native> native_;
+};
+
+extern "C" Q_DECL_EXPORT NativeBackend* openOfficeCreateEngineV1()
+{
+    return new NativeAdapter;
+}
+
+struct NativeAdapter::Native final : CAscCefMenuEventListener {
+    explicit Native(NativeAdapter* adapter) : owner(adapter)
     {
         commandTimer = new QTimer(owner);
         commandTimer->setSingleShot(true);
@@ -1671,15 +1717,15 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         });
     }
 
-    OnlyOfficeEngineAdapter* owner;
+    NativeAdapter* owner;
     std::mutex callbackMutex;
     bool acceptsCallbacks = true;
     std::unique_ptr<ApplicationManager> manager;
     std::unique_ptr<CApplicationCEF> application;
     // The UI receives one container. Each document has its own CEF view: a
     // replacement loads beside the current view, and the old view is destroyed
-    // only after the new document is confirmed. A replacement therefore never
-    // closes the last browser, whose closure ends the native message loop.
+    // only after the new document is confirmed. Returning home destroys both
+    // the current browser and its widget, keeping just the shared context.
     QPointer<QWidget> container;
     QStackedLayout* stack = nullptr; // Owned by container.
     QPointer<EditorHost> host;       // Current document view.
@@ -1696,14 +1742,11 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
     bool initialized = false;
     bool subprocess = false;
     int subprocessExitCode = 0;
-    bool loopRunning = false;
-    bool loopReturned = false;
     bool faulted = false;
     bool ready = false;
     bool modified = false;
     bool loadRequested = false; // The current view was asked to load a document.
     bool destroyRequested = false;
-    bool closed = false;
     QString currentPath; // Empty for a new document that was never saved.
     DocumentKind currentKind = DocumentKind::Unknown;
     QString lastNativeError;
@@ -2109,6 +2152,21 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
         auto* event = new CAscMenuEvent(ASC_MENU_EVENT_TYPE_CEF_EXECUTE_COMMAND_JS);
         event->m_pData = data;
         view->Apply(event);
+    }
+
+    // The upstream AllFonts.js wait is conditional on NO_CACHE_WEB_CLOUD_SCRIPTS.
+    // Gate the converter too, without sleeping or spinning a nested UI loop.
+    void whenFontsReady(quint64 id, std::function<void()> load)
+    {
+        if (!pending.active || pending.id != id || !manager) return;
+        if (manager->IsInitFonts()) {
+            log("fonts_ready");
+            load();
+            return;
+        }
+        QTimer::singleShot(10, owner, [this, id, load = std::move(load)]() mutable {
+            whenFontsReady(id, std::move(load));
+        });
     }
 
     EditorHost* createHost()
@@ -2530,10 +2588,19 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
             if (host) host->detachNativePointer();
             setSlideshow(false);
             finishExport("native_view_closed", QStringLiteral("编辑器在导出完成前关闭。"));
-            closed = true;
+            if (host) host->deleteLater();
+            host = nullptr;
+            container = nullptr;
+            stack = nullptr;
+            modified = loadRequested = destroyRequested = false;
+            currentPath.clear();
+            currentKind = DocumentKind::Unknown;
+            lastNativeError.clear();
+            log("view_destroyed", event.type, event.viewId);
             ready = false;
             viewId = -1;
             dialogViewId = -1;
+            if (pending.active && pending.operation == EngineOperation::Close) faulted = false;
             finishCommand(refused("native_view_closed", QStringLiteral("编辑器已关闭，无法确认命令是否已执行。")));
             if (pending.active && pending.operation == EngineOperation::Close)
                 finish({true, QStringLiteral("closed"), QStringLiteral("原生编辑器已关闭。")});
@@ -2549,13 +2616,13 @@ struct OnlyOfficeEngineAdapter::Native final : CAscCefMenuEventListener {
     }
 };
 
-OnlyOfficeEngineAdapter::OnlyOfficeEngineAdapter(QObject* parent) : OfficeEngine(parent) {}
+NativeAdapter::NativeAdapter(QObject* parent) : NativeBackend(parent) {}
 
-OnlyOfficeEngineAdapter::~OnlyOfficeEngineAdapter()
+NativeAdapter::~NativeAdapter()
 {
     if (native_) native_->stopCallbacks();
     shutdownNative();
-    if (native_ && native_->viewId >= 0 && !native_->closed) {
+    if (native_ && native_->viewId >= 0) {
         // A caller violated the close handshake. Avoid destroying a manager or
         // host that CEF can still reference; retain native state until process
         // exit, detach the QObject and widget, and explicitly log the failure.
@@ -2568,33 +2635,13 @@ OnlyOfficeEngineAdapter::~OnlyOfficeEngineAdapter()
     }
 }
 
-EngineResult OnlyOfficeEngineAdapter::initializeNative(const QString& runtimeRoot,
+EngineResult NativeAdapter::initializeNative(const QString& runtimeRoot,
     const QString& profileRoot, int argc, char** argv)
 {
     if (QThread::currentThread() != thread() || !qobject_cast<QApplication*>(QCoreApplication::instance()))
         return refused("wrong_thread", QStringLiteral("原生编辑器必须在 QApplication 的界面线程初始化。"));
     if (native_) return refused("already_initialized", QStringLiteral("原生初始化已尝试；请重新启动程序。"));
-    const QString runtime = QFileInfo(runtimeRoot).canonicalFilePath();
-    if (runtime.isEmpty() || !samePath(runtime, QFileInfo(QCoreApplication::applicationDirPath()).canonicalFilePath()))
-        return refused("runtime_location_mismatch", QStringLiteral("运行依赖必须与本程序入口位于同一目录。"));
-    const QDir directory(runtime);
-    // converter/empty/<lang>/new.docx is the native blank-document seed used by
-    // CreateLocalFile; the optional converter/templates gallery is not needed.
-    for (const QString& relative : {QStringLiteral("editors_helper.exe"), QStringLiteral("libcef.dll"),
-             QStringLiteral("ascdocumentscore.dll"), QStringLiteral("converter/x2t.exe"),
-             QStringLiteral("converter/empty/zh-CN/new.docx"),
-             QStringLiteral("editors/web-apps/apps/api/documents/index.html")}) {
-        const QFileInfo file(directory.filePath(relative));
-        if (!file.isFile() || !file.isReadable())
-            return refused("runtime_incomplete", QStringLiteral("缺少必要的运行依赖：") + relative);
-    }
-    for (const QString& relative : {QStringLiteral("dictionaries")})
-        if (!QFileInfo(directory.filePath(relative)).isDir())
-            return refused("runtime_incomplete", QStringLiteral("缺少必要的运行目录：") + relative);
-    if (profileRoot.isEmpty() || !QDir::isAbsolutePath(profileRoot) || samePath(QDir::cleanPath(profileRoot), runtime))
-        return refused("invalid_profile", QStringLiteral("请提供独立的绝对路径作为引擎用户目录。"));
-    if (!QDir().mkpath(profileRoot)) return refused("profile_unwritable", QStringLiteral("无法创建引擎用户目录。"));
-
+    const QDir directory(runtimeRoot);
     native_ = std::make_unique<Native>(this);
     Native& state = *native_;
     const QString profile = QFileInfo(profileRoot).canonicalFilePath();
@@ -2629,11 +2676,18 @@ EngineResult OnlyOfficeEngineAdapter::initializeNative(const QString& runtimeRoo
     std::wstring editorParameters = L"lang=zh-CN";
     state.manager->InitAdditionalEditorParams(editorParameters);
 
+    const bool constrained = constrainedMemory();
+    if (constrained) {
+        QPixmapCache::setCacheLimit(std::min(QPixmapCache::cacheLimit(), 4096));
+        state.log("constrained_memory");
+    }
     for (int i = 0; i < argc; ++i) {
         const QByteArray argument = argv && argv[i] ? QByteArray(argv[i]) : QByteArray();
         if (!argument.startsWith("--external-message-loop")) state.argumentStorage.push_back(argument);
     }
     if (state.argumentStorage.empty()) state.argumentStorage.push_back(QFile::encodeName(QCoreApplication::applicationFilePath()));
+    // CEF also parses GetCommandLineW. ASC settings independently use explicit 1/0.
+    state.argumentStorage.push_back(constrained ? "--disable-gpu-canvas2d=1" : "--disable-gpu-canvas2d=default");
     state.argumentStorage.push_back(QByteArray("--external-message-loop=1"));
     for (auto& argument : state.argumentStorage) state.arguments.push_back(argument.data());
     state.arguments.push_back(nullptr);
@@ -2645,15 +2699,17 @@ EngineResult OnlyOfficeEngineAdapter::initializeNative(const QString& runtimeRoo
         state.subprocess = true;
         state.subprocessExitCode = result;
         state.log("subprocess_completed");
-        return refused("cef_subprocess_completed", QStringLiteral("CEF 子进程已结束。"));
+        return {true, QStringLiteral("cef_subprocess_completed"), QStringLiteral("CEF 子进程已结束。")};
     }
     if (result != 0 || !state.manager->externalLoopInitialized) {
         state.faulted = true;
         state.log("initialization_failed");
         return refused("native_initialization_failed", QStringLiteral("原生引擎初始化或 Qt 事件循环配置失败。"));
     }
-    state.manager->CheckFonts(false);
+    state.manager->CheckFonts(true);
+    state.log("font_scan_started");
     state.manager->StartSpellChecker();
+    state.log("spell_checker_started");
     state.manager->StartKeyboardChecker();
     state.initialized = true;
     state.log("initialized_not_roundtrip_verified");
@@ -2661,13 +2717,13 @@ EngineResult OnlyOfficeEngineAdapter::initializeNative(const QString& runtimeRoo
     return {true, QStringLiteral("initialized"), QStringLiteral("原生引擎已初始化，可以打开或新建 DOCX、XLSX、PPTX。")};
 }
 
-EngineCapabilities OnlyOfficeEngineAdapter::capabilities() const noexcept
+EngineCapabilities NativeAdapter::capabilities() const noexcept
 {
-    if (!native_ || !native_->initialized || native_->faulted || native_->closed) return {};
+    if (!native_ || !native_->initialized || native_->faulted) return {};
     return {true, true, native_->ready, native_->ready, true, native_->ready};
 }
 
-bool OnlyOfficeEngineAdapter::canCreate(DocumentKind kind) const noexcept
+bool NativeAdapter::canCreate(DocumentKind kind) const noexcept
 {
     // Text, spreadsheets and presentations, each from its blank seed in the runtime.
     if (!capabilities().create || !editableFormat(kind)) return false;
@@ -2675,17 +2731,17 @@ bool OnlyOfficeEngineAdapter::canCreate(DocumentKind kind) const noexcept
     return !seed.isEmpty() && QFileInfo(QDir(QCoreApplication::applicationDirPath()).filePath(seed)).isFile();
 }
 
-bool OnlyOfficeEngineAdapter::documentModified() const noexcept
+bool NativeAdapter::documentModified() const noexcept
 {
     return native_ && native_->modified;
 }
 
-bool OnlyOfficeEngineAdapter::needsCloseHandshake() const noexcept
+bool NativeAdapter::needsCloseHandshake() const noexcept
 {
-    return native_ && native_->viewId >= 0 && !native_->closed;
+    return native_ && native_->viewId >= 0;
 }
 
-QWidget* OnlyOfficeEngineAdapter::createEditorWidget(QWidget* parent)
+QWidget* NativeAdapter::createEditorWidget(QWidget* parent)
 {
     if (!capabilities().available || !native_->onOwnerThread()) return nullptr;
     Native& state = *native_;
@@ -2711,7 +2767,7 @@ QWidget* OnlyOfficeEngineAdapter::createEditorWidget(QWidget* parent)
     return box;
 }
 
-EngineResult OnlyOfficeEngineAdapter::requestOpen(quint64 requestId, const QString& path,
+EngineResult NativeAdapter::requestOpen(quint64 requestId, const QString& path,
                                                   bool discardCurrentChanges)
 {
     if (!capabilities().available) return unavailable();
@@ -2750,12 +2806,14 @@ EngineResult OnlyOfficeEngineAdapter::requestOpen(quint64 requestId, const QStri
         state.loadRequested = true;
     }
     state.show(target); // CEF needs a visible, sized parent while the document loads.
-    Native::editorOf(target)->OpenLocalFile(canonical.toStdWString(), format, L"lang=zh-CN");
+    state.whenFontsReady(requestId, [view = QPointer<EditorHost>(target), canonical, format] {
+        if (auto* editor = Native::editorOf(view)) editor->OpenLocalFile(canonical.toStdWString(), format, L"lang=zh-CN");
+    });
     emit capabilitiesChanged();
     return accepted;
 }
 
-EngineResult OnlyOfficeEngineAdapter::requestSave(quint64 requestId, const QString& path)
+EngineResult NativeAdapter::requestSave(quint64 requestId, const QString& path)
 {
     if (!native_) return unavailable();
     if (!native_->onOwnerThread())
@@ -2810,12 +2868,12 @@ EngineResult OnlyOfficeEngineAdapter::requestSave(quint64 requestId, const QStri
     return accepted;
 }
 
-void OnlyOfficeEngineAdapter::cancelSaveDestination()
+void NativeAdapter::cancelSaveDestination()
 {
     if (native_ && native_->onOwnerThread()) native_->cancelDialog();
 }
 
-void OnlyOfficeEngineAdapter::setEditorAppearance(bool dark)
+void NativeAdapter::setEditorAppearance(bool dark)
 {
     if (!native_ || !native_->onOwnerThread()) return;
     if (native_->darkAppearance == dark && !native_->appearanceChanged) {
@@ -2827,20 +2885,20 @@ void OnlyOfficeEngineAdapter::setEditorAppearance(bool dark)
     native_->applyWritingFeel(false); // the toolbar follows the appearance
 }
 
-void OnlyOfficeEngineAdapter::setWritingFeel(const WritingFeel& feel)
+void NativeAdapter::setWritingFeel(const WritingFeel& feel)
 {
     if (!native_ || !native_->onOwnerThread() || native_->writingFeel == feel) return;
     native_->writingFeel = feel;
     native_->applyWritingFeel(false);
 }
 
-bool OnlyOfficeEngineAdapter::supportsEditorAction(EditorAction action) const noexcept
+bool NativeAdapter::supportsEditorAction(EditorAction action) const noexcept
 {
     Q_UNUSED(action); // print and PDF export work in all three editors
     return capabilities().edit && editableFormat(native_->currentKind);
 }
 
-bool OnlyOfficeEngineAdapter::triggerEditorAction(EditorAction action)
+bool NativeAdapter::triggerEditorAction(EditorAction action)
 {
     if (!supportsEditorAction(action) || !native_->onOwnerThread() || !native_->editor()) return false;
     Native& state = *native_;
@@ -2862,22 +2920,22 @@ bool OnlyOfficeEngineAdapter::triggerEditorAction(EditorAction action)
     return false;
 }
 
-void OnlyOfficeEngineAdapter::answerOpenFiles(const QStringList& paths)
+void NativeAdapter::answerOpenFiles(const QStringList& paths)
 {
     if (native_ && native_->onOwnerThread()) native_->answerOpenFiles(paths);
 }
 
-void OnlyOfficeEngineAdapter::answerExportDestination(const QString& path)
+void NativeAdapter::answerExportDestination(const QString& path)
 {
     if (native_ && native_->onOwnerThread()) native_->answerExportDestination(path);
 }
 
-void OnlyOfficeEngineAdapter::answerPrint(bool accepted)
+void NativeAdapter::answerPrint(bool accepted)
 {
     if (native_ && native_->onOwnerThread()) native_->answerPrint(accepted);
 }
 
-void OnlyOfficeEngineAdapter::stopSlideshow()
+void NativeAdapter::stopSlideshow()
 {
     if (!native_ || !native_->onOwnerThread() || !native_->slideshow) return;
     // Upstream's way out of a slideshow the host ends (ceditorwindow_p.h onFullScreen).
@@ -2890,14 +2948,14 @@ void OnlyOfficeEngineAdapter::stopSlideshow()
     }
 }
 
-bool OnlyOfficeEngineAdapter::supportsEditorCommand(const QString& name) const noexcept
+bool NativeAdapter::supportsEditorCommand(const QString& name) const noexcept
 {
     // The commands are written for the text editor's API; spreadsheets and presentations
     // have their own, not wired yet.
     return capabilities().edit && editorCommandNames().contains(name) && commandFitsKind(name, native_->currentKind);
 }
 
-EngineResult OnlyOfficeEngineAdapter::requestEditorCommand(quint64 requestId, const QString& name,
+EngineResult NativeAdapter::requestEditorCommand(quint64 requestId, const QString& name,
                                                            const QJsonObject& arguments)
 {
     if (!capabilities().edit || !native_->editor()) return unavailable();
@@ -2922,7 +2980,7 @@ EngineResult OnlyOfficeEngineAdapter::requestEditorCommand(quint64 requestId, co
     return {true, QStringLiteral("accepted"), QStringLiteral("命令已交给编辑器，等待它回报结果。")};
 }
 
-EngineResult OnlyOfficeEngineAdapter::requestCreate(quint64 requestId, DocumentKind kind, const QString& title,
+EngineResult NativeAdapter::requestCreate(quint64 requestId, DocumentKind kind, const QString& title,
                                                     bool discardCurrentChanges)
 {
     if (!capabilities().available) return unavailable();
@@ -2955,12 +3013,14 @@ EngineResult OnlyOfficeEngineAdapter::requestCreate(quint64 requestId, DocumentK
     state.show(target);
     // Blank seed: converter/empty/zh-CN/new.<ext> (selected by the lang editor
     // parameter). The title names the document until its first save.
-    Native::editorOf(target)->CreateLocalFile(editorType(kind), title.toStdWString());
+    state.whenFontsReady(requestId, [view = QPointer<EditorHost>(target), kind, title] {
+        if (auto* editor = Native::editorOf(view)) editor->CreateLocalFile(editorType(kind), title.toStdWString());
+    });
     emit capabilitiesChanged();
     return accepted;
 }
 
-EngineResult OnlyOfficeEngineAdapter::requestClose(quint64 requestId, bool discardChanges)
+EngineResult NativeAdapter::requestClose(quint64 requestId, bool discardChanges)
 {
     if (!native_ || !native_->initialized) return unavailable();
     Native& state = *native_;
@@ -2984,40 +3044,27 @@ EngineResult OnlyOfficeEngineAdapter::requestClose(quint64 requestId, bool disca
     return accepted;
 }
 
-int OnlyOfficeEngineAdapter::runNativeEventLoop(bool& used)
+int NativeAdapter::subprocessResult(bool& used) const
 {
-    used = false;
-    if (!native_) return 0;
-    Native& state = *native_;
-    if (state.subprocess) { used = true; return state.subprocessExitCode; }
-    if (!state.initialized || !state.application || !state.onOwnerThread()) return 0;
-    state.loopRunning = true;
-    const int result = state.application->RunMessageLoop(used);
-    state.loopRunning = false;
-    state.loopReturned = true;
-    // Upstream keeps m_bIsMessageLoopRunned set after Run() returns. Clear it
-    // before CloseApplication so Close() can perform actual context shutdown.
-    state.application->ExitMessageLoop();
-    // The final browser can quit Qt before the queued DESTROYWINDOW snapshot
-    // and UI completion reach their receivers. Drain those queued metacalls.
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
-    state.log("message_loop_returned");
-    return result;
+    used = native_ && native_->subprocess;
+    return used ? native_->subprocessExitCode : 0;
 }
 
-void OnlyOfficeEngineAdapter::shutdownNative()
+void NativeAdapter::shutdownNative()
 {
     if (!native_) return;
     Native& state = *native_;
     if (!state.onOwnerThread()) return;
-    if (state.loopRunning || needsCloseHandshake()) {
+    if (!state.manager) return;
+    if (needsCloseHandshake()) {
         state.log("shutdown_waits_for_close_handshake");
         return;
     }
     state.timer->stop();
     state.stopCallbacks();
-    if (state.manager && !state.subprocess) state.manager->CloseApplication();
+    // RunMessageLoop was never entered. CloseApplication stops workers and
+    // calls Close with m_bIsMessageLoopRunned=false, while the pump still exists.
+    if (!state.subprocess) state.manager->CloseApplication();
     state.application.reset();
     if (state.manager) state.manager->SetEventListener(&droppedEventSink());
     state.manager.reset();

@@ -114,6 +114,8 @@ def main():
     parser.add_argument("--check-launch", action="store_true")
     args = parser.parse_args()
     marker = json.loads((SOURCE / "openoffice-host-candidate.json").read_text(encoding="utf-8"))
+    if "native_engine" in marker and sha256_file(SOURCE / "openoffice_native_engine.dll") != marker["native_engine"]["sha256"]:
+        sys.exit("the native engine differs from its candidate marker")
     if sha256_file(SOURCE / "OpenOffice.exe") != marker["host"]["sha256"]:
         sys.exit("the source runtime host is not the recorded one")
     date = datetime.date.today().strftime("%Y%m%d")

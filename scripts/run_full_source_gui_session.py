@@ -40,7 +40,12 @@ def main():
     inventory = runtime / "openoffice-full-source-stage.json"
     executable = runtime / "OpenOffice.exe"
     if host_marker.is_file():
-        expected_host = json.loads(host_marker.read_text(encoding="utf-8"))["host"]["sha256"]
+        marker = json.loads(host_marker.read_text(encoding="utf-8"))
+        expected_host = marker["host"]["sha256"]
+        if "native_engine" in marker:
+            plugin = runtime / "openoffice_native_engine.dll"
+            if hashlib.sha256(plugin.read_bytes()).hexdigest() != marker["native_engine"]["sha256"]:
+                raise RuntimeError("Staged engine is not the recorded source build")
     else:
         manifest = json.loads(inventory.read_text(encoding="utf-8"))
         expected_host = next(item["sha256"] for item in manifest["files"] if item["destination"] == "OpenOffice.exe")

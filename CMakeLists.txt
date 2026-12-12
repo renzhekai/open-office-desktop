@@ -50,7 +50,7 @@ if(OPEN_OFFICE_WITH_ONLYOFFICE)
     set_target_properties(onlyoffice_qt6 PROPERTIES
         IMPORTED_IMPLIB "${_qt_import}"
         IMPORTED_LOCATION "${ONLYOFFICE_QT_WRAPPER_BUILD}/bin/openoffice_qt6_documentscore.dll")
-    set(office_adapter_source app/engine/onlyoffice_engine_adapter_native.cpp)
+    set(office_adapter_source app/engine/onlyoffice_engine_adapter_lazy.cpp)
 endif()
 
 add_library(office_engine STATIC
@@ -64,17 +64,19 @@ target_link_libraries(office_engine PUBLIC Qt6::Widgets Qt6::PrintSupport)
 # 创作手感 of the text editor: run inside the editor page (setWritingFeel).
 qt_add_resources(office_engine "writing_feel" PREFIX "/" BASE "app/engine" FILES app/engine/writing_feel.js)
 if(OPEN_OFFICE_WITH_ONLYOFFICE)
+    add_library(openoffice_native_engine SHARED app/engine/onlyoffice_engine_adapter_native.cpp)
     target_compile_definitions(office_engine PUBLIC OPEN_OFFICE_WITH_ONLYOFFICE=1)
-    target_compile_definitions(office_engine PRIVATE WIN32 WIN64 NOMINMAX)
-    target_include_directories(office_engine PRIVATE
+    target_compile_definitions(openoffice_native_engine PRIVATE WIN32 WIN64 NOMINMAX)
+    target_include_directories(openoffice_native_engine PRIVATE
         "${ONLYOFFICE_SOURCE_ROOT}/core/Common"
         "${ONLYOFFICE_SOURCE_ROOT}/desktop-sdk/ChromiumBasedEditors/lib/include"
         "${ONLYOFFICE_SOURCE_ROOT}/desktop-sdk/ChromiumBasedEditors/lib/qt_wrapper/include")
-    target_link_libraries(office_engine PRIVATE onlyoffice_core onlyoffice_qt6)
+    target_link_libraries(openoffice_native_engine PRIVATE office_engine onlyoffice_core onlyoffice_qt6)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Network)
-add_library(office_assistant STATIC app/assistant/assistant_commands.h app/assistant/assistant_commands.cpp
+add_library(office_assistant STATIC app/hardware_limits.cpp app/hardware_limits.h
+    app/assistant/assistant_commands.h app/assistant/assistant_commands.cpp
     app/assistant/ollama_client.h app/assistant/ollama_client.cpp
     app/assistant/local_assistant.h app/assistant/local_assistant.cpp
     app/assistant/markdown_html.h app/assistant/markdown_html.cpp
@@ -96,10 +98,10 @@ if(WIN32)
 endif()
 
 if(OPEN_OFFICE_WITH_ONLYOFFICE)
-    target_link_libraries(office_engine PRIVATE office_assistant)
+    target_link_libraries(openoffice_native_engine PRIVATE office_assistant)
 endif()
 
-add_library(office_ui STATIC app/ui/main_window.h app/ui/main_window.cpp
+add_library(office_ui STATIC app/ui/single_instance.h app/ui/single_instance.cpp app/ui/main_window.h app/ui/main_window.cpp
     app/ui/brand_icon.h app/ui/brand_icon.cpp
     app/ui/spring_physics.h app/ui/spring_physics.cpp
     app/ui/assistant_art.h app/ui/assistant_art.cpp app/ui/assistant_ball.h app/ui/assistant_ball.cpp
@@ -121,6 +123,12 @@ endif()
 
 add_executable(OpenOffice WIN32 app/main.cpp app/resources/openoffice.rc)
 target_link_libraries(OpenOffice PRIVATE office_ui)
+if(OPEN_OFFICE_WITH_ONLYOFFICE)
+    add_dependencies(OpenOffice openoffice_native_engine)
+    # The host print dialog uses functions only. Native data imports live in the plugin.
+    target_link_libraries(OpenOffice PRIVATE delayimp)
+    target_link_options(OpenOffice PRIVATE /DELAYLOAD:Qt6PrintSupport.dll)
+endif()
 target_compile_definitions(OpenOffice PRIVATE OPEN_OFFICE_VERSION="${PROJECT_VERSION}")
 
 include(CTest)

@@ -1,5 +1,7 @@
 #include "engine/onlyoffice_engine_adapter.h"
 #include "ui/brand_icon.h"
+#include "ui/single_instance.h"
+#include <QQueue>
 #include "ui/main_window.h"
 #include "ui/mcp_server.h"
 #include "ui/relocation.h"
@@ -40,13 +42,21 @@ bool actionEnabled(QObject& object, const char* name)
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
-    QApplication::setWindowIcon(openoffice::brandIcon());
+#ifdef OPEN_OFFICE_WITH_ONLYOFFICE
+    // Chromium arguments are not host options. Dispatch before parser.process().
+    for (const auto& argument : app.arguments()) {
+        if (!argument.startsWith(QStringLiteral("--type="))) continue;
+        openoffice::OnlyOfficeEngineAdapter subprocess;
+        const auto root = QCoreApplication::applicationDirPath();
+        const auto init = subprocess.initializeNative(root, QDir(root).filePath(QStringLiteral("openoffice-profile")), argc, argv);
+        if (!init.ok) return 4;
+        bool used = false;
+        const int result = subprocess.runNativeEventLoop(used);
+        return used ? result : 4;
+    }
+#endif
     QApplication::setApplicationName(QStringLiteral("Open Office"));
     QApplication::setApplicationVersion(QStringLiteral(OPEN_OFFICE_VERSION));
-    QApplication::setOrganizationName(QStringLiteral("Open Office Project"));
-    QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
-    QApplication::setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 10));
-
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Open Office development build."));
     parser.addHelpOption();
@@ -68,6 +78,21 @@ int main(int argc, char* argv[])
     parser.process(app);
     if (parser.isSet(QStringLiteral("select")) && parser.isSet(QStringLiteral("open")))
         parser.showHelp(2);
+
+    openoffice::SingleInstance instance;
+    if (openoffice::SingleInstance::eligible(parser.optionNames())) {
+        const auto role = instance.start(openoffice::SingleInstance::channel(QCoreApplication::applicationDirPath()),
+                                         parser.value(QStringLiteral("open")));
+        if (role == openoffice::SingleInstance::Forwarded) return 0;
+        if (role == openoffice::SingleInstance::Failed) {
+            QMessageBox::warning(nullptr, QStringLiteral("Open Office"), QStringLiteral("无法联系已有窗口，请稍后再试。"));
+            return 5;
+        }
+    }
+    QApplication::setWindowIcon(openoffice::brandIcon());
+    QApplication::setOrganizationName(QStringLiteral("Open Office Project"));
+    QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    QApplication::setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 10));
 
     openoffice::OnlyOfficeEngineAdapter engine;
 #ifdef OPEN_OFFICE_WITH_ONLYOFFICE
@@ -93,6 +118,27 @@ int main(int argc, char* argv[])
 #endif
     openoffice::MainWindow window(&engine);
     window.resize(1240, 800);
+    QQueue<QString> requests;
+    QTimer dispatch;
+    dispatch.setInterval(50);
+    QObject::connect(&dispatch, &QTimer::timeout, &window, [&] {
+        if (window.documentBusy() || QApplication::activeModalWidget()) return;
+        dispatch.stop();
+        const auto path = requests.dequeue();
+        window.selectDocument(path);
+        if (QFileInfo(window.selectedDocumentPath()) == QFileInfo(path))
+            window.findChild<QAction*>(QStringLiteral("openDocumentAction"))->trigger();
+        if (!requests.isEmpty()) dispatch.start();
+    });
+    QObject::connect(&instance, &openoffice::SingleInstance::requested, &window, [&](const QString& path) {
+        if (window.isMinimized()) window.setWindowState(window.windowState() & ~Qt::WindowMinimized);
+        window.raise();
+        window.activateWindow();
+        if (!path.isEmpty()) {
+            requests.enqueue(path);
+            dispatch.start();
+        }
+    }, Qt::QueuedConnection);
 #ifdef OPEN_OFFICE_WITH_ONLYOFFICE
     window.setAssistantJournalPath(QDir(profileRoot).filePath(QStringLiteral("assistant-commands.jsonl")));
     window.setConversationFolder(QDir(profileRoot).filePath(QStringLiteral("conversations")));
@@ -155,8 +201,14 @@ int main(int argc, char* argv[])
                     {QStringLiteral("window_rendered"), window.isVisible()},
                     {QStringLiteral("disable_gpu_requested"), parser.isSet(QStringLiteral("disable-gpu"))},
                     {QStringLiteral("engine_connected"), capabilities.available},
+                    {QStringLiteral("engine_lazy_loaded"), engine.property("runtime_check_us").isValid()},
+                    {QStringLiteral("runtime_check_us"), engine.property("runtime_check_us").toLongLong()},
+                    {QStringLiteral("engine_load_policy"), QStringLiteral("on_demand")},
+                    {QStringLiteral("cef_initialized"), engine.property("cef_initialized").toBool()},
+                    {QStringLiteral("default_profile_created"), QDir(QCoreApplication::applicationDirPath())
+                        .exists(QStringLiteral("openoffice-profile"))},
                     {QStringLiteral("office_open_edit_save"), capabilities.available
-                        ? QStringLiteral("engine_initialized_roundtrip_not_verified_by_smoke")
+                        ? QStringLiteral("runtime_checked_roundtrip_not_verified_by_smoke")
                         : QStringLiteral("not_connected")},
                     {QStringLiteral("engine_save_enabled"), actionEnabled(window, "saveDocumentAction")},
                     {QStringLiteral("select_file_enabled"), actionEnabled(window, "selectFileAction")},
@@ -182,13 +234,7 @@ int main(int argc, char* argv[])
         // Closing the real host must use the same save/CEF handshake as its UI.
         QTimer::singleShot(delay, &window, &QWidget::close);
     }
-    bool nativeLoopUsed = false;
-    int result = 0;
-#ifdef OPEN_OFFICE_WITH_ONLYOFFICE
-    result = engine.runNativeEventLoop(nativeLoopUsed);
-#endif
-    if (!nativeLoopUsed)
-        result = app.exec();
+    const int result = app.exec();
 #ifdef OPEN_OFFICE_WITH_ONLYOFFICE
     engine.shutdownNative();
 #endif

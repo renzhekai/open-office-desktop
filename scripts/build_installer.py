@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from gold_runtime import gold_files
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "build" / "full-source-run-phase1-a1"  # --source overrides
+SOURCE = ROOT / "build" / "full-source-run-phase2-a2"  # --source overrides
 MANIFESTS = ROOT / "build" / "installer-manifests"
 CRT = Path(r"D:\Microsoft Visual Studio\18\Community\VC\Redist\MSVC\14.51.36231\x64\Microsoft.VC145.CRT")
 CRT_FILES = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
@@ -92,7 +92,12 @@ def payload(stats):
     yield from runtime
     for folder in CRT_DESTINATIONS:
         for name in CRT_FILES:
-            yield (Path(folder) / name).as_posix(), CRT / name
+            rel = (Path(folder) / name).as_posix()
+            if (SOURCE / rel).is_file():
+                if sha256(SOURCE / rel) != sha256(CRT / name):
+                    sys.exit(f"staged CRT differs from signed distribution: {rel}")
+            else:
+                yield rel, CRT / name
     if (SOURCE / "ai-engine").is_dir():
         yield "ai-engine/llama.cpp-LICENSES.txt", ENGINE_LICENSES
 
@@ -168,6 +173,9 @@ def smoke_test(app, target, software=False):
     profile = (app / "openoffice-profile").is_dir()
     ok = (exit_code == 0 and launch.get("engine_connected") is True and launch.get("window_rendered") is True
           and local and profile and (not software or launch.get("disable_gpu_requested") is True))
+    if (app / "openoffice_native_engine.dll").is_file():
+        ok = (ok and launch.get("engine_lazy_loaded") is True and launch.get("cef_initialized") is False
+              and launch.get("default_profile_created") is True)
     return {"exit_code": exit_code, "report": launch, "crt_modules_loaded": paths,
             "crt_loaded_from_app": local, "default_profile_created": profile, "ok": ok}
 
@@ -286,6 +294,16 @@ def main():
     marker = json.loads((SOURCE / "openoffice-host-candidate.json").read_text(encoding="utf-8"))
     if sha256(SOURCE / "OpenOffice.exe") != marker["host"]["sha256"]:
         sys.exit("the source runtime host is not the recorded one")
+    plugin = SOURCE / "openoffice_native_engine.dll"
+    plugin_record = marker.get("native_engine")
+    plugin_signature = None
+    if plugin_record or plugin.exists() or SOURCE.name == "full-source-run-phase2-a2":
+        if not plugin_record or not plugin.is_file() or sha256(plugin) != plugin_record["sha256"]:
+            sys.exit("native engine differs from candidate marker")
+        plugin_signature = signature(plugin)
+        # Local development binaries have no publisher certificate. Pin their exact build hash.
+        if plugin_signature["status"] not in ("NotSigned", "Valid"):
+            sys.exit(f"native engine signature check failed: {plugin_signature}")
     for folder, build in marker.get("ai_engine", {}).get("builds", {}).items():
         for name, expected in build.get("sha256", {}).items():
             if sha256(SOURCE / "ai-engine" / folder / name) != expected:
@@ -339,6 +357,7 @@ def main():
         "source_runtime": str(SOURCE),
         "source_host_candidate_marker_sha256": sha256(SOURCE / "openoffice-host-candidate.json"),
         "host_sha256": marker["host"]["sha256"],
+        "native_engine": plugin_record, "native_engine_signature": plugin_signature,
         **stats,
         "crt_dir": str(CRT), "crt_files": crt, "crt_destinations": ["{app}", "{app}\\converter"],
         "crt_license": "Visual Studio Distributable Code: files in VC\\Redist may be distributed unmodified with "
