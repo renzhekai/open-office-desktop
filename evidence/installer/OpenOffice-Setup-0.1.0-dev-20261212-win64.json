@@ -1,0 +1,178 @@
+{
+  "kind": "open-office-installer",
+  "created_utc": "2026-12-12T18:39:33.782865+00:00",
+  "setup": "D:\\open office\\dist\\OpenOffice-Setup-0.1.0-dev-20261212-win64.exe",
+  "setup_bytes": 363658505,
+  "setup_sha256": "3410f0285af5d74cb91521159a7ff154f5d60c7b0aaa4b216ecfeadcfa884273",
+  "setup_signed": false,
+  "compile_seconds": 67.33,
+  "compiler": {
+    "path": "D:\\open office\\dependencies\\innosetup-6.7.4\\install\\ISCC.exe",
+    "version": "0.0.0.0",
+    "signature": {
+      "status": "Valid",
+      "subject": "CN=Pyrsys B.V., O=Pyrsys B.V., S=Noord-Holland, C=NL"
+    }
+  },
+  "source_runtime": "D:\\open office\\build\\full-source-run-phase1-a1",
+  "source_host_candidate_marker_sha256": "5abc22d5c4198f057c64f4f058bc3dbff8d1fcc80cc7b2ff53a49cf41bc64b58",
+  "host_sha256": "95a988157d7f7f8bc51f641cadc2403e300806a6ddd4a5866e1c05f031d3fe1b",
+  "excluded_foreign_help_files": 15032,
+  "excluded_foreign_help_bytes": 326637354,
+  "excluded_stage_manifest_bytes": 12336755,
+  "runtime_files": 6529,
+  "runtime_bytes": 1401590569,
+  "installer_exclusions": {
+    "excluded_foreign_help_files": 0,
+    "excluded_foreign_help_bytes": 0,
+    "excluded_stage_manifest_bytes": 0
+  },
+  "policy": "gold",
+  "payload_files": 6540,
+  "payload_bytes": 1403963844,
+  "unique_source_blobs": 5956,
+  "deduplicated_files": 584,
+  "unique_source_bytes": 1324062381,
+  "deduplicated_bytes": 79901463,
+  "files_manifest": "D:\\open office\\build\\installer-manifests\\OpenOffice-Setup-0.1.0-dev-20261212-win64.iss",
+  "files_manifest_sha256": "955586886dfee6a019543f6b53b213874429330c933c101fa2e1d5bdd6e9f61b",
+  "crt_dir": "D:\\Microsoft Visual Studio\\18\\Community\\VC\\Redist\\MSVC\\14.51.36231\\x64\\Microsoft.VC145.CRT",
+  "crt_files": {
+    "msvcp140.dll": {
+      "sha256": "7c26614e1d733892c2deac7e245ce115504b1d80592dd0a01b08e3e5a55f89ca",
+      "version": "14.51.36247.0",
+      "signature": {
+        "status": "Valid",
+        "subject": "CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+      }
+    },
+    "msvcp140_1.dll": {
+      "sha256": "206c931bf90fdad8816de3b5e2ef80b2bcaa9406c89ecc05fe6fddffe251e982",
+      "version": "14.51.36247.0",
+      "signature": {
+        "status": "Valid",
+        "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+      }
+    },
+    "msvcp140_2.dll": {
+      "sha256": "d50d7883f20d1dc6191768d3746f52dd9cac89c346ffaed5be1f110c2f34a838",
+      "version": "14.51.36247.0",
+      "signature": {
+        "status": "Valid",
+        "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+      }
+    },
+    "vcruntime140.dll": {
+      "sha256": "d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7",
+      "version": "14.51.36247.0",
+      "signature": {
+        "status": "Valid",
+        "subject": "CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+      }
+    },
+    "vcruntime140_1.dll": {
+      "sha256": "a7146c08f89fe5b04541ab507cdb59ff7b44534d4ba3c668a426c6450a03434e",
+      "version": "14.51.36247.0",
+      "signature": {
+        "status": "Valid",
+        "subject": "CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+      }
+    }
+  },
+  "crt_destinations": [
+    "{app}",
+    "{app}\\converter"
+  ],
+  "crt_license": "Visual Studio Distributable Code: files in VC\\Redist may be distributed unmodified with the program (https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution)",
+  "script_sha256": {
+    "OpenOffice.iss": "1e748dfb69f529a306c6ea0f1338f0a2c199ae1c7b7ecb344abdfece4a6a6bd8",
+    "ChineseSimplified.isl": "2eb3ee87db29335ab96050b98845c21d033826aaec1b8567156c0c7f3b86bedc",
+    "安装前说明.txt": "05715b9927ff859682129eacb15536f2bf1474e71a8249eef37d57433dc6a9cb"
+  },
+  "engine_licenses_sha256": "4b3904f34b2ef9e56f37212f6aacce7353aebb7b8cdafcb075268e1577c0cb5f",
+  "iscc_log": "D:\\open office\\evidence\\installer\\OpenOffice-Setup-0.1.0-dev-20261212-win64-iscc.log",
+  "tested_on_other_machine": false,
+  "install_test": {
+    "folder": "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64",
+    "install_exit_code": 0,
+    "ok": true,
+    "install_seconds": 40,
+    "uninstall_entry_seen_after_seconds": 40,
+    "uninstall_entry_after_install": {
+      "Inno Setup: Setup Version": "6.7.4",
+      "Inno Setup: App Path": "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app",
+      "InstallLocation": "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\",
+      "Inno Setup: Icon Group": "Open Office",
+      "Inno Setup: No Icons": 1,
+      "Inno Setup: User": "18268",
+      "Inno Setup: Selected Tasks": "",
+      "Inno Setup: Deselected Tasks": "desktopicon",
+      "Inno Setup: Language": "chs",
+      "DisplayName": "Open Office（开发版）",
+      "DisplayIcon": "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\OpenOffice.exe",
+      "UninstallString": "\"D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\unins000.exe\"",
+      "QuietUninstallString": "\"D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\unins000.exe\" /SILENT",
+      "DisplayVersion": "0.1.0",
+      "Publisher": "Open Office Project",
+      "NoModify": 1,
+      "NoRepair": 1,
+      "InstallDate": "20261212",
+      "MajorVersion": 0,
+      "MinorVersion": 1,
+      "VersionMajor": 0,
+      "VersionMinor": 1,
+      "EstimatedSize": 1375409
+    },
+    "installed_files": 6542,
+    "sha256_verified": 6540,
+    "file_mismatches": [],
+    "extra_files": [
+      "unins000.dat",
+      "unins000.exe"
+    ],
+    "expected_extra_files": [
+      "unins000.dat",
+      "unins000.exe"
+    ],
+    "engine_licenses_installed": true,
+    "links": [],
+    "files_ok": true,
+    "launch": {
+      "exit_code": 0,
+      "report": {
+        "application": "Open Office",
+        "disable_gpu_requested": false,
+        "engine_connected": true,
+        "engine_save_enabled": false,
+        "height": 808,
+        "office_open_edit_save": "engine_initialized_roundtrip_not_verified_by_smoke",
+        "platform_plugin": "windows",
+        "prototype": true,
+        "qt_version": "6.11.1",
+        "select_file_enabled": true,
+        "snapshot_kind": "application QWidget render; native CEF child content requires desktop capture",
+        "snapshot_saved": false,
+        "version": "0.1.0",
+        "width": 1245,
+        "window_rendered": true
+      },
+      "crt_modules_loaded": [
+        "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\VCRUNTIME140.dll",
+        "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\MSVCP140.dll",
+        "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\VCRUNTIME140_1.dll",
+        "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\MSVCP140_1.dll",
+        "D:\\open office\\build\\installer-check\\OpenOffice-Setup-0.1.0-dev-20261212-win64\\app\\MSVCP140_2.dll"
+      ],
+      "crt_loaded_from_app": true,
+      "default_profile_created": true,
+      "ok": true
+    },
+    "uninstall": {
+      "exit_code": 0,
+      "entry_removed": true,
+      "folder_removed": true,
+      "remaining_files": 0,
+      "remaining_outside_profile": []
+    }
+  }
+}

@@ -51,6 +51,7 @@ int main(int argc, char* argv[])
     parser.setApplicationDescription(QStringLiteral("Open Office development build."));
     parser.addHelpOption();
     parser.addVersionOption();
+    parser.addOption({QStringLiteral("disable-gpu"), QStringLiteral("Disable GPU acceleration in the native editor.")});
     parser.addOption({QStringLiteral("select"), QStringLiteral("Select a local file for metadata only."), QStringLiteral("path")});
     parser.addOption({QStringLiteral("open"), QStringLiteral("Open a local document with the native engine."), QStringLiteral("path")});
     parser.addOption({QStringLiteral("onlyoffice-runtime"), QStringLiteral("Verified native runtime beside this executable."), QStringLiteral("path")});
@@ -152,6 +153,7 @@ int main(int argc, char* argv[])
                     {QStringLiteral("platform_plugin"), QApplication::platformName()},
                     {QStringLiteral("prototype"), true},
                     {QStringLiteral("window_rendered"), window.isVisible()},
+                    {QStringLiteral("disable_gpu_requested"), parser.isSet(QStringLiteral("disable-gpu"))},
                     {QStringLiteral("engine_connected"), capabilities.available},
                     {QStringLiteral("office_open_edit_save"), capabilities.available
                         ? QStringLiteral("engine_initialized_roundtrip_not_verified_by_smoke")

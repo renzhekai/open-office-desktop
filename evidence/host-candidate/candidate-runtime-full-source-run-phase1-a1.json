@@ -1,0 +1,82 @@
+{
+  "kind": "open-office-host-candidate-runtime",
+  "created_utc": "2026-12-12T18:10:08.335107+00:00",
+  "source_runtime": "D:\\open office\\build\\full-source-run-wasm-candidate",
+  "source_wasm_candidate_marker_sha256": "fc9ada15185359858e208348595ab6c80744d37475187cb251605d7499c0cb26",
+  "policy": "gold",
+  "exclusions": {
+    "excluded_foreign_help_files": 15032,
+    "excluded_foreign_help_bytes": 326637354,
+    "excluded_stage_manifest_bytes": 12336755
+  },
+  "note": "WASM marker preserved. Stage inventory, user profile and selected help languages omitted.; ai-engine/ holds the built-in AI engine (llama.cpp), added after the copy check",
+  "skipped_top_level": [
+    "openoffice-full-source-stage.json",
+    "openoffice-profile"
+  ],
+  "files_copied": 5939,
+  "files_verified_identical": 5938,
+  "host": {
+    "path": "OpenOffice.exe",
+    "previous_sha256": "06440c570995b41d4a1d24e6a65856f2c3c1d6a2611b5806831674e6a6db474d",
+    "sha256": "95a988157d7f7f8bc51f641cadc2403e300806a6ddd4a5866e1c05f031d3fe1b",
+    "bytes": 2948608,
+    "built_from": "D:\\open office\\build\\full-source-host\\bin\\OpenOffice.exe",
+    "build_label": "phase1-a1-1",
+    "build_log_sha256": "f514fc4842a9379f9759c15cda1b997f741179bf6d8fba5b766f1a715d88f51b",
+    "ctest_log_sha256": "6bbc7322541a064b8ebaf58d4a6d4c710ec6f1e9d9b4b62a2b70c2e45488c3be",
+    "test_results_sha256": {
+      "engine-contract-results.txt": "7ffe305372ebdf19357ccdcdabce4628444fa9e30905beb8a8e1f0c29fd3dbeb",
+      "native-ui-results.txt": "1064c483fd828b561ab2900a0e026227714a21700571e649918843a5683136ba",
+      "assistant-results.txt": "e6a695934203d1c98f9ddd6c8c7a45a3e540b0987b73baba4df15592c77df49b"
+    }
+  },
+  "gui_regression_verified": false,
+  "ai_engine": {
+    "source": "D:\\open office\\dependencies\\llama.cpp-b12202",
+    "layout": "shared-cpu",
+    "builds": {
+      "cpu": {
+        "from": "win-cpu-x64",
+        "files": 23,
+        "llama_server_sha256": "e3009ccf4f0623c73d25db49f9f8bdcfd387b053c30adc89d9f48b2f9e88e3f6",
+        "sha256": {
+          "LICENSE-LLVM-OpenMP": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+          "ggml-base.dll": "0c2569026631db1623addabc02f19ac9e22b53690a1af4dd7d70eb527eb0d774",
+          "ggml-cpu-alderlake.dll": "114a5920f60f6d7b787d6bc5b0a4bbeeb8142b303cd5976c66517a2084630b74",
+          "ggml-cpu-cannonlake.dll": "2a591f4de1af4c1bff89db2bbeba57b764d9cff5a191a6d07216d51a0f9d3f30",
+          "ggml-cpu-cascadelake.dll": "1887bbbeabbe97b28a5888c79ea2728a4c33d80f99409a5d78194cd6542b3a4a",
+          "ggml-cpu-cooperlake.dll": "15a07644585b9a676c5036c4875c9febaef3548b6233229ae04ced36c6e8a5b9",
+          "ggml-cpu-haswell.dll": "36000da43d3880e8dfd1a4485aad6f96540dd895a2b46076c5edf51809ce7e91",
+          "ggml-cpu-icelake.dll": "720c240498be18a2aeb95573b41fa6d1fd4b761fff6e197fc17d38509d435288",
+          "ggml-cpu-ivybridge.dll": "61938ed36eecc191283870d63beddc931b422760aff43a9a384e57b58d41d2eb",
+          "ggml-cpu-piledriver.dll": "d8af165437d80038e6adf77c2e4ad126f29b5aa6a07b01b6f55aa3033d97ffe3",
+          "ggml-cpu-sandybridge.dll": "d6e0b661fe3f4077f9effad09a001924dfdf7a93937d8b595f3a10550e1b1f81",
+          "ggml-cpu-sapphirerapids.dll": "77c34874a89937849b5d08b377e1049a0fb57acdde2afee78dfd549829867008",
+          "ggml-cpu-skylakex.dll": "a6cc42798c7eb774bd868405090f3bbe26c83d9a5894c91f795214ced79008e5",
+          "ggml-cpu-sse42.dll": "52129c1b0a19ece5ee16b00d9d325cc2462c3c5a9009e39e28f6e376b1a8fb61",
+          "ggml-cpu-x64.dll": "1f86f8f094cc9268258b5d99dc652cd813d773941913d8d4b6ff7e34bef81a1d",
+          "ggml-cpu-zen4.dll": "9c71ec6b47d238f890b2c2bd254922915a551256209661ff3bff0fd4d4ccf878",
+          "ggml.dll": "551983d2fe88aa7b5c3bad8ef6125af0ea773f3b0f6824abbf396d7171877926",
+          "libomp.dll": "a12116ba72d1d6820407cf30be23da04ce79d6bb8a71a5ee71759c5a1faa6f1c",
+          "llama-common.dll": "ed3d3a7835ad4de33026871d48b5050a59df3c90b1b4d1b5c9bb12d97535771c",
+          "llama-server-impl.dll": "5c1d403e675507f289fd02707507fe4c58aa4aa5c8f3ac0fd02afa0b28f514ce",
+          "llama-server.exe": "e3009ccf4f0623c73d25db49f9f8bdcfd387b053c30adc89d9f48b2f9e88e3f6",
+          "llama.dll": "19a7d93d6d504a4eb86429bb4da9ad1c63b3ce219e8b05577a3fbff359099b24",
+          "mtmd.dll": "ce3fa1dd64d478ed878034ecbae0e29842a54c0033b55c06d727db1dcadc7c41"
+        }
+      },
+      "vulkan": {
+        "from": "win-vulkan-x64",
+        "files": 2,
+        "llama_server_sha256": "e3009ccf4f0623c73d25db49f9f8bdcfd387b053c30adc89d9f48b2f9e88e3f6",
+        "sha256": {
+          "ggml-vulkan.dll": "d8d257cf2276c1baaef6a538c524c15df81f0daa38e959582f4723aab4cff0af",
+          "llama-server.exe": "e3009ccf4f0623c73d25db49f9f8bdcfd387b053c30adc89d9f48b2f9e88e3f6"
+        }
+      }
+    }
+  },
+  "target": "D:\\open office\\build\\full-source-run-phase1-a1",
+  "marker_sha256": "5abc22d5c4198f057c64f4f058bc3dbff8d1fcc80cc7b2ff53a49cf41bc64b58"
+}

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Assemble a candidate runtime that differs from the default entry only by a newly built host.
+"""Assemble a gold candidate with a tested host and optional shared llama.cpp server.
 
 Copies the WASM candidate runtime build/full-source-run-wasm-candidate (the default entry when this
-script was written; since 2026-11-06 the default is the host candidate it produced) without its
-openoffice-profile user state to a new directory and replaces only OpenOffice.exe with build/full-source-host/bin/OpenOffice.exe
+script was written) without user state, the stage inventory or foreign offline help.
+Replaces OpenOffice.exe with build/full-source-host/bin/OpenOffice.exe
 from a passing build_full_source_host.cmd run. The copy is made in a sibling staging directory,
 verified file by file, then renamed. Nothing in the source runtime is modified; an existing target is
 never overwritten. The marker openoffice-host-candidate.json records the replaced host and the build
@@ -31,6 +31,9 @@ import sys
 import uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
+from gold_runtime import gold_files, STAGE_MANIFEST
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "build" / "full-source-run-wasm-candidate"
 HOST = ROOT / "build" / "full-source-host" / "bin" / "OpenOffice.exe"
@@ -38,7 +41,7 @@ HOST_EVIDENCE = ROOT / "build" / "full-source" / "host-evidence"
 TEST_RESULTS = [ROOT / "build" / "full-source-host" / name
                 for name in ("engine-contract-results.txt", "native-ui-results.txt", "assistant-results.txt")]
 EVIDENCE = ROOT / "evidence" / "host-candidate"
-SKIP_TOP_LEVEL = {"openoffice-profile"}  # user state of the source runtime; the candidate starts fresh
+SKIP_TOP_LEVEL = {"openoffice-profile", STAGE_MANIFEST}
 MARKER = "openoffice-host-candidate.json"
 
 
@@ -48,6 +51,33 @@ def sha256(path):
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def stage_engine(source, target):
+    cpu = source / "win-cpu-x64"
+    vk = source / "win-vulkan-x64"
+    # b12202 的 PE 导入表、动态后端及许可证。绝不按构建机的指令集裁切。
+    shared = {"llama-server.exe", "llama-server-impl.dll", "llama.dll", "llama-common.dll",
+              "mtmd.dll", "ggml.dll", "ggml-base.dll", "libomp.dll", "LICENSE-LLVM-OpenMP",
+              "ggml-cpu-x64.dll", "ggml-cpu-sse42.dll"}
+    for folder in (cpu, vk):
+        shared.update(p.name for p in folder.glob("ggml-cpu-*.dll"))
+    for name in sorted(shared):
+        if sha256(cpu / name) != sha256(vk / name):
+            sys.exit(f"engine builds cannot share {name}: different contents")
+    record = {"source": str(source), "layout": "shared-cpu", "builds": {}}
+    for folder, origin, names in (("cpu", cpu, shared), ("vulkan", vk, {"llama-server.exe", "ggml-vulkan.dll"})):
+        dest = target / folder
+        dest.mkdir(parents=True)
+        hashes = {}
+        for name in sorted(names):
+            shutil.copy2(origin / name, dest / name)
+            hashes[name] = sha256(dest / name)
+            if hashes[name] != sha256(origin / name):
+                sys.exit(f"engine copy verification failed: {dest / name}")
+        record["builds"][folder] = {"from": origin.name, "files": len(names),
+                                    "llama_server_sha256": hashes["llama-server.exe"], "sha256": hashes}
+    return record
 
 
 def main():
@@ -87,14 +117,11 @@ def main():
     staging = target.parent / f".{target.name}.staging-{uuid.uuid4().hex}"
     staging.mkdir(parents=True)
     copied = 0
-    for dirpath, dirnames, filenames in os.walk(SOURCE):
-        rel = Path(dirpath).relative_to(SOURCE)
-        if rel == Path("."):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_TOP_LEVEL]
-        (staging / rel).mkdir(parents=True, exist_ok=True)
-        for name in filenames:
-            shutil.copy2(Path(dirpath) / name, staging / rel / name)
-            copied += 1
+    exclusions = {}
+    for rel, path in gold_files(SOURCE, exclusions):
+        (staging / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, staging / rel)
+        copied += 1
 
     destination = staging / "OpenOffice.exe"
     previous = sha256(destination)
@@ -118,31 +145,15 @@ def main():
         sys.exit(f"verification failed: {mismatches} mismatches, {verified} verified, {copied} copied; "
                  f"staging kept at {staging}")
 
-    engine_record = None
-    if engine_source:
-        engine_record = {"source": str(engine_source), "builds": {}}
-        for build, folder in (("win-vulkan-x64", "vulkan"), ("win-cpu-x64", "cpu")):
-            source_dir = engine_source / build
-            target_dir = staging / "ai-engine" / folder
-            files = 0
-            for dirpath, _, filenames in os.walk(source_dir):
-                rel = Path(dirpath).relative_to(source_dir)
-                (target_dir / rel).mkdir(parents=True, exist_ok=True)
-                for name in filenames:
-                    shutil.copy2(Path(dirpath) / name, target_dir / rel / name)
-                    if sha256(target_dir / rel / name) != sha256(Path(dirpath) / name):
-                        sys.exit(f"engine copy verification failed: {rel / name}; staging kept at {staging}")
-                    files += 1
-            engine_record["builds"][folder] = {"from": build, "files": files,
-                                               "llama_server_sha256": sha256(target_dir / "llama-server.exe")}
+    engine_record = stage_engine(engine_source, staging / "ai-engine") if engine_source else None
 
     marker = {
         "kind": "open-office-host-candidate-runtime",
         "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "source_runtime": str(SOURCE),
         "source_wasm_candidate_marker_sha256": sha256(SOURCE / "openoffice-wasm-candidate.json"),
-        "note": "openoffice-full-source-stage.json and openoffice-wasm-candidate.json are copied unchanged and "
-                "describe the source runtime; this file lists the only difference",
+        "policy": "gold", "exclusions": exclusions,
+        "note": "WASM marker preserved. Stage inventory, user profile and selected help languages omitted.",
         "skipped_top_level": sorted(SKIP_TOP_LEVEL),
         "files_copied": copied, "files_verified_identical": verified,
         "host": {"path": "OpenOffice.exe", "previous_sha256": previous, "sha256": host_sha,

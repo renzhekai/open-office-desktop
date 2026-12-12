@@ -37,13 +37,13 @@ def main():
         parser.error("a non-default runtime must be a recorded WASM candidate runtime")
     if not re.fullmatch(r"[a-z0-9-]+", args.label):
         parser.error("label must contain lowercase alphanumeric/hyphen")
-    manifest = json.loads((runtime / "openoffice-full-source-stage.json").read_text(encoding="utf-8"))
+    inventory = runtime / "openoffice-full-source-stage.json"
     executable = runtime / "OpenOffice.exe"
-    host_record = next(item for item in manifest["files"] if item["destination"] == "OpenOffice.exe")
-    expected_host = host_record["sha256"]
     if host_marker.is_file():
-        # A host candidate differs from its source runtime only by the host it records.
         expected_host = json.loads(host_marker.read_text(encoding="utf-8"))["host"]["sha256"]
+    else:
+        manifest = json.loads(inventory.read_text(encoding="utf-8"))
+        expected_host = next(item["sha256"] for item in manifest["files"] if item["destination"] == "OpenOffice.exe")
     if hashlib.sha256(executable.read_bytes()).hexdigest() != expected_host:
         raise RuntimeError("Staged host is not the recorded new source-build entry")
     profile = ROOT / "build/full-source-profiles" / args.label
@@ -70,7 +70,7 @@ def main():
     result = {"started_at_utc": stamp(), "command": command,
               "profile": str(profile), "profile_existed_before": False,
               "entry_sha256": expected_host,
-              "stage_manifest_sha256": hashlib.sha256((runtime / "openoffice-full-source-stage.json").read_bytes()).hexdigest(),
+              "stage_manifest_sha256": hashlib.sha256(inventory.read_bytes()).hexdigest() if inventory.is_file() else None,
               "runtime": str(runtime),
               "wasm_candidate_marker_sha256": (hashlib.sha256(candidate_marker.read_bytes()).hexdigest()
                                                if candidate_marker.is_file() else None),

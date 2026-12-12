@@ -27,6 +27,7 @@ public:
     static QString engineRoot();
     // The server program of one build ("vulkan" or "cpu"); empty when missing.
     static QString serverProgram(const QString& build);
+    static void configureServer(QProcess& process, const QString& program);
     bool available() const;
     // Picks the engine device for a graphics card from the server's device list
     // (lines like "  Vulkan0: NVIDIA GeForce ... (11944 MiB, ...)"): the one named
@@ -49,6 +50,7 @@ signals:
     void failed(QString message);
 
 private:
+    void launch(bool tryGpu);
     void poll();
     void fail(const QString& message);
     QString explainExit() const;
@@ -64,6 +66,7 @@ private:
     QByteArray m_log; // the last part of the engine's output, for explaining failures
     bool m_ready = false;
     bool m_starting = false;
+    bool m_tryCpuOnFailure = false;
 };
 
 } // namespace openoffice

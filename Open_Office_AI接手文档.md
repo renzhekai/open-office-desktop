@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新：2026-12-12（北京时间），更新者：Antigravity（监督员）＋ `codex-cli`，第 96 条：分三批完成写论文体验 A–F 全量修复、Logo 方案 A（琉璃折角）全端换标与 C 档 PPT 6 类大厂版式/智能起草，0 警告编译、CTest 147/147 全绿、真机渲染复检通过（均未提交、未换 `OpenOffice.exe`）  
+最后更新于 2026-12-12，Codex。第 98 条完成阶段 1 A1 默认 gold 打包瘦身和真实安装验收，本轮未提交、未发布。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -16,6 +16,8 @@
 - **项目根目录还有一份 `交接文档.md`（用户全局规则，2026-11-09 起）：** 按固定八项（用户要求、项目要求、当前进度、已完成、正在进行、未完成/待办、接手要点和坑、更新日志）写的简明版。每轮结束前和本文一起更新；本文保留详细历史。
 
 ## 0. 当前速览
+
+**2026-12-12，Codex，第 98 条。** 最新本机包为 `dist/OpenOffice-Setup-0.1.0-dev-20261212-win64.exe`，默认打包源为 `build/full-source-run-phase1-a1`。保留 r22、r23、WASM 原目录和旧安装包。以下旧版本记录仅作历史参考。
 
 **最终目标：** 用户自己的 Windows 开源办公软件。第一版不含 AI，功能接近 Microsoft Office，所有功能免费，文件兼容性高；第二阶段再加本地部署的 AI 助手和专用 MCP。底座已定为 ONLYOFFICE v10.0.0，保留其署名和标识。详见第 2 节和附录 A。
 
@@ -417,6 +419,8 @@ CEF 109 与 Qt 没有在本项目从源码重编。字体、空白模板等非�
 此前 Library 传输未完成。本轮核查两个 `openoffice-library-transfer-*` 临时目录和 `.library-handoff-6gd98x4t` 均为空，未删除。本文由项目现有材料直接生成，不声称与 Library 文件 ID `libfile_e58b050db29c8191a6996541a41334c7` 的最新版内容一致，也不声称已经回写 Library。
 
 ## 8. 未完成清单与接手顺序
+
+A1 已获用户正式批准并完成。当前打包使用 `scripts/gold_runtime.py` 统一候选目录和旧源筛选。继续保留渲染、媒体、CRT、全 CPU 后端及编辑功能，安装文件独立展开。无本轮待决项。跨机验证仍需真实无 AVX2、驱动异常及 exFAT 环境。用户要求本轮不得执行 git commit。
 
 ### 8.1 下一工程目标：补齐源码资产
 
@@ -1659,6 +1663,14 @@ python -B scripts/verify_full_source_docx_sample.py
       - `assistant_tasks.{h,cpp}`、`local_assistant.{h,cpp}`、`main_window.cpp`、`assistant_ball.{h,cpp}` 接入演示智能起草与顺序执行计划卡（确定性校验首尾闭环、防连续 3 页同版式、限制要点、过滤材料中未出现的指标值），同步更新单页加页提示词。
       - `batch3-ppt-6` 编译 **0 警告**、CTest **3/3 套件共 147 项全绿**（engine_contract 24、native_ui 63、assistant 60），开发产物 `build/full-source-run-dev/OpenOffice.batch3-ppt.exe`；真实 ONLYOFFICE 引擎导出稳重蓝 6 页（覆盖全部 6 版式）与学院酒红 3 页（字体与色板同步切换），保存重开读回与 1 步撤销全部通过，监督员逐页肉眼复检总览图通过（证据 `build/assistant-live/batch3-ppt/`）。
     - **留待确认与已知边界：** ① 演示形状仍继承约 1px 主题底边/微阴影（`SetShadow(null)` 未清主题 `effectRef`）；② 演示智能起草已通过模拟模型界面单测，尚未跑真实本地模型端到端实测；③ 第 94 条与第 96 条改动均停在工作区**未提交推送**、`build/full-source-run-dev/OpenOffice.exe` 未替换、未出新安装包，等用户验收拍板。
+
+97. **阶段 1 A1 打包预检（2026-12-12，Codex）**。用户要求先 review 方案再写代码。在 `272d00c` 下检查帮助动态加载和开发脚本对构建清单的引用，用 dumpbin 检查 b12202 两份发行目录。Vulkan 运行时需要将 CPU 目录同时用作子进程 PATH 搜索项和工作目录。中文空格路径实跑 Qwen3-1.7B-Q8_0，Vulkan 29/29 层上卡，模拟无 Vulkan 的 CPU、单独 x64 与 SSE4.2 后端均通过健康检查并生成文本，记录在 `build/assistant-live/phase1-pack/`。未在无 AVX2 硬件实测。方案待 review，尚未构建与试装。
+
+98. **阶段 1 A1 实施与验收（2026-12-12，Codex）**。用户批准第 97 条方案，要求直接编译、试装、验证双后端、更新两份文档，不提交。基线 `272d00c`，未修改 upstream 和三个受保护的运行目录。
+    - **实现**。装配与打包统一排除根构建清单和两种帮助路径下的 de、es、fr、it、pt、ru、sr-Latn、tr，保留原有 en 和公共资源。源中无独立 zh 帮助。GUI 会话脚本优先核对宿主标记。b12202 共享布局 CPU 目录 23 文件，含 14 个 CPU 后端；Vulkan 目录 2 文件。探测和启动仅对子进程指定 PATH 和工作目录，GPU 启动失败自动重试 CPU，旧双目录和发行版布局均已实跑。宿主接受 `--disable-gpu`。新增共享布局单测。
+    - **构建**。`scripts/build_full_source_host.cmd phase1-a1-1` 零警告，CTest 三套件 24、63、61 项均通过，0 跳过。使用 `python -I scripts/stage_host_candidate_runtime.py --target build/full-source-run-phase1-a1 --build-label phase1-a1-1 --ai-engine dependencies/llama.cpp-b12202` 装配，`python -I scripts/complete_runtime_extras.py build/full-source-run-phase1-a1` 新增 562 份主题相关文件、用英文原文补齐 442 个中文语言包缺失键，5 个编辑器复查均无缺键。单独调用 x2t 未传字体参数时首次转换失败，改用生成的 AllFonts.js 和字体目录后 DOCX、XLSX、PPTX 均转出可读 PDF，同时补齐表格缓存。候选目录由 r23 的 21,642 文件、1,821,029,456 字节降至 6,529 文件、1,401,590,569 字节，不计用户资料。
+    - **打包**。`python -I scripts/build_installer.py --source build/full-source-run-phase1-a1 --test`。ISCC 与五个 CRT 文件签名有效，宿主和 AI 文件哈希通过。按 SHA-256 分组后逐字节比对，`build/installer-manifests/OpenOffice-Setup-0.1.0-dev-20261212-win64.iss` 中 6,540 个目标使用 5,956 份压缩源，减少 584 次重复，原始重复内容 79,901,463 字节。编译进程 67.33 秒，ISCC 内部 57.141 秒。新包 363,658,505 字节，SHA-256 `3410f0285af5d74cb91521159a7ff154f5d60c7b0aaa4b216ecfeadcfa884273`，未给安装包本身签名。r23 原包 664,223,422 字节。直接用 r23 运行无清单的 Inno 通配分支，实装 6,620 个载荷与 Python 过滤结果全部一致，旧 AI 结构保留。
+    - **验收**。默认静默安装、`--retest dist/OpenOffice-Setup-0.1.0-dev-20261212-win64.exe --check-cn-space-path` 均通过。6,542 个安装文件含两份卸载文件，全部 6,540 个载荷哈希一致，链接数 0，Clean PATH 从本地加载 CRT，卸载目录及 HKCU 登记已清除。额外在中文空格目录打开真实 DOCX，软件渲染子进程带 `--use-angle=swiftshader-webgl` 和 `--disable-gpu-compositing`。Qwen3-1.7B-Q8_0 真实推理通过，Vulkan 29/29 层上卡，模拟无 ICD 的 CPU 未加载 Vulkan。强制终止正在加载的本次 Vulkan 子进程，LocalEngine 自动改用 CPU 完成校对。复制真实模型，用项目迁移脚本执行同盘迁移、复核模型哈希和卸载登记、从新位置卸载，旧新目录均消失。常规记录在 `evidence/installer/` 和 `evidence/host-candidate/`，额外记录在 `build/assistant-live/phase1-pack/`。未做实体老 CPU、故障驱动或 exFAT 跨机验证。
 
 ## 附录 A：requirements.md 完整原文
 

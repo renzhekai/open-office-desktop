@@ -17,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QProcess>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -2489,6 +2490,52 @@ private slots:
         QCOMPARE(function.value("name").toString(), QStringLiteral("text_insert"));
         QCOMPARE(function.value("arguments").toObject().value("text").toString(), QStringLiteral("你好世界")); // pieces joined
         QCOMPARE(calls.at(1).first().toObject().value("id").toString(), QStringLiteral("call_7"));
+    }
+
+    void engineSharedLayoutAndChildPath()
+    {
+        const QString release = QFINDTESTDATA("../../dependencies/llama.cpp-b12202");
+        if (release.isEmpty()) QSKIP("Local llama.cpp release is not installed");
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QDir root(temp.filePath(QStringLiteral("测试 安装/ai-engine")));
+        QVERIFY(root.mkpath(QStringLiteral("cpu")));
+        QVERIFY(root.mkpath(QStringLiteral("vulkan")));
+        const QString server = QStringLiteral("/llama-server.exe");
+        const QString impl = QStringLiteral("/llama-server-impl.dll");
+        const QString cpu = root.filePath(QStringLiteral("cpu"));
+        const QString vk = root.filePath(QStringLiteral("vulkan"));
+        const QString original = QProcessEnvironment::systemEnvironment().value(QStringLiteral("PATH"));
+        {
+            ScopedEnvironment engine("OPEN_OFFICE_AI_ENGINE", QFile::encodeName(release));
+            const QString oldCpu = LocalEngine::serverProgram(QStringLiteral("cpu"));
+            const QString oldVk = LocalEngine::serverProgram(QStringLiteral("vulkan"));
+            QVERIFY(oldCpu.endsWith(QStringLiteral("win-cpu-x64") + server));
+            QVERIFY(oldVk.endsWith(QStringLiteral("win-vulkan-x64") + server));
+            QProcess old;
+            LocalEngine::configureServer(old, oldVk);
+            QCOMPARE(old.workingDirectory(), QFileInfo(oldVk).absolutePath());
+            QCOMPARE(old.processEnvironment().value(QStringLiteral("PATH")), original);
+            QVERIFY(QFile::copy(oldCpu, cpu + server));
+            QVERIFY(QFile::copy(oldVk, vk + server));
+            QVERIFY(QFile::copy(QFileInfo(oldCpu).absolutePath() + impl, cpu + impl));
+        }
+        QProcess gpu;
+        LocalEngine::configureServer(gpu, vk + server);
+        QCOMPARE(gpu.workingDirectory(), cpu);
+        QCOMPARE(gpu.processEnvironment().value(QStringLiteral("PATH")),
+                 QDir::toNativeSeparators(cpu) + QDir::listSeparator() + original);
+        QProcess processor;
+        LocalEngine::configureServer(processor, cpu + server);
+        QCOMPARE(processor.workingDirectory(), cpu);
+        QCOMPARE(processor.processEnvironment().value(QStringLiteral("PATH")), original);
+        QVERIFY(!processor.processEnvironment().contains(QStringLiteral("GGML_BACKEND_PATH")));
+        QVERIFY(QFile::copy(cpu + impl, vk + impl));
+        QProcess legacy;
+        LocalEngine::configureServer(legacy, vk + server);
+        QCOMPARE(legacy.workingDirectory(), vk);
+        QCOMPARE(legacy.processEnvironment().value(QStringLiteral("PATH")), original);
+        QCOMPARE(QProcessEnvironment::systemEnvironment().value(QStringLiteral("PATH")), original);
     }
 
     void engineUsesTheGraphicsCardNotIntegratedGraphics()

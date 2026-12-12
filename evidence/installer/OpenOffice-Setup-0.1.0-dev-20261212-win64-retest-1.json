@@ -1,0 +1,120 @@
+{
+  "kind": "open-office-installer-retest",
+  "created_utc": "2026-12-12T18:49:49.358196+00:00",
+  "setup": "D:\\open office\\dist\\OpenOffice-Setup-0.1.0-dev-20261212-win64.exe",
+  "setup_sha256": "3410f0285af5d74cb91521159a7ff154f5d60c7b0aaa4b216ecfeadcfa884273",
+  "build_record": "D:\\open office\\evidence\\installer\\OpenOffice-Setup-0.1.0-dev-20261212-win64.json",
+  "install_test": {
+    "folder": "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装",
+    "install_exit_code": 0,
+    "ok": true,
+    "install_seconds": 23,
+    "uninstall_entry_seen_after_seconds": 23,
+    "uninstall_entry_after_install": {
+      "Inno Setup: Setup Version": "6.7.4",
+      "Inno Setup: App Path": "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office",
+      "InstallLocation": "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\",
+      "Inno Setup: Icon Group": "Open Office",
+      "Inno Setup: No Icons": 1,
+      "Inno Setup: User": "18268",
+      "Inno Setup: Selected Tasks": "",
+      "Inno Setup: Deselected Tasks": "desktopicon",
+      "Inno Setup: Language": "chs",
+      "DisplayName": "Open Office（开发版）",
+      "DisplayIcon": "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\OpenOffice.exe",
+      "UninstallString": "\"D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\unins000.exe\"",
+      "QuietUninstallString": "\"D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\unins000.exe\" /SILENT",
+      "DisplayVersion": "0.1.0",
+      "Publisher": "Open Office Project",
+      "NoModify": 1,
+      "NoRepair": 1,
+      "InstallDate": "20261212",
+      "MajorVersion": 0,
+      "MinorVersion": 1,
+      "VersionMajor": 0,
+      "VersionMinor": 1,
+      "EstimatedSize": 1375409
+    },
+    "installed_files": 6542,
+    "sha256_verified": 6540,
+    "file_mismatches": [],
+    "extra_files": [
+      "unins000.dat",
+      "unins000.exe"
+    ],
+    "expected_extra_files": [
+      "unins000.dat",
+      "unins000.exe"
+    ],
+    "engine_licenses_installed": true,
+    "links": [],
+    "files_ok": true,
+    "launch": {
+      "exit_code": 0,
+      "report": {
+        "application": "Open Office",
+        "disable_gpu_requested": false,
+        "engine_connected": true,
+        "engine_save_enabled": false,
+        "height": 808,
+        "office_open_edit_save": "engine_initialized_roundtrip_not_verified_by_smoke",
+        "platform_plugin": "windows",
+        "prototype": true,
+        "qt_version": "6.11.1",
+        "select_file_enabled": true,
+        "snapshot_kind": "application QWidget render; native CEF child content requires desktop capture",
+        "snapshot_saved": false,
+        "version": "0.1.0",
+        "width": 1245,
+        "window_rendered": true
+      },
+      "crt_modules_loaded": [
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\VCRUNTIME140_1.dll",
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\VCRUNTIME140.dll",
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\MSVCP140.dll",
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\MSVCP140_1.dll",
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\MSVCP140_2.dll"
+      ],
+      "crt_loaded_from_app": true,
+      "default_profile_created": true,
+      "ok": true
+    },
+    "software_launch": {
+      "exit_code": 0,
+      "report": {
+        "application": "Open Office",
+        "disable_gpu_requested": true,
+        "engine_connected": true,
+        "engine_save_enabled": false,
+        "height": 808,
+        "office_open_edit_save": "engine_initialized_roundtrip_not_verified_by_smoke",
+        "platform_plugin": "windows",
+        "prototype": true,
+        "qt_version": "6.11.1",
+        "select_file_enabled": true,
+        "snapshot_kind": "application QWidget render; native CEF child content requires desktop capture",
+        "snapshot_saved": false,
+        "version": "0.1.0",
+        "width": 1245,
+        "window_rendered": true
+      },
+      "crt_modules_loaded": [
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\VCRUNTIME140.dll",
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\MSVCP140.dll",
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\VCRUNTIME140_1.dll",
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\MSVCP140_1.dll",
+        "D:\\open office\\build\\assistant-live\\phase1-pack\\OpenOffice-Setup-0.1.0-dev-20261212-win64-retest-1\\测试 安装\\Open Office\\MSVCP140_2.dll"
+      ],
+      "crt_loaded_from_app": true,
+      "default_profile_created": true,
+      "ok": true
+    },
+    "uninstall": {
+      "exit_code": 0,
+      "entry_removed": true,
+      "folder_removed": true,
+      "remaining_files": 0,
+      "remaining_outside_profile": []
+    }
+  }
+}

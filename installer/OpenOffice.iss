@@ -1,6 +1,6 @@
 ﻿; Open Office installer script for Inno Setup 6.7.4.
 ; Build with scripts/build_installer.py, which passes the defines below and records the inputs.
-; Packs the verified default-entry runtime unchanged, plus the Visual C++ runtime DLLs from the
+; Packs the gold runtime, plus the Visual C++ runtime DLLs from the
 ; local Visual Studio VC\Redist folder (redistributable per Microsoft's Distributable Code list)
 ; next to the executables that import them.
 
@@ -62,8 +62,11 @@ Name: "chs"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-; The runtime exactly as verified, without any profile (user state) it may contain.
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\openoffice-profile"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef FilesManifest
+  #include FilesManifest
+#else
+; Direct ISCC builds (including the relocation check) use the same gold exclusions.
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "\openoffice-profile,\openoffice-full-source-stage.json,\editors\web-apps\apps\*\help\de,\editors\web-apps\apps\*\help\es,\editors\web-apps\apps\*\help\fr,\editors\web-apps\apps\*\help\it,\editors\web-apps\apps\*\help\pt,\editors\web-apps\apps\*\help\ru,\editors\web-apps\apps\*\help\sr-Latn,\editors\web-apps\apps\*\help\tr,\editors\web-apps\apps\*\main\resources\help\de,\editors\web-apps\apps\*\main\resources\help\es,\editors\web-apps\apps\*\main\resources\help\fr,\editors\web-apps\apps\*\main\resources\help\it,\editors\web-apps\apps\*\main\resources\help\pt,\editors\web-apps\apps\*\main\resources\help\ru,\editors\web-apps\apps\*\main\resources\help\sr-Latn,\editors\web-apps\apps\*\main\resources\help\tr"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Visual C++ runtime, app-local: OpenOffice.exe/editors_helper.exe load from {app}, the
 ; converter tools (x2t.exe and others) from {app}\converter.
 Source: "{#CrtDir}\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion
@@ -79,6 +82,7 @@ Source: "{#CrtDir}\vcruntime140_1.dll"; DestDir: "{app}\converter"; Flags: ignor
 #if DirExists(SourceDir + "\ai-engine")
 ; The built-in AI engine's licences (MIT and others), which must travel with it.
 Source: "third-party\llama.cpp-LICENSES.txt"; DestDir: "{app}\ai-engine"; Flags: ignoreversion
+#endif
 #endif
 
 [Icons]

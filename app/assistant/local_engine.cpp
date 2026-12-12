@@ -12,6 +12,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTcpServer>
@@ -91,6 +92,39 @@ QString LocalEngine::serverProgram(const QString& build)
     return {};
 }
 
+void LocalEngine::configureServer(QProcess& process, const QString& program)
+{
+    hideConsole(&process);
+    const QDir bin = QFileInfo(program).absoluteDir();
+    QDir working = bin;
+    auto env = QProcessEnvironment::systemEnvironment();
+    // b12202 scans the executable directory and current directory for backends.
+    // PATH alone resolves imports but leaves Vulkan without a CPU backend.
+    const QString impl = QStringLiteral("llama-server-impl.dll");
+    const QDir cpu(bin.absoluteFilePath(QStringLiteral("../cpu")));
+    const bool shared = bin.dirName().compare(QStringLiteral("vulkan"), Qt::CaseInsensitive) == 0
+        && !bin.exists(impl) && cpu.exists(impl);
+    QStringList paths;
+    if (shared) {
+        working = QDir(QDir::cleanPath(cpu.absolutePath()));
+        paths << QDir::toNativeSeparators(working.absolutePath());
+    }
+    // Keep the installed app-local CRT available on machines without VC Redist.
+    QDir app = bin;
+    if (app.cdUp() && app.dirName() == QStringLiteral("ai-engine") && app.cdUp()
+        && app.exists(QStringLiteral("msvcp140.dll")))
+        paths << QDir::toNativeSeparators(app.absolutePath());
+    if (!paths.isEmpty()) {
+        const QString inherited = env.value(QStringLiteral("PATH"));
+        if (!inherited.isEmpty()) paths << inherited;
+        env.insert(QStringLiteral("PATH"), paths.join(QDir::listSeparator()));
+    }
+    // An inherited ggml override must not inject a GPU backend into CPU mode.
+    env.remove(QStringLiteral("GGML_BACKEND_PATH"));
+    process.setProcessEnvironment(env);
+    process.setWorkingDirectory(working.absolutePath());
+}
+
 bool LocalEngine::available() const
 {
     if (!qEnvironmentVariable("OPEN_OFFICE_AI_ENGINE_URL").isEmpty()) return true; // tests: an engine already running
@@ -131,6 +165,7 @@ void LocalEngine::start(const QString& modelPath)
     m_modelPath = modelPath;
     m_log.clear();
     m_starting = true;
+    m_tryCpuOnFailure = false;
     m_clock.start();
 
     const QString given = qEnvironmentVariable("OPEN_OFFICE_AI_ENGINE_URL");
@@ -145,21 +180,30 @@ void LocalEngine::start(const QString& modelPath)
         fail(QStringLiteral("找不到模型文件：") + QDir::toNativeSeparators(modelPath));
         return;
     }
-    const GpuInfo card = largestGpu();
+    launch(true);
+}
+
+void LocalEngine::launch(bool tryGpu)
+{
+    const GpuInfo card = tryGpu ? largestGpu() : GpuInfo{};
     QString program = card.bytes > 0 ? serverProgram(QStringLiteral("vulkan")) : QString();
     QStringList arguments;
     if (!program.isEmpty()) {
         // Ask the engine which devices it sees, then use the card only.
         QProcess list;
-        hideConsole(&list);
-        list.setWorkingDirectory(QFileInfo(program).absolutePath());
+        configureServer(list, program);
         list.start(program, {QStringLiteral("--list-devices")});
-        list.waitForFinished(20000);
-        const QString device = pickDevice(QString::fromLocal8Bit(list.readAllStandardOutput() + list.readAllStandardError()),
-                                          card.name);
+        QString device;
+        if (list.waitForFinished(20000) && list.exitStatus() == QProcess::NormalExit && list.exitCode() == 0)
+            device = pickDevice(QString::fromLocal8Bit(list.readAllStandardOutput() + list.readAllStandardError()), card.name);
+        else if (list.state() != QProcess::NotRunning) {
+            list.kill();
+            list.waitForFinished(3000);
+        }
         if (device.isEmpty()) {
             program.clear(); // no usable card after all
         } else {
+            m_tryCpuOnFailure = !serverProgram(QStringLiteral("cpu")).isEmpty();
             arguments << QStringLiteral("--device") << device << QStringLiteral("-ngl") << QStringLiteral("99");
             m_deviceText = QStringLiteral("显卡 ") + card.name;
         }
@@ -178,15 +222,14 @@ void LocalEngine::start(const QString& modelPath)
     const int port = freePort();
     m_key = randomKey();
     m_url = QUrl(QStringLiteral("http://127.0.0.1:%1").arg(port));
-    arguments << QStringLiteral("-m") << QDir::toNativeSeparators(modelPath) << QStringLiteral("--host") << QStringLiteral("127.0.0.1")
+    arguments << QStringLiteral("-m") << QDir::toNativeSeparators(m_modelPath) << QStringLiteral("--host") << QStringLiteral("127.0.0.1")
               << QStringLiteral("--port") << QString::number(port) << QStringLiteral("--api-key") << m_key
               << QStringLiteral("--offline") << QStringLiteral("-np") << QStringLiteral("1")
               << QStringLiteral("--reasoning-budget") << QStringLiteral("1024") // a reasoning phase stays short
               << QStringLiteral("--fit") << QStringLiteral("on");
 
     m_process = new QProcess(this);
-    hideConsole(m_process);
-    m_process->setWorkingDirectory(QFileInfo(program).absolutePath());
+    configureServer(*m_process, program);
     m_process->setProcessChannelMode(QProcess::MergedChannels);
     connect(m_process, &QProcess::readyRead, this, [this] {
         m_log += m_process->readAll();
@@ -222,9 +265,9 @@ void LocalEngine::poll()
     QNetworkRequest request(health);
     request.setTransferTimeout(3000);
     QNetworkReply* reply = m_network->get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, key = m_key] {
         reply->deleteLater();
-        if (!m_starting) return;
+        if (!m_starting || key != m_key) return;
         const QJsonObject status = QJsonDocument::fromJson(reply->readAll()).object();
         if (reply->error() == QNetworkReply::NoError && status.value(QStringLiteral("status")).toString() == QStringLiteral("ok")) {
             m_starting = false;
@@ -248,7 +291,16 @@ void LocalEngine::fail(const QString& message)
         m_process->deleteLater();
         m_process = nullptr;
     }
-    if (wasStarting) emit failed(message);
+    if (wasStarting && m_tryCpuOnFailure) {
+        // A driver can enumerate devices successfully and still fail on model load.
+        m_tryCpuOnFailure = false;
+        m_starting = true;
+        m_log.clear();
+        m_clock.restart();
+        launch(false);
+    } else if (wasStarting) {
+        emit failed(message);
+    }
 }
 
 QString LocalEngine::explainExit() const
