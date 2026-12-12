@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 if(MSVC)
-    add_compile_options(/utf-8)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 endif()
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets PrintSupport)
@@ -95,7 +95,12 @@ if(WIN32)
     target_link_libraries(office_assistant PRIVATE dxgi crypt32) # crypt32: API keys kept with DPAPI
 endif()
 
+if(OPEN_OFFICE_WITH_ONLYOFFICE)
+    target_link_libraries(office_engine PRIVATE office_assistant)
+endif()
+
 add_library(office_ui STATIC app/ui/main_window.h app/ui/main_window.cpp
+    app/ui/brand_icon.h app/ui/brand_icon.cpp
     app/ui/spring_physics.h app/ui/spring_physics.cpp
     app/ui/assistant_art.h app/ui/assistant_art.cpp app/ui/assistant_ball.h app/ui/assistant_ball.cpp
     app/ui/ai_settings_dialog.h app/ui/ai_settings_dialog.cpp
@@ -103,13 +108,18 @@ add_library(office_ui STATIC app/ui/main_window.h app/ui/main_window.cpp
     app/ui/relocation.h app/ui/relocation.cpp
     app/ui/theme_tokens.h app/ui/theme_tokens.cpp app/ui/home_widgets.h app/ui/home_widgets.cpp
     app/ui/mcp_server.h app/ui/mcp_server.cpp)
+qt_add_resources(office_ui "brand_assets" PREFIX "/brand" BASE "app/resources" FILES
+    app/resources/openoffice-brand-32.png
+    app/resources/openoffice-brand-64.png
+    app/resources/openoffice-brand-128.png
+    app/resources/openoffice-brand-256.png)
 target_include_directories(office_ui PUBLIC app)
 target_link_libraries(office_ui PUBLIC office_engine office_assistant Qt6::Widgets)
 if(WIN32)
     target_link_libraries(office_ui PRIVATE dwmapi) # the top bar in the title bar: the frame follows the theme
 endif()
 
-add_executable(OpenOffice WIN32 app/main.cpp)
+add_executable(OpenOffice WIN32 app/main.cpp app/resources/openoffice.rc)
 target_link_libraries(OpenOffice PRIVATE office_ui)
 target_compile_definitions(OpenOffice PRIVATE OPEN_OFFICE_VERSION="${PROJECT_VERSION}")
 

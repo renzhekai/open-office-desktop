@@ -1,4 +1,6 @@
 #include "onlyoffice_engine_adapter.h"
+#include "assistant/assistant_commands.h"
+#include "assistant/document_style.h"
 
 #include <qascapplicationmanager.h>
 #include <qascprinter.h>
@@ -300,7 +302,7 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"),
+                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"),
                                    QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     return names;
 }
@@ -312,7 +314,7 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
     static const QStringList sheet{QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit")};
+                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit")};
     static const QStringList slides{QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     if (kind == DocumentKind::Spreadsheet) return sheet.contains(name);
     if (kind == DocumentKind::Presentation) return slides.contains(name);
@@ -338,6 +340,10 @@ EngineArgument table(bool required) { return {"table", required, 0, {}, 'i', 1, 
 EngineArgument flag(const char* name) { return {name, false, 0, {}, 'b'}; }
 EngineArgument sheet() { return {"sheet", false, 31, {}, 'w'}; }
 EngineArgument fontSize() { return {"fontSize", false, 0, {}, 'i', 6, 72}; }
+EngineArgument edge(const char* name)
+{
+    return {name, false, 0, {QStringLiteral("thin"), QStringLiteral("medium"), QStringLiteral("thick")}};
+}
 EngineArgument align()
 {
     return {"align", false, 0, {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right"), QStringLiteral("justify")}};
@@ -347,6 +353,7 @@ bool engineValueValid(const EngineArgument& argument, const QJsonValue& value)
 {
     static const QRegularExpression hex(QStringLiteral("^#?[0-9A-Fa-f]{6}$"));
     switch (argument.kind) {
+    case 'd': return value.isDouble() && value.toDouble() >= argument.minimum && value.toDouble() <= argument.maximum;
     case 'i': {
         bool ok = value.isDouble();
         double number = value.toDouble();
@@ -408,7 +415,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
          {{"text", true, 20000, {}},
           {"format", false, 0, {QStringLiteral("plain"), QStringLiteral("markdown")}},
           {"position", false, 0, {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end")}},
-          {"html", false, 400000, {}}}},
+          {"html", false, 400000, {}}, fontSize(), {"font", false, 80, {}}, {"firstLineIndentChars", false, 0, {}, 'd', 0, 20}, {"lineHeight", false, 0, {}, 'd', 1, 10}, {"spaceBefore", false, 0, {}, 'd', 0, 720}, {"spaceAfter", false, 0, {}, 'd', 0, 720}}},
         {QStringLiteral("selection.replace"), {{"text", true, 20000, {}}, {"expected", false, 20000, {}}}},
         {QStringLiteral("document.replaceText"), {{"find", true, 200, {}}, {"replace", true, 200, {}}}},
         {QStringLiteral("table.read"), {table(true)}},
@@ -417,7 +424,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
         {QStringLiteral("format.cells"), {table(true), {"rows", false, 40, {}}, {"columns", false, 40, {}}, flag("bold"),
                                           flag("italic"), fontSize(), {"color", false, 0, {}, 'c'}, {"fill", false, 0, {}, 'n'},
                                           align()}},
-        {QStringLiteral("format.paragraphs"), {{"paragraphs", true, 40, {}}, flag("bold"), flag("italic"), fontSize(),
+        {QStringLiteral("format.paragraphs"), {{"paragraphs", true, 40, {}}, flag("bold"), flag("italic"), fontSize(), {"font", false, 80, {}}, {"firstLineIndentChars", false, 0, {}, 'd', 0, 20}, {"lineHeight", false, 0, {}, 'd', 1, 10}, {"spaceBefore", false, 0, {}, 'd', 0, 720}, {"spaceAfter", false, 0, {}, 'd', 0, 720},
                                                {"color", false, 0, {}, 'c'}, align(),
                                                {"style", false, 0, {QStringLiteral("heading1"), QStringLiteral("heading2"),
                                                                     QStringLiteral("heading3"), QStringLiteral("normal")}}}},
@@ -428,7 +435,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                                                   QStringLiteral("red"), QStringLiteral("blue"),
                                                                   QStringLiteral("lightGray"), QStringLiteral("none")}}}},
         {QStringLiteral("format.read"), {{"find", true, 200, {}}}},
-        {QStringLiteral("format.selection"), {flag("bold"), flag("italic"), flag("underline"), fontSize(),
+        {QStringLiteral("format.selection"), {flag("bold"), flag("italic"), flag("underline"), fontSize(), {"font", false, 80, {}}, {"firstLineIndentChars", false, 0, {}, 'd', 0, 20}, {"lineHeight", false, 0, {}, 'd', 1, 10}, {"spaceBefore", false, 0, {}, 'd', 0, 720}, {"spaceAfter", false, 0, {}, 'd', 0, 720},
                                               {"color", false, 0, {}, 'c'}, align(),
                                               {"highlight", false, 0, {QStringLiteral("yellow"), QStringLiteral("green"),
                                                                      QStringLiteral("cyan"), QStringLiteral("magenta"),
@@ -442,8 +449,12 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                           {"color", false, 0, {}, 'c'}, {"fill", false, 0, {}, 'n'},
                                           {"align", false, 0, {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}},
                                           {"numberFormat", false, 40, {}}, flag("borders"), {"borderColor", false, 0, {}, 'c'},
-                                          flag("wrap"), {"bandFill", false, 0, {}, 'c'}, sheet()}},
+                                          flag("wrap"), {"bandFill", false, 0, {}, 'c'}, {"rowHeight", false, 0, {}, 'i', 6, 400},
+                                          {"verticalAlign", false, 0, {QStringLiteral("top"), QStringLiteral("center"), QStringLiteral("bottom")}},
+                                          {"font", false, 60, {}}, flag("merge"), edge("borderTop"), edge("borderBottom"), edge("borderLeft"),
+                                          edge("borderRight"), edge("borderInsideH"), edge("borderInsideV"), sheet()}},
         {QStringLiteral("cells.fit"), {{"range", false, 20, {}, 'a'}, sheet()}},
+        {QStringLiteral("sheet.printFit"), {{"pagesWide", false, 0, {}, 'i', 0, 10}, sheet()}},
         {QStringLiteral("cells.sort"), {{"by", true, 40, {}, 'k'}, {"order", false, 0, {QStringLiteral("asc"), QStringLiteral("desc")}},
                                         {"range", false, 20, {}, 'a'}, flag("header"), sheet()}},
         {QStringLiteral("cells.filter"), {{"column", true, 40, {}, 'k'}, {"values", false, 100, {}, 'l', 0, 20},
@@ -459,8 +470,6 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                        {"title", false, 100, {}}, sheet()}},
         {QStringLiteral("sheet.add"), {{"name", true, 31, {}, 'w'}}},
         {QStringLiteral("sheet.rename"), {{"name", true, 31, {}, 'w'}, sheet()}},
-        {QStringLiteral("slide.add"), {{"title", true, 200, {}}, {"points", false, 300, {}, 'l', 0, 12}, {"subtitle", false, 300, {}},
-                                       {"position", false, 0, {QStringLiteral("after"), QStringLiteral("end")}}}},
         {QStringLiteral("slide.setText"), {{"slide", true, 0, {}, 'i', 1, 500},
                                            {"part", true, 0, {QStringLiteral("title"), QStringLiteral("subtitle"), QStringLiteral("body")}},
                                            {"text", false, 2000, {}}, {"points", false, 300, {}, 'l', 0, 12}}},
@@ -476,6 +485,7 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 {
     static const QStringList formats{QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("underline"),
                                      QStringLiteral("fontSize"), QStringLiteral("color"), QStringLiteral("fill"),
+                                     QStringLiteral("font"), QStringLiteral("firstLineIndentChars"), QStringLiteral("lineHeight"), QStringLiteral("spaceBefore"), QStringLiteral("spaceAfter"),
                                      QStringLiteral("align"), QStringLiteral("highlight"), QStringLiteral("style")};
     if (name.startsWith(QStringLiteral("format.")) && name != QStringLiteral("format.read"))
         return std::any_of(formats.begin(), formats.end(), [&arguments](const QString& key) { return arguments.contains(key); });
@@ -483,7 +493,10 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
         static const QStringList cellFormats{QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("fontSize"),
                                              QStringLiteral("color"), QStringLiteral("fill"), QStringLiteral("align"),
                                              QStringLiteral("numberFormat"), QStringLiteral("borders"), QStringLiteral("wrap"),
-                                             QStringLiteral("bandFill")};
+                                             QStringLiteral("bandFill"), QStringLiteral("rowHeight"), QStringLiteral("verticalAlign"),
+                                             QStringLiteral("font"), QStringLiteral("merge"), QStringLiteral("borderTop"),
+                                             QStringLiteral("borderBottom"), QStringLiteral("borderLeft"), QStringLiteral("borderRight"),
+                                             QStringLiteral("borderInsideH"), QStringLiteral("borderInsideV")};
         return std::any_of(cellFormats.begin(), cellFormats.end(), [&arguments](const QString& key) { return arguments.contains(key); });
     }
     if (name == QStringLiteral("slide.setText"))
@@ -506,6 +519,7 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 
 bool editorArgumentsValid(const QString& name, const QJsonObject& arguments)
 {
+    if (name == QStringLiteral("slide.add")) return validateCommand({name, arguments}).ok;
     const QList<EngineArgument> allowed = editorCommandArguments().value(name);
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
         const auto known = std::find_if(allowed.begin(), allowed.end(),
@@ -546,7 +560,15 @@ var hexOf=function(c){var x=function(v){v=(v|0).toString(16).toUpperCase();retur
 var looks=function(range){var o={};if(!range)return o;try{var t=range.private_GetTextPr();
   if(t.Bold)o.bold=true;if(t.Italic)o.italic=true;if(t.Underline)o.underline=true;if(t.FontSize!==undefined)o.size=t.FontSize;
   if(t.Color&&!t.Color.Auto){var h=hexOf(t.Color);if(h!=='#000000')o.color=h;}if(t.HighLight&&t.HighLight!==-1)o.highlight=true;}catch(x){}return o;};
+var fontName=function(name){var aliases={'\u5b8b\u4f53':'SimSun','\u9ed1\u4f53':'SimHei','\u4eff\u5b8b':'FangSong','\u6977\u4f53':'KaiTi','\u5fae\u8f6f\u96c5\u9ed1':'Microsoft YaHei','\u7b49\u7ebf':'DengXian'};return aliases[name]||name;};
+var paraLayout=function(p,a){var pr=p.GetParaPr();
+  if(has(a.firstLineIndentChars)){var pt=a.fontSize||(looks(p.GetRange()).size||11);
+    pr.SetIndFirstLine(Math.round(20*pt*a.firstLineIndentChars));}
+  if(has(a.lineHeight))pr.SetSpacingLine(Math.round(240*a.lineHeight),'auto');
+  if(has(a.spaceBefore))pr.SetSpacingBefore(Math.round(20*a.spaceBefore),false);
+  if(has(a.spaceAfter))pr.SetSpacingAfter(Math.round(20*a.spaceAfter),false);};
 var textFormat=function(range,a){if(!range)return 0;var n=0;
+  if(has(a.font)){range.SetFontFamily(fontName(a.font));n++;}
   if(has(a.bold)){range.SetBold(bool(a.bold));n++;}
   if(has(a.italic)){range.SetItalic(bool(a.italic));n++;}
   if(has(a.underline)){range.SetUnderline(bool(a.underline));n++;}
@@ -634,7 +656,7 @@ var a=args,ps=kinds('paragraph'),idx=span(a.paragraphs,ps.length);
 if(!idx||!idx.length){reply(false,'bad_range',{what:'paragraphs',paragraphs:ps.length});return;}
 var style=null;if(has(a.style)){style=B.GetDocument().GetStyle({heading1:'Heading 1',heading2:'Heading 2',heading3:'Heading 3',normal:'Normal'}[a.style]);
   if(!style){reply(false,'no_style',{style:a.style});return;}}
-edit(function(){for(var i=0;i<idx.length;i++){var p=ps[idx[i]];if(style)p.SetStyle(style);if(has(a.align))p.SetJc(alignOf(a.align));textFormat(p.GetRange(),a);}
+edit(function(){for(var i=0;i<idx.length;i++){var p=ps[idx[i]];if(style)p.SetStyle(style);if(has(a.align))p.SetJc(alignOf(a.align));textFormat(p.GetRange(),a);paraLayout(p,a);}
   return{paragraphs:idx.length};},'formatted');
 )JS";
 
@@ -655,8 +677,8 @@ var a=args,r=B.GetDocument().GetRangeBySelect();
 if(!r||!String(r.GetText()||'').replace(/\s+/g,'')){reply(false,'no_selection',null);return;}
 var style=null;if(has(a.style)){style=B.GetDocument().GetStyle({heading1:'Heading 1',heading2:'Heading 2',heading3:'Heading 3',normal:'Normal'}[a.style]);
   if(!style){reply(false,'no_style',{style:a.style});return;}}
-edit(function(){textFormat(r,a);var ps=(style||has(a.align))?(r.GetAllParagraphs()||[]):[];
-  for(var i=0;i<ps.length;i++){if(style)ps[i].SetStyle(style);if(has(a.align))ps[i].SetJc(alignOf(a.align));}
+edit(function(){textFormat(r,a);var ps=(style||has(a.align)||has(a.firstLineIndentChars)||has(a.lineHeight)||has(a.spaceBefore)||has(a.spaceAfter))?(r.GetAllParagraphs()||[]):[];
+  for(var i=0;i<ps.length;i++){if(style)ps[i].SetStyle(style);if(has(a.align))ps[i].SetJc(alignOf(a.align));paraLayout(ps[i],a);}
   return{selection:true};},'formatted');
 )JS";
 
@@ -767,33 +789,54 @@ edit(function(){if(has(args.sheet))sh.SetActive();var n=0,f=0,width=0;
   return {sheet:sh.GetName(),cells:n,formulas:f,start:name(start.r,start.c),end:name(start.r+args.rows.length-1,start.c+Math.max(width,1)-1)};},'cells_set');
 )JS";
 
+// Borders: ApiRange.SetBorders only adds lines (a "None" side is skipped when it is merged into
+// the cell's own), so borders:false clears every line of the range the way 无边框 does
+// (Range.setBorder(null)), and the sides given are drawn after it: borders:false with
+// borderTop, borderBottom and borderInsideH leaves horizontal lines only. Merging keeps one
+// value, so a range with more than its first cell filled is not merged (nothing is lost);
+// merging what is already merged as asked changes nothing.
 const char* const kCellsFormatScript = R"JS(
 var box=area(args.range);if(!box){reply(false,'bad_address',{range:args.range});return;}
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
-edit(function(){if(has(args.sheet))sh.SetActive();var g=sh.GetRange(boxName(box));
+if(bool(args.merge)){var filled=[];for(var mr=box.r1;mr<=box.r2;mr++)for(var mc=box.c1;mc<=box.c2;mc++)
+    if((mr!==box.r1||mc!==box.c1)&&valueAt(sh.worksheet,mr,mc)!=='')filled.push(name(mr,mc));
+  if(filled.length){reply(false,'merge_would_lose',{range:boxName(box),filled:filled.slice(0,10)});return;}}
+edit(function(){if(has(args.sheet))sh.SetActive();var g=sh.GetRange(boxName(box)),ws=sh.worksheet;
+  if(has(args.merge)){var done=ws.getMergedByCell(box.r1,box.c1);
+    if(bool(args.merge)){if(!done||done.r1!==box.r1||done.c1!==box.c1||done.r2!==box.r2||done.c2!==box.c2)g.Merge(false);}
+    else g.UnMerge();}
   if(has(args.bold))g.SetBold(bool(args.bold));
   if(has(args.italic))g.SetItalic(bool(args.italic));
+  if(has(args.font))g.SetFontName(String(args.font));
   if(has(args.fontSize))g.SetFontSize(+args.fontSize);
   if(has(args.color)){var c=rgb(args.color);g.SetFontColor(C.CreateColorFromRGB(c[0],c[1],c[2]));}
   if(has(args.fill)){if(args.fill==='none')g.SetFillColor('No Fill');else{var b=rgb(args.fill);g.SetFillColor(C.CreateColorFromRGB(b[0],b[1],b[2]));}}
   if(has(args.align))g.SetAlignHorizontal(args.align);
+  if(has(args.verticalAlign))g.SetAlignVertical(String(args.verticalAlign));
   if(has(args.numberFormat))g.SetNumberFormat(String(args.numberFormat));
-  if(has(args.borders)){var on=bool(args.borders),line=has(args.borderColor)?rgb(args.borderColor):[0,0,0];
-    g.SetBorders('All',on?'Thin':'None',C.CreateColorFromRGB(line[0],line[1],line[2]));}
+  var line=has(args.borderColor)?rgb(args.borderColor):[0,0,0],ink=function(){return C.CreateColorFromRGB(line[0],line[1],line[2]);};
+  if(has(args.borders)){if(bool(args.borders))g.SetBorders('All','Thin',ink());else g.range.setBorder(null);}
+  var sides={borderTop:'Top',borderBottom:'Bottom',borderLeft:'Left',borderRight:'Right',borderInsideH:'InsideHorizontal',borderInsideV:'InsideVertical'},
+    weights={thin:'Thin',medium:'Medium',thick:'Thick'};
+  for(var key in sides)if(has(args[key])&&weights[args[key]])g.SetBorders(sides[key],weights[args[key]],ink());
   if(has(args.wrap))g.SetWrap(bool(args.wrap));
   // Every other row (the 2nd, 4th... of the range) lightly filled, the rest left as they are.
   if(has(args.bandFill)){var t=rgb(args.bandFill);for(var br=box.r1+1;br<=box.r2;br+=2)
     sh.GetRange(name(br,box.c1)+':'+name(br,box.c2)).SetFillColor(C.CreateColorFromRGB(t[0],t[1],t[2]));}
+  if(has(args.rowHeight))g.SetRowHeight(+args.rowHeight);
   return {cells:(box.r2-box.r1+1)*(box.c2-box.c1+1),range:name(box.r1,box.c1)+':'+name(box.r2,box.c2)};},'formatted');
 )JS";
 
 // Column widths to fit what is in the range's rows only (ApiRange.AutoFit measures whole
 // columns, so a title above a table widened its first column: the worksheet view's own fit
-// takes the rows), then one character more: a width the view finds just enough printed
-// dates as ######## (measured 2026-12-05). A column that would grow wider than about 50
-// characters stays at 50 and wraps its text instead. A column the fit left at the sheet's
-// default has no width of its own (-1), so it is read from the view rather than set to 0.
-// The view's fit opens no undo step of its own inside edit()'s transaction.
+// takes the rows), then a character and a half more: a width the view finds just enough
+// printed dates as ######## (measured 2026-12-05), and numbers ran into the right line (the
+// aesthetic acceptance report asked for 1.3-1.5, 2026-12-06). A column that would grow wider
+// than about 50 characters stays at 50 and wraps its text instead, and a row whose long text
+// wraps there goes back to the automatic height (a row height set by cells.format would cut
+// the second line off). A column the fit left at the sheet's default has no width of its own
+// (-1), so it is read from the view rather than set to 0. The view's fit opens no undo step
+// of its own inside edit()'s transaction.
 const char* const kCellsFitScript = R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
 var ws=sh.worksheet,box=has(args.range)?area(args.range):usedOf(ws);if(!box){reply(false,'bad_address',{range:args.range});return;}
@@ -801,13 +844,29 @@ edit(function(){if(has(args.sheet))sh.SetActive();
   var view=ws.workbook&&ws.workbook.oApi&&ws.workbook.oApi.wb&&ws.workbook.oApi.wb.getWorksheet(ws.getIndex());
   if(view&&typeof view._autoFitColumnsWidth==='function'&&window.Asc&&Asc.Range)view._autoFitColumnsWidth([new Asc.Range(box.c1,box.r1,box.c2,box.r2)]);
   else sh.GetRange(boxName(box)).AutoFit(false,true);
-  var capped=[];
+  var capped=[],tall={};
   for(var c=box.c1;c<=box.c2;c++){var w=ws.getColWidth(c);
     if(!(w>0)&&view&&typeof ws.charCountToModelColWidth==='function')w=ws.charCountToModelColWidth(view.getColumnWidthInSymbols(c));
     if(!(w>0))continue;
-    if(w+1>50){sh.SetColumnWidth(c,50);
-    sh.GetRange(name(box.r1,c)+':'+name(box.r2,c)).SetWrap(true);capped.push(letterOf(c));}else sh.SetColumnWidth(c,w+1);}
-  return {range:boxName(box),columns:box.c2-box.c1+1,capped:capped};},'fitted');
+    if(w+1.5>50){sh.SetColumnWidth(c,50);
+    sh.GetRange(name(box.r1,c)+':'+name(box.r2,c)).SetWrap(true);capped.push(letterOf(c));
+      for(var r=box.r1;r<=box.r2;r++){var text=valueAt(ws,r,c),shown=0;for(var k=0;k<text.length;k++)shown+=text.charCodeAt(k)>=0x2E80?2:1;
+        if(shown>48&&ws.getRowCustomHeight(r))tall[r]=true;}}else sh.SetColumnWidth(c,w+1.5);}
+  var grown=[];for(var tr in tall){ws.setRowBestFit(true,AscCommonExcel.oDefaultMetrics.RowHeight,+tr,+tr);grown.push(+tr+1);}
+  return {range:boxName(box),columns:box.c2-box.c1+1,capped:capped,rowsAuto:grown};},'fitted');
+)JS";
+
+// Printing scaled so all the columns fit `pagesWide` pages across (1 by default), as many pages
+// down as it takes; 0 back to 100%. Through the worksheet view, the way 页面设置 > 缩放 does
+// (setPrintScale; fitToHeight is 1 unless set, which would squeeze a long table onto one page).
+const char* const kSheetPrintFitScript = R"JS(
+var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
+var ws=sh.worksheet,pages=has(args.pagesWide)?+args.pagesWide:1;
+var view=ws.workbook&&ws.workbook.oApi&&ws.workbook.oApi.wb&&ws.workbook.oApi.wb.getWorksheet(ws.getIndex());
+if(!view||typeof view.setPrintScale!=='function'){reply(false,'editor_not_ready',null);return;}
+edit(function(){if(has(args.sheet))sh.SetActive();view.setPrintScale(pages,0,100);
+  var setup=ws.PagePrintOptions.pageSetup;
+  return {sheet:sh.GetName(),pagesWide:setup.asc_getFitToWidth(),pagesTall:setup.asc_getFitToHeight(),scale:setup.asc_getScale()};},'print_fit');
 )JS";
 
 // Sorting rows by one column (ApiRange.SetSort, the way 数据 > 排序 does); a header row stays on top.
@@ -939,6 +998,17 @@ var partsOf=function(slide){var shapes=slide.GetAllShapes(),parts={title:null,su
 const char* const kSlidesReadScript = R"JS(
 var p=S.GetPresentation(),n=p.GetSlidesCount(),out=[];
 for(var i=0;i<n&&i<50;i++){var parts=partsOf(p.GetSlideByIndex(i)),o={slide:i+1,title:'',body:[]},other=[];
+  var semantic=false;
+  p.GetSlideByIndex(i).GetAllShapes().forEach(function(s){
+    var m=/^oo:(cover|section|bullets|compare|metrics|ending):([a-zA-Z0-9]+)(?::.+)?$/.exec(s.GetName());if(!m)return;
+    semantic=true;o.layout=m[1];var key=m[2],lines=linesOf(s),value=lines.join(' ');if(!value)return;
+    if(key==='point'){o.body=o.body.concat(lines);return;}
+    if(key==='leftPoint'||key==='rightPoint'){var list=key+'s';o[list]=(o[list]||[]).concat(lines);o.body=o.body.concat(lines);return;}
+    var card=/^card([0-2])(value|label|detail)$/.exec(key);
+    if(card){if(!o.cards)o.cards=[];var j=+card[1];o.cards[j]=o.cards[j]||{};o.cards[j][card[2]]=value;o.body.push(value);return;}
+    if(key!=='rule')o[key]=value;
+  });
+  if(semantic){out.push(o);continue;}
   if(parts.title)o.title=linesOf(parts.title).join(' ');
   if(parts.subtitle){var st=linesOf(parts.subtitle);if(st.length)o.subtitle=st.join(' ');}
   if(parts.body)o.body=linesOf(parts.body).slice(0,20);
@@ -971,9 +1041,86 @@ edit(function(){var p=S.GetPresentation(),m=p.GetMaster(0),points=args.points||[
   return {slide:index+1,layout:layoutName,points:points.length,count:p.GetSlidesCount()};},'slide_added');
 )JS";
 
+// Builder 尺寸为 EMU，字体为半磅。角色名保存在 PPTX，可读回实际编辑后的文字。
+const char* const kStyledSlideScript = R"JS(
+edit(function(){
+  var p=S.GetPresentation(), W=p.GetWidth(), H=p.GetHeight(), v=args.visual, layout=args.layout||'bullets';
+  var index=p.GetSlidesCount(), at=args.position==='end'?index:Math.min(current()+1,index);
+  var slide=S.CreateSlide(), master=p.GetMaster(0);
+  p.AddSlide(slide,at);
+  for(var i=0;master&&i<master.GetLayoutsCount();i++){
+    var l=master.GetLayout(i);if(l.GetLayoutType()==='blank'){slide.ApplyLayout(l);break;}
+  }
+  slide.RemoveAllObjects();
+  var serial=0, suffix=Date.now().toString(36);
+  function color(hex){var n=parseInt(hex.slice(1),16);return S.CreateRGBColor(n>>16,(n>>8)&255,n&255);}
+  function fill(hex){return hex?S.CreateSolidFill(color(hex)):S.CreateNoFill();}
+  function shape(role,x,y,w,h,bg){
+    var s=S.CreateShape('rect',Math.round(w*W),Math.round(h*H),fill(bg),S.CreateStroke(0,S.CreateNoFill()));
+    s.SetPosition(Math.round(x*W),Math.round(y*H));
+    slide.AddObject(s);
+    s.SetShadow(null);
+    s.SetName('oo:'+layout+':'+role+':'+suffix+'-'+(++serial));return s;
+  }
+  function text(role,value,x,y,w,h,size,hex,bold,center){
+    if(value===undefined||value===null||String(value).trim()==='')return;
+    var s=shape(role,x,y,w,h);s.SetPaddings(0,0,0,0);s.SetVerticalTextAlign('center');
+    var para=s.GetDocContent().GetElement(0), run=S.CreateRun();
+    para.SetJc(center?'center':'left');
+    run.AddText(String(value));run.SetFontFamily(bold?v.headingFont:v.bodyFont);run.SetFontSize(size*2);
+    run.SetBold(!!bold);run.SetColor(color(hex));para.AddElement(run);
+  }
+  function rule(x,y,w,h,c){shape('rule',x,y,w,h,c);}
+  var dark=layout==='cover'||layout==='ending';
+  slide.SetBackground(fill(dark?v.primary:layout==='section'?v.cardBg:v.canvas));
+  if(layout==='cover'){
+    rule(.067,.138,.09,.009,v.accent);text('eyebrow',args.eyebrow,.067,.18,.866,.08,v.captionSize,v.onPrimaryMuted,true);
+    text('title',args.title,.067,.28,.866,.29,v.coverSize,v.onPrimary,true);
+    text('subtitle',args.subtitle,.067,.59,.866,.13,20,v.onPrimaryMuted);
+    rule(.067,.82,.866,.002,v.onPrimaryMuted);text('note',args.note,.067,.84,.866,.09,v.captionSize,v.onPrimaryMuted);
+  }else if(layout==='ending'){
+    rule(.46,.27,.08,.01,v.accent);text('title',args.title,.067,.32,.866,.18,v.coverSize,v.onPrimary,true,true);
+    text('subtitle',args.subtitle,.067,.53,.866,.12,20,v.onPrimaryMuted,false,true);
+    text('note',args.note,.067,.75,.866,.12,v.captionSize,v.onPrimaryMuted,false,true);
+  }else if(layout==='section'){
+    rule(.067,.20,.014,.53,v.primary);text('eyebrow',args.eyebrow,.12,.17,.78,.17,44,v.accent,true);
+    text('title',args.title,.12,.36,.805,.22,34,v.primary,true);
+    text('subtitle',args.subtitle,.12,.61,.805,.14,20,v.muted);
+  }else{
+    text('eyebrow',args.eyebrow,.067,.053,.866,.066,v.captionSize,v.muted,true);
+    text('title',args.title,.067,.132,.866,.133,v.titleSize,v.ink,true);
+    rule(.067,.283,.866,.003,v.border);
+    if(layout==='bullets'){
+      var points=args.points||[], row=.54/Math.max(3,points.length);
+      points.forEach(function(line,j){var y=.33+j*row;rule(.067,y,.866,row*.89,v.cardBg);
+        rule(.067,y,.006,row*.89,v.accent);text('point',line,.095,y,.81,row*.89,v.bodySize,v.ink);});
+    }else if(layout==='compare'){
+      ['left','right'].forEach(function(side,j){var x=.067+j*.447,w=.419;
+        rule(x,.34,w,.49,v.cardBg);rule(x,.34,w,.117,v.cardHeader);rule(x,.34,w,.008,j?v.accent:v.primary);
+        text(side+'Title',args[side+'Title'],x+.019,.354,w-.038,.096,20,v.primary,true);
+        var list=args[side+'Points']||[], row=.35/Math.max(2,list.length);
+        list.forEach(function(line,k){text(side+'Point',line,x+.019,.468+k*row,w-.038,row,v.bodySize,v.ink);});
+      });
+    }else if(layout==='metrics'){
+      for(var j=0;j<3;j++){
+        var x=.067+j*.296,w=.274,card=(args.cards||[])[j]||{};
+        rule(x,.35,w,.405,v.cardBg);rule(x,.35,w,.009,j===1?v.accent:v.primary);
+        text('card'+j+'value',card.value,x+.012,.38,w-.024,.15,v.numberSize,v.primary,true,true);
+        text('card'+j+'label',card.label,x+.012,.535,w-.024,.09,v.bodySize,v.ink,true,true);
+        text('card'+j+'detail',card.detail,x+.012,.635,w-.024,.105,v.captionSize,v.muted,false,true);
+      }
+      text('note',args.note,.067,.78,.866,.09,v.captionSize,v.muted);
+    }
+  }
+  if(dark)text('footer',args.footer,.067,.93,.866,.065,v.captionSize,v.onPrimaryMuted,false,layout==='ending');
+  else text('footer',args.footer,.067,.90,.866,.073,v.captionSize,v.muted);
+  return {slide:at+1,layout:layout,count:p.GetSlidesCount()};},'slide_added');
+)JS";
+
 const char* const kSlideSetTextScript = R"JS(
 edit(function(){var p=S.GetPresentation(),slide=p.GetSlideByIndex(+args.slide-1);if(!slide)return {refused:'no_slide',slide:+args.slide};
-  var target=partsOf(slide)[args.part];
+  var tagged=slide.GetAllShapes().filter(function(s){return /^oo:/.test(s.GetName());});
+  var target=tagged.length?tagged.filter(function(s){return s.GetName().split(':')[2]===args.part;})[0]:partsOf(slide)[args.part];
   if(!target)return {refused:'no_placeholder',slide:+args.slide,part:args.part};
   var lines=args.points?args.points:String(args.text).replace(/\r\n?/g,'\n').split('\n');setLines(target,lines);
   return {slide:+args.slide,part:args.part,lines:lines.length};},'slide_text_set');
@@ -1001,6 +1148,20 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
         // Markdown) and "after" use the editor's HTML paste; "after" moves to the
         // end of the current paragraph (or of the selection's last paragraph)
         // and starts a new one, unless the cursor already sits in an empty one.
+        QJsonObject layout = arguments;
+        for (const char* key : {"text", "html", "position", "format"}) layout.remove(QLatin1String(key));
+        const QString paste = layout.isEmpty() ? QStringLiteral("pasteHtml(h,{},done)") : QStringLiteral(R"JS(
+                var before=paraIds(), initial=logic.GetCurrentParagraph();
+                var container=document.createElement('div');container.innerHTML=h;
+                var bodyTexts=new Set(Array.from(container.children).filter(function(e){return e.tagName==='P';}).map(function(e){return e.textContent.trim();}));
+                pasteHtml(h,{},function(){try{
+                  logic.GetAllParagraphs({All:true}).forEach(function(p){
+                    if(before[p.GetId()]&&p!==initial)return;
+                    var para=B.GetByInternalId(p.GetId());if(!para||!bodyTexts.has(String(para.GetText()).trim()))return;
+                    textFormat(para.GetRange(),args);paraLayout(para,args);
+                  });done();
+                }catch(e){reply(false,'edit_failed',String(e));}})
+            )JS");
         body = QStringLiteral("var t=%1,h=%2,pos=%3;"
             "var done=function(){reply(true,'inserted',{length:t.length});};"
             "if(pos==='end'){if(!logic){reply(false,'editor_not_ready',null);return;}"
@@ -1009,10 +1170,11 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
             "var empty=false;if(!logic.IsSelectionUse()){var cp=logic.GetCurrentParagraph();var ap=cp&&B.GetByInternalId(cp.GetId());"
             "empty=!!ap&&ap.GetText().replace(/[\\r\\n]/g,'')==='';}"
             "if(!h)h=paras(t);if(!empty){if(!afterParagraph()){reply(false,'no_position',null);return;}h='<p></p>'+h;}}"
-            "if(h){pasteHtml(h,{},done);return;}"
+            "if(h){%4;return;}"
             "api.asc_PasteData(1,t,undefined,undefined,undefined,done,undefined,"
             "function(){reply(false,'selection_locked',null);});")
-                   .arg(jsValue(arguments, "text"), jsValue(arguments, "html"), jsValue(arguments, "position"));
+                   .arg(jsValue(arguments, "text"), jsValue(arguments, "html"), jsValue(arguments, "position"), paste);
+        if (!layout.isEmpty()) body = officeScript(kStructureHelpers, body.toUtf8().constData(), layout);
     } else if (name == QStringLiteral("selection.getText")) {
         body = QStringLiteral("var s=api.asc_GetSelectedText(false,{Numbering:true});"
                               "s=(s===undefined||s===null)?'':String(s);var n=0;"
@@ -1073,6 +1235,8 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
         body = officeScript(kSheetHelpers, kCellsFormatScript, arguments);
     } else if (name == QStringLiteral("cells.fit")) {
         body = officeScript(kSheetHelpers, kCellsFitScript, arguments);
+    } else if (name == QStringLiteral("sheet.printFit")) {
+        body = officeScript(kSheetHelpers, kSheetPrintFitScript, arguments);
     } else if (name == QStringLiteral("cells.sort")) {
         body = officeScript(kSheetHelpers, kCellsSortScript, arguments);
     } else if (name == QStringLiteral("cells.filter")) {
@@ -1090,7 +1254,15 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
     } else if (name == QStringLiteral("slides.read")) {
         body = officeScript(kSlideHelpers, kSlidesReadScript, arguments);
     } else if (name == QStringLiteral("slide.add")) {
-        body = officeScript(kSlideHelpers, kSlideAddScript, arguments);
+        if (arguments.contains("layout") || arguments.contains("style")) {
+            QJsonObject styled = arguments;
+            const auto* pack = findStylePack(arguments.value("style").toString("steady-blue"));
+            if (!pack) return {};
+            styled.insert("visual", slideStyleFor(*pack).toJson());
+            body = officeScript(kSlideHelpers, kStyledSlideScript, styled);
+        } else {
+            body = officeScript(kSlideHelpers, kSlideAddScript, arguments);
+        }
     } else if (name == QStringLiteral("slide.setText")) {
         body = officeScript(kSlideHelpers, kSlideSetTextScript, arguments);
     } else if (name == QStringLiteral("table.read")) {
@@ -1116,6 +1288,12 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
         body = QStringLiteral("if(api.asc_getCanRedo&&!api.asc_getCanRedo()){reply(false,'nothing_to_redo',null);return;}"
                               "api.Redo();reply(true,'redone',null);");
     }
+    // pasteHtml: the editor's HTML paste gives each new paragraph's mark (the look its list
+    // number or bullet takes) the HTML's font and size without a change record, and the desktop
+    // save and PDF export replay the change records over the file, so the marks were lost there:
+    // list numbers came out in 11pt 等线 beside 16pt 仿宋 text (seen 2026-12-06). keepMarks records
+    // each new paragraph's mark as it already is, inside the paste's own undo step (an undo shows
+    // nothing different); only if that step was already handed to the save does it get its own.
     return QStringLiteral("(function(){var id=%1;"
         "function reply(ok,code,value){try{window.AscDesktopEditor.execCommand('openoffice:command',"
         "JSON.stringify({id:id,ok:ok,code:code,value:value}));}catch(e){}}"
@@ -1126,7 +1304,17 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
         "var esc=function(x){return x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');};"
         "var paras=function(x){return x.replace(/\\r\\n?/g,'\\n').split('\\n').filter(function(l){return l.trim()!=='';})"
         ".map(function(l){return '<p>'+esc(l)+'</p>';}).join('');};"
-        "var pasteHtml=function(h,o,cb){api._pluginMethod_PasteHtml(h,cb,o);};"
+        "var wordDoc=function(){return !!(logic&&logic.GetAllParagraphs&&logic.IsDocumentEditor&&logic.IsDocumentEditor());};"
+        "var paraIds=function(){var s={};if(wordDoc())logic.GetAllParagraphs({All:true}).forEach(function(p){s[p.GetId()]=1;});return s;};"
+        "var keepMarks=function(before){try{var H=AscCommon.History,"
+        "C=AscDFH.changesFactory&&AscDFH.changesFactory[AscDFH.historyitem_TextPr_Value];"
+        "if(!C||!wordDoc()||!H.CanAddChanges())return;"
+        "var fresh=logic.GetAllParagraphs({All:true}).filter(function(p){"
+        "return !before[p.GetId()]&&p.TextPr&&p.TextPr.Value&&!p.TextPr.Value.Is_Empty();});"
+        "if(!fresh.length)return;if(H.SavedIndex!==null&&H.SavedIndex>=H.Index)H.Create_NewPoint(0);"
+        "fresh.forEach(function(p){var v=p.TextPr.Value;H.Add(new C(p.TextPr,v.Copy(),v));});}catch(e){}};"
+        "var pasteHtml=function(h,o,cb){var before=paraIds();"
+        "api._pluginMethod_PasteHtml(h,function(){keepMarks(before);if(cb)cb();},o);};"
         "var afterParagraph=function(){var p=null;"
         "if(logic.IsSelectionUse()){var r=B.GetDocument().GetRangeBySelect();var ps=r&&r.GetAllParagraphs();if(ps&&ps.length)p=ps[ps.length-1];}"
         "else{var c=logic.GetCurrentParagraph();if(c)p=B.GetByInternalId(c.GetId());}"
@@ -1275,6 +1463,18 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
         for (const QJsonValue& letter : capped) letters << letter.toString();
         return QStringLiteral("已把 %1 的列宽调整到能放下内容%2，可以撤销。").arg(value.value(QStringLiteral("range")).toString(),
             letters.isEmpty() ? QString() : QStringLiteral("（%1 列太长，限宽后自动换行）").arg(letters.join(QStringLiteral("、"))));
+    }
+    if (code == QStringLiteral("print_fit")) {
+        const int pages = value.value(QStringLiteral("pagesWide")).toInt();
+        return pages > 0 ? QStringLiteral("打印时所有列会缩到 %1 页宽（行多时照常往下分页），可以撤销。").arg(pages)
+                         : QStringLiteral("已取消打印缩放，按 100% 打印，可以撤销。");
+    }
+    if (code == QStringLiteral("merge_would_lose")) {
+        QStringList filled;
+        for (const QJsonValue& cell : value.value(QStringLiteral("filled")).toArray()) filled << cell.toString();
+        return QStringLiteral("没有合并：%1 里除了左上角一格，%2 也有内容，合并会把它们丢掉。请先清空或移走这些格。")
+            .arg(value.value(QStringLiteral("range")).toString(),
+                 filled.isEmpty() ? QStringLiteral("别的格") : filled.join(QStringLiteral("、")));
     }
     if (code == QStringLiteral("deduped"))
         return QStringLiteral("已删除 %1 行重复的（每组留第一行），可以撤销。").arg(value.value(QStringLiteral("removed")).toInt());

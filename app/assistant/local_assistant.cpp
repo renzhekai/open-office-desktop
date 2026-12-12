@@ -49,18 +49,23 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
             "- 写内容或公式：cells_set，start 是起始格，rows 是一行一个数组；公式以 = 开头，引用别的格，例如 \"=B2*C2\"、\"=SUM(D2:D9)\"，不要自己算出数字填进去；\n"
             "  一整列要在一次 cells_set 里写完：表头和下面每一行一起写，有几行数据就写几行。例如表格第 2 到 4 行有数据，"
             "在 D 列算 A 乘 B：start 是 D1，rows 是 [[\"乘积\"],[\"=A2*B2\"],[\"=A3*B3\"],[\"=A4*B4\"]]；\n"
-            "- 设格式（加粗、底色、文字颜色、对齐、数字格式、边框）：cells_format，range 写成 A1:D1；\n"
+            "- 设格式（加粗、字体、底色、文字颜色、对齐、数字格式、边框、行高）：cells_format，range 写成 A1:D1；"
+            "合并单元格：cells_format 的 merge 用 true；只要横线不要竖线：borders 用 false，再给 borderTop、borderBottom、borderInsideH；\n"
             "- 排序：cells_sort，by 写表头上的名字（例如 \"销售额\"）或列字母，从大到小时 order 用 desc；\n"
             "- 只看某些行：cells_filter，column 写表头上的名字或列字母，values 是要看的值，或 condition 写成 >1000 这样；取消筛选：cells_clearFilter；\n"
             "  排序、筛选、删除重复时不用给 range，程序会用整张表；\n"
             "- 插图表：chart_add，range 包括表头和类别那一列，例如 A1:C9，不相邻的列用逗号分开，例如 A1:A9,C1:C9；"
             "type 用 column（柱形）、bar（条形）、line（折线）、pie（饼图）；title 写图表标题；\n"
             "- 删除重复的行：cells_removeDuplicates；新建工作表：sheet_add；工作表改名：sheet_rename；改别的工作表时给 sheet（工作表名称）；\n"
-            "- 文字被挡住、列太窄：cells_fit 调整列宽；加边框：cells_format 的 borders 用 true；\n"
+            "- 文字被挡住、列太窄：cells_fit 调整列宽；加边框：cells_format 的 borders 用 true；打印时缩到一页宽：sheet_printFit；\n"
             "- 撤销刚才的修改：edit_undo。\n")
             : QStringLiteral(
             "- 先看附带的幻灯片内容（不够时用 slides_read 读）；\n"
-            "- 加一页：slide_add，title 是标题，points 是要点（每项一行，简短）；\n"
+            "- 加一页用 slide_add，给 title、layout 和 style（用户指定的风格包 ID，默认 steady-blue）。"
+            "封面 cover、章节 section、结尾 ending 可写 subtitle。bullets 用 points，最多5条，每条22字以内。\n"
+            "- 两栏对比用 layout=compare，leftTitle、rightTitle 为栏标题，leftPoints、rightPoints 各最多4条。\n"
+            "- 核心数据三卡用 layout=metrics，cards 为最多3个对象，每个含 value、label、detail 字符串。"
+            "可用 eyebrow、footer、note 标注。只用用户提供的事实与指标，缺失留空，禁止编造财务或个人数据。\n"
             "- 改某一页的标题或正文：slide_setText，slide 是第几页，part 是 title、subtitle 或 body；\n"
             "- 撤销刚才的修改：edit_undo。\n");
         prompt += QStringLiteral("工具执行后，用一句话告诉用户结果。");
@@ -77,7 +82,7 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
         "- 修改用户选中的文字：selection_replace，text 是改好的文字，expected 填原来选中的文字；\n"
         "- 把文档里某个词或句子改掉：document_replaceText；\n"
         "- 改几个字的格式（加粗、颜色、字号、突出显示）：format_text，find 填要改的那几个字；\n"
-        "- 改整段的格式或改成标题：先用 document_outline 看段落编号（P1、P2…），再用 format_paragraphs；\n"
+        "- 改整段的格式或改成标题：先用 document_outline 看段落编号（P1、P2…），再用 format_paragraphs；选区用 format_selection。两者支持 font、fontSize（磅）、firstLineIndentChars（字符）、lineHeight（倍数）、spaceBefore/spaceAfter（磅）；\n"
         "- 改表格：先用 document_outline 找表格编号，table_read 看每个单元格，再用 table_setCell 改一格的文字、"
         "format_cells 改格式，一处一处改，不要整张表重写；\n"
         "- 撤销刚才的修改：edit_undo。\n"
@@ -147,6 +152,10 @@ LocalAssistant::LocalAssistant(QObject* parent)
         refresh();
     });
 
+    for (ChatClient* client : {static_cast<ChatClient*>(m_engineClient), static_cast<ChatClient*>(m_cloudClient)})
+        connect(client, &ChatClient::writingFragment, this, [this, client](quint64 id, const QString& fragment) {
+            if (activeClient() == client) noteWritingFragment(id, fragment);
+        });
     // Answers from whichever engine is active.
     connect(m_client, &ChatClient::chatDelta, this, [this](quint64 id, const QString& text) {
         if (activeClient() == m_client) handleDelta(id, text);
@@ -264,7 +273,16 @@ void LocalAssistant::refresh()
     else if (key.startsWith(QStringLiteral("ollama:")) && useOllama()) backend = AiBackend::Ollama;
     if (backend != m_backend) {
         m_backend = backend;
-        m_history = {}; // another engine starts a new conversation (their message shapes differ)
+        // Keep conversational text when changing engines. Tool messages are provider-specific.
+        QJsonArray portable;
+        for (const auto& entry : m_history) {
+            const auto message = entry.toObject();
+            const auto role = message.value(QStringLiteral("role")).toString();
+            const auto content = message.value(QStringLiteral("content")).toString();
+            if ((role == QStringLiteral("user") || role == QStringLiteral("assistant")) && !content.isEmpty())
+                portable.append(QJsonObject{{QStringLiteral("role"), role}, {QStringLiteral("content"), content}});
+        }
+        m_history = portable;
         m_engine->stop(); // frees the memory the built-in model took
     }
     switch (m_backend) {
@@ -481,6 +499,8 @@ void LocalAssistant::send()
 
 void LocalAssistant::dispatch(const QJsonArray& messages, const ChatOptions& options)
 {
+    m_writtenChars = m_reportedChars = 0;
+    m_progressTime.start();
     setState(LocalAiState::Thinking);
     if (m_backend == AiBackend::Ollama) {
         m_chatId = m_client->chat(m_model, messages, options);
@@ -516,11 +536,25 @@ void LocalAssistant::finishWithError(const QString& message)
     }
 }
 
+void LocalAssistant::noteWritingFragment(quint64 id, const QString& fragment)
+{
+    if (id != m_chatId || m_cancelled) return;
+    for (const auto point : fragment.toUcs4()) if (QChar::isLetterOrNumber(point)) ++m_writtenChars;
+    if (m_writtenChars > m_reportedChars && (m_writtenChars - m_reportedChars >= 25 || m_progressTime.elapsed() >= 250)) {
+        m_reportedChars = m_writtenChars;
+        m_progressTime.restart();
+        emit writingProgress(m_writtenChars);
+    }
+}
+
 void LocalAssistant::handleDelta(quint64 id, const QString& text)
 {
     if (id != m_chatId) return;
     if (m_task.isEmpty()) emit replyDelta(text);
-    else emit taskDelta(text);
+    else {
+        if (!m_taskRequest.isEmpty()) noteWritingFragment(id, text);
+        emit taskDelta(text);
+    }
 }
 
 void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content, const QJsonArray& toolCalls,
@@ -535,6 +569,11 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
     if (!m_task.isEmpty()) {
         const QString task = m_task;
         m_task.clear();
+        if (ok && !stopped && !m_taskRequest.isEmpty() && !content.trimmed().isEmpty()) {
+            m_history.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), m_taskRequest}});
+            m_history.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), content}});
+        }
+        m_taskRequest.clear();
         setState(LocalAiState::Ready);
         emit taskFinished(task, content, ok && !stopped, ok && !stopped ? QString() : failure);
         if (!ok && lostEngine) refresh();
@@ -608,6 +647,7 @@ bool LocalAssistant::runTask(const TaskSpec& spec, const TaskInput& input)
     if (spec.output == TaskOutput::Choice && !cloud()) options.think = QStringLiteral("false");
     options.contextLength = contextLengthFor(messages, false);
     options.temperature = spec.output == TaskOutput::Corrections ? 0.0 : spec.output == TaskOutput::Choice ? 0.3 : 0.4;
+    m_taskRequest = spec.scope == TaskScope::Writing ? input.detail : QString();
     m_task = spec.id;
     emit taskStarted(spec.id);
     dispatch(messages, options);

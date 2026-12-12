@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QJsonObject>
 #include <QMap>
 #include <QString>
 #include <QStringList>
@@ -45,7 +46,7 @@ const StylePack* findStylePack(const QString& id);
 
 // Colours made from a hue and chroma, each held to a contrast (WCAG ratio):
 struct StylePalette {
-    QString primary;    // titles, headings, filled header: at least 7:1 on white (white text on it too)
+    QString primary;    // titles, headings, filled header: at least 7:1 on white (white text on it too); 5:1 for a vivid warm hue (15-45, chroma 0.6+), which turns brown at 7:1
     QString accent;     // emphasised words, heading rules: at least 4.5:1 on white
     QString tint;       // banded rows: body text on it at least 12:1
     QString tintStrong; // a light header: primary text on it at least 4.5:1, body text 7:1
@@ -58,6 +59,13 @@ struct StylePalette {
     QString rule;       // the line under a section heading: the accent, dark grey in a grey pack
 };
 StylePalette paletteFor(double hue, double chroma);
+struct SlideVisualStyle {
+    QString primary, accent, canvas, cardBg, cardHeader, border, ink, muted, onPrimary, onPrimaryMuted;
+    QString headingFont, bodyFont;
+    int coverSize = 40, titleSize = 26, bodySize = 18, numberSize = 40, captionSize = 14;
+    QJsonObject toJson() const;
+};
+SlideVisualStyle slideStyleFor(const StylePack& pack);
 double contrastRatio(const QString& first, const QString& second);
 
 // What the draft is for, from the kind picked (notice, minutes, plan...) and the words

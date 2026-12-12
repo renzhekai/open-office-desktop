@@ -185,7 +185,7 @@ private:
     QString assistantContext(const QString& documentText, const QString& selection) const;
     using CommandDone = std::function<void(const CommandOutcome&)>;
     // done receives the outcome instead of the model; quiet commands show no bubble.
-    void runAssistantCommand(const AssistantCommand& command, CommandDone done, bool quiet);
+    void runAssistantCommand(const AssistantCommand& command, CommandDone done, bool quiet, const QJsonObject& bodyFormat = {});
     void readForAssistant(const QString& name, CommandDone done, const QJsonObject& arguments = {}); // a quiet read for the AI
     void whenLocalAiReady(std::function<void()> action);
     void refreshQuickActions(); // reads the selection, then offers the matching actions

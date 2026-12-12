@@ -251,7 +251,12 @@ StylePalette paletteFor(double hue, double chroma)
     const bool grey = chroma <= 0.001;
     const auto saturation = [grey, chroma](double base, double scale) { return grey ? 0.0 : std::clamp(base + scale * chroma, 0.0, 1.0); };
     StylePalette palette;
-    const Rgb primary = darkUntil(hue, saturation(0.15, 0.7), 0.32, white, 7.0);
+    // A vivid warm hue darkened from 32% lightness to 7:1 turns brown (#874617 at hue 25, chroma
+    // 0.8); from 50% to 5:1 it stays orange (#AA581D), and white text on it still passes AA
+    // (the aesthetic acceptance report, tier A, 2026-12-06). Other hues keep 7:1.
+    const bool vividWarm = !grey && hue >= 15 && hue <= 45 && chroma >= 0.6;
+    const Rgb primary = vividWarm ? darkUntil(hue, saturation(0.15, 0.7), 0.5, white, 5.0)
+                                  : darkUntil(hue, saturation(0.15, 0.7), 0.32, white, 7.0);
     palette.primary = hex(primary);
     palette.accent = hex(darkUntil(hue, saturation(0.2, 0.75), 0.45, white, 4.5));
     palette.tint = hex(lightUntil(hue, saturation(0.25, 0.5), 0.95, text, 12.0));
@@ -343,6 +348,35 @@ const StylePack* drawStyle(const QList<ScoredStyle>& scored, const QStringList& 
         point -= item.score;
     }
     return open.last().pack;
+}
+
+SlideVisualStyle slideStyleFor(const StylePack& pack)
+{
+    const StylePalette p = paletteFor(pack.hue, pack.chroma);
+    const QString pale = contrastRatio(p.primary, "#E2EAF3") >= 4.5 ? "#E2EAF3" : "#F8FAFC";
+    return {p.primary, p.accent, "#FFFFFF", p.tint, p.tintStrong, p.border, "#1A2233", "#5A667A",
+            "#FFFFFF", pale, pack.headingFont, pack.bodyFont};
+}
+
+QJsonObject SlideVisualStyle::toJson() const
+{
+    return {{"primary", primary},
+            {"accent", accent},
+            {"canvas", canvas},
+            {"cardBg", cardBg},
+            {"cardHeader", cardHeader},
+            {"border", border},
+            {"ink", ink},
+            {"muted", muted},
+            {"onPrimary", onPrimary},
+            {"onPrimaryMuted", onPrimaryMuted},
+            {"headingFont", headingFont},
+            {"bodyFont", bodyFont},
+            {"coverSize", coverSize},
+            {"titleSize", titleSize},
+            {"bodySize", bodySize},
+            {"numberSize", numberSize},
+            {"captionSize", captionSize}};
 }
 
 DocumentStyle documentStyle(const StylePack& pack)

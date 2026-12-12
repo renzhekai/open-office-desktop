@@ -31,6 +31,92 @@ class AssistantTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void slideDeckPlanning()
+    {
+        QVERIFY(slideDeckRequest(QStringLiteral("帮我做一份季度复盘PPT")));
+        QVERIFY(slideDeckRequest(QStringLiteral("生成一份关于演示设计的演示文稿")));
+        QVERIFY(!slideDeckRequest(QStringLiteral("加一页两栏对比页")));
+        QVERIFY(!slideDeckRequest(QStringLiteral("如何制作PPT？")));
+        const QString json = QStringLiteral(R"({"slides":[
+          {"layout":"cover","title":"设计"},
+          {"layout":"bullets","title":"一","points":["甲","乙","丙","丁","戊","己"]},
+          {"layout":"bullets","title":"二","points":["甲","乙"]},
+          {"layout":"bullets","title":"三","points":["甲","乙"]},
+          {"layout":"metrics","title":"四","cards":[{"value":"99%","label":"指标"},{"value":"18","label":"字号"}]},
+          {"layout":"ending","title":"谢谢"}]})");
+        const auto plan = parseSlideDeckPlan(json, QStringLiteral("steady-blue"), QStringLiteral("字号为18"));
+        QCOMPARE(plan.size(), 6);
+        QCOMPARE(plan.first().command.arguments.value("layout").toString(), QStringLiteral("cover"));
+        QCOMPARE(plan.last().command.arguments.value("layout").toString(), QStringLiteral("ending"));
+        QCOMPARE(plan[1].command.arguments.value("points").toArray().size(), 5);
+        QVERIFY(plan[3].command.arguments.value("layout") != QStringLiteral("bullets"));
+        const auto cards = plan[4].command.arguments.value("cards").toArray();
+        QCOMPARE(cards[0].toObject().value("value").toString(), QString());
+        QCOMPARE(cards[1].toObject().value("value").toString(), QStringLiteral("18"));
+        for (const auto& item : plan) QVERIFY(validateCommand(item.command).ok);
+        QVERIFY(parseSlideDeckPlan(QStringLiteral("无效"), QStringLiteral("steady-blue"), {}).isEmpty());
+        const auto fallback = parseSlideDeckPlan(QStringLiteral(R"({"slides":[{"title":"内容","points":["要点"]}]})"),
+                                                 QStringLiteral("steady-blue"), {});
+        QCOMPARE(fallback.size(), 3);
+        QCOMPARE(fallback[1].command.arguments.value("layout").toString(), QStringLiteral("bullets"));
+        QCOMPARE(builtinStylePacks().size(), 14);
+        for (const auto& pack : builtinStylePacks()) {
+            const auto v = slideStyleFor(pack);
+            QVERIFY(v.coverSize >= 38 && v.coverSize <= 42);
+            QVERIFY(v.titleSize >= 26 && v.titleSize <= 28);
+            QVERIFY(v.bodySize >= 18 && v.bodySize <= 20);
+            QVERIFY(v.numberSize >= 38 && v.numberSize <= 44);
+            QVERIFY(v.captionSize >= 13 && v.captionSize <= 14);
+            for (const auto layout : {"cover", "section", "bullets", "compare", "metrics", "ending"}) {
+                const AssistantCommand command{QStringLiteral("slide.add"), {{"title", QStringLiteral("标题")}, {"layout", layout}, {"style", pack.id}}};
+                QVERIFY(validateCommand(command).ok);
+                QVERIFY(describeCommand(command).contains(QStringLiteral("标题")));
+            }
+        }
+        QVERIFY(validateCommand({QStringLiteral("slide.add"), {{"title", "旧参数"}, {"points", QJsonArray{"内容"}}}}).ok);
+        QVERIFY(!validateCommand({QStringLiteral("slide.add"), {{"title", "标题"}, {"layout", "invalid"}}}).ok);
+        QVERIFY(!validateCommand({QStringLiteral("slide.add"), {{"title", "标题"}, {"cards", QJsonArray{1}}}}).ok);
+        QVERIFY(!validateCommand({QStringLiteral("slide.add"), {{"title", "标题"}, {"cards", QJsonArray{QJsonObject{{"value", "12345678"}}}}}}).ok);
+    }
+
+    void countsOnlyStreamedInsertText()
+    {
+        InsertTextStream stream;
+        QCOMPARE(stream.consume(QStringLiteral(R"({"position":"end","te)")), QString());
+        QCOMPARE(stream.consume(QStringLiteral(R"(xt":"中\u65)")), QStringLiteral("中"));
+        QCOMPARE(stream.consume(QStringLiteral(R"(87\n字","format":"markdown"})")), QStringLiteral("文 字"));
+    }
+
+    void paperBriefAndSelection()
+    {
+        using namespace openoffice;
+        const QString brief = QStringLiteral("一、题目角度(三选一)1.用普遍联系的观点，谈谈中职专业学习与未来职业发展的关系;2.用发展的观点，谈谈中职学习路上的挫折与自我成长;3.用矛盾的观点，说说中职生活中“压力与进步”的辩证关系。\n二、内容要求1、运用《哲学与人生》相关知识，紧扣学习生活，围绕专业实训、课堂学习、技能考证、同学相处、成长困惑、升学就业等方面展开。2.文章内容必须包含标题、班级、姓名、学号，宋体小四，首行缩进2字符，字数600-800字");
+        QCOMPARE(classifyRequest(brief, false), RequestKind::Write);
+        QCOMPARE(classifyRequest(QStringLiteral("现在多少字？"), false), RequestKind::Chat);
+        QCOMPARE(classifyRequest(QStringLiteral("帮我首行缩进2字符"), true), RequestKind::DocumentLayout);
+        QCOMPARE(classifyRequest(QStringLiteral("调整页边距"), true), RequestKind::DocumentLayout);
+        QCOMPARE(draftLength(brief).minimum, 600);
+        QCOMPARE(draftLength(brief).maximum, 800);
+        QCOMPARE(draftLength(QStringLiteral("600～800字")).minimum, 600);
+        QCOMPARE(draftLength(QStringLiteral("至少500字")).minimum, 500);
+        QCOMPARE(draftLength(QStringLiteral("不少于800字")).minimum, 800);
+        QCOMPARE(draftLength(QStringLiteral("约1000字")).minimum, 1000);
+        QCOMPARE(countDraftBodyChars(QStringLiteral("# 标题\n姓名：【】\n**正文** A1。")), 4);
+        const auto format = explicitBodyFormat(brief + QStringLiteral("，1.5倍行距，段后6磅"));
+        QCOMPARE(format.value(QStringLiteral("font")).toString(), QStringLiteral("宋体"));
+        QCOMPARE(format.value(QStringLiteral("fontSize")).toInt(), 12);
+        QCOMPARE(format.value(QStringLiteral("firstLineIndentChars")).toInt(), 2);
+        QCOMPARE(format.value(QStringLiteral("lineHeight")).toDouble(), 1.5);
+        QCOMPARE(format.value(QStringLiteral("spaceAfter")).toInt(), 6);
+        QVERIFY(validateCommand({QStringLiteral("format.selection"), format}).ok);
+        QVERIFY(!validateCommand({QStringLiteral("format.selection"), {{QStringLiteral("lineHeight"), -1}}}).ok);
+        bool understood = false;
+        const auto plan = requestedDocumentFormats(QStringLiteral("帮我首行缩进两字符"), {}, true, &understood);
+        QVERIFY(understood);
+        QCOMPARE(plan.size(), 1);
+        QCOMPARE(plan.first().command.arguments.value(QStringLiteral("firstLineIndentChars")).toInt(), 2);
+    }
+
     void initTestCase()
     {
         // The Ollama tests below talk to a fake Ollama; the built-in engine tests switch back themselves.
@@ -593,7 +679,8 @@ private slots:
         QVERIFY(names().contains(QStringLiteral("cells_set")) && names().contains(QStringLiteral("sheet_read"))
                 && names().contains(QStringLiteral("cells_format")) && names().contains(QStringLiteral("edit_undo"))
                 && names().contains(QStringLiteral("document_save")));
-        for (const char* name : {"cells_sort", "cells_filter", "cells_clearFilter", "cells_removeDuplicates", "chart_add", "sheet_add", "sheet_rename"})
+        for (const char* name : {"cells_sort", "cells_filter", "cells_clearFilter", "cells_removeDuplicates", "chart_add", "sheet_add", "sheet_rename",
+                                 "cells_fit", "sheet_printFit"})
             QVERIFY2(names().contains(QLatin1String(name)), name);
         QVERIFY(!names().contains(QStringLiteral("text_insert")) && !names().contains(QStringLiteral("slide_add")));
         assistant.setDocumentKind(QStringLiteral("presentation"));
@@ -719,6 +806,25 @@ private slots:
                  QStringLiteral("A1:B8：加细边框（#BFBFBF）、自动换行"));
         QCOMPARE(said("cells.format", {{QStringLiteral("range"), QStringLiteral("a2:b8")}, {QStringLiteral("bandFill"), QStringLiteral("#EEF3FA")}}),
                  QStringLiteral("A2:B8：隔行底色 #EEF3FA"));
+        // Tier A (2026-12-06): row heights, vertical alignment, fonts, merging, single sides, printing.
+        QVERIFY(valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A1:G1")}, {QStringLiteral("merge"), true}}));
+        QVERIFY(valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A2:G7")}, {QStringLiteral("rowHeight"), 22},
+                                       {QStringLiteral("verticalAlign"), QStringLiteral("center")}, {QStringLiteral("font"), QStringLiteral("SimHei")}}));
+        QVERIFY(valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A2:G2")}, {QStringLiteral("borderTop"), QStringLiteral("medium")}}));
+        QVERIFY(!valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A2:G2")}, {QStringLiteral("borderTop"), QStringLiteral("dotted")}}));
+        QVERIFY(!valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A2:G2")}, {QStringLiteral("rowHeight"), 500}}));
+        QVERIFY(!valid("cells.format", {{QStringLiteral("range"), QStringLiteral("A2:G2")}, {QStringLiteral("verticalAlign"), QStringLiteral("middle")}}));
+        QVERIFY(valid("sheet.printFit", {}) && valid("sheet.printFit", {{QStringLiteral("pagesWide"), 0}}));
+        QVERIFY(!valid("sheet.printFit", {{QStringLiteral("pagesWide"), 11}}));
+        QCOMPARE(said("cells.format", {{QStringLiteral("range"), QStringLiteral("a1:g1")}, {QStringLiteral("merge"), true}, {QStringLiteral("font"), QStringLiteral("SimHei")},
+                                       {QStringLiteral("rowHeight"), 30}, {QStringLiteral("verticalAlign"), QStringLiteral("center")}}),
+                 QStringLiteral("A1:G1：字体 SimHei、垂直居中、行高 30 磅、合并成一格"));
+        QCOMPARE(said("cells.format", {{QStringLiteral("range"), QStringLiteral("a2:g7")}, {QStringLiteral("borders"), false},
+                                       {QStringLiteral("borderTop"), QStringLiteral("medium")}, {QStringLiteral("borderBottom"), QStringLiteral("thin")},
+                                       {QStringLiteral("borderInsideH"), QStringLiteral("thin")}, {QStringLiteral("borderColor"), QStringLiteral("#262626")}}),
+                 QStringLiteral("A2:G7：去掉边框、上边中线、下边细线、内部横线细线（#262626）"));
+        QCOMPARE(said("sheet.printFit", {}), QStringLiteral("打印时把所有列缩到 1 页宽"));
+        QCOMPARE(said("sheet.printFit", {{QStringLiteral("pagesWide"), 0}}), QStringLiteral("取消打印缩放（按 100% 打印）"));
         // "美化表格": the program's plan in the look the weights chose.
         QJsonArray bookRows{QJsonArray{QStringLiteral("名称"), QStringLiteral("内容")}};
         for (int i = 0; i < 7; ++i) bookRows.append(QJsonArray{QStringLiteral("《书%1》").arg(i), QStringLiteral("说明")});
@@ -726,14 +832,21 @@ private slots:
                                 {QStringLiteral("used"), QStringLiteral("A1:B8")}, {QStringLiteral("rows"), bookRows}};
         const DocumentStyle blue = documentStyle(*findStylePack(QStringLiteral("steady-blue"))); // solid header, banded
         const QList<PlannedEdit> look = defaultSheetStyle(books, blue);
-        QCOMPARE(look.size(), 6); // no title, no total: lines, header, bands, two columns, widths
+        QCOMPARE(look.size(), 7); // no title, no total: lines, header, bands, two columns, widths, printing
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B8"));
         QVERIFY(look[0].command.arguments.value(QStringLiteral("borders")).toBool());
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("borderColor")).toString(), blue.palette.border);
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("fontSize")).toInt(), 10);
+        // Tier A (2026-12-06): the pack's body font, rows with room, text centred top to bottom.
+        QCOMPARE(look[0].command.arguments.value(QStringLiteral("font")).toString(), blue.pack.bodyFont);
+        QCOMPARE(look[0].command.arguments.value(QStringLiteral("rowHeight")).toInt(), 22);
+        QCOMPARE(look[0].command.arguments.value(QStringLiteral("verticalAlign")).toString(), QStringLiteral("center"));
         QCOMPARE(look[1].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B1"));
         QCOMPARE(look[1].command.arguments.value(QStringLiteral("fill")).toString(), blue.palette.primary);
         QCOMPARE(look[1].command.arguments.value(QStringLiteral("color")).toString(), QStringLiteral("#FFFFFF"));
+        QCOMPARE(look[1].command.arguments.value(QStringLiteral("font")).toString(), blue.pack.headingFont);
+        QCOMPARE(look[1].command.arguments.value(QStringLiteral("rowHeight")).toInt(), 26);
+        QCOMPARE(look[1].command.arguments.value(QStringLiteral("borderColor")).toString(), blue.palette.primary); // one dark band
         QCOMPARE(look[2].command.arguments.value(QStringLiteral("bandFill")).toString(), blue.palette.tint);
         QCOMPARE(look[2].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:B8"));
         QCOMPARE(look[3].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("B2:B8")); // short labels: centred
@@ -741,13 +854,34 @@ private slots:
         QCOMPARE(look[4].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:A8")); // the first column: left
         QCOMPARE(look[4].command.arguments.value(QStringLiteral("align")).toString(), QStringLiteral("left"));
         QCOMPARE(look[5].command.name, QStringLiteral("cells.fit"));
+        QCOMPARE(look[6].command.name, QStringLiteral("sheet.printFit"));
+        QCOMPARE(look[6].command.arguments.value(QStringLiteral("pagesWide")).toInt(), 1);
         for (const PlannedEdit& edit : look) QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.place));
         const DocumentStyle academicLook = documentStyle(*findStylePack(QStringLiteral("academic-three-line")));
         const QList<PlannedEdit> lines = defaultSheetStyle(books, academicLook);
-        QCOMPARE(lines.size(), 5); // no banding
+        QCOMPARE(lines.size(), 6); // no banding
+        // A real three-line table: no lines but a thick one under the last row, a thick one
+        // above the header and a thin one under it, no fill.
+        QVERIFY(!lines[0].command.arguments.value(QStringLiteral("borders")).toBool() && lines[0].command.arguments.contains(QStringLiteral("borders")));
+        QCOMPARE(lines[0].command.arguments.value(QStringLiteral("borderBottom")).toString(), QStringLiteral("medium"));
+        QVERIFY(!lines[0].command.arguments.contains(QStringLiteral("borderInsideV")) && !lines[0].command.arguments.contains(QStringLiteral("borderInsideH")));
         QVERIFY(lines[1].command.arguments.value(QStringLiteral("bold")).toBool());
-        QCOMPARE(lines[1].command.arguments.value(QStringLiteral("fill")).toString(), academicLook.palette.tint); // a sheet has no rules: lightly filled
+        QCOMPARE(lines[1].command.arguments.value(QStringLiteral("fill")).toString(), QStringLiteral("none"));
+        QCOMPARE(lines[1].command.arguments.value(QStringLiteral("borderTop")).toString(), QStringLiteral("medium"));
+        QCOMPARE(lines[1].command.arguments.value(QStringLiteral("borderBottom")).toString(), QStringLiteral("thin"));
         QCOMPARE(lines[1].command.arguments.value(QStringLiteral("color")).toString(), academicLook.palette.ink);
+        for (const PlannedEdit& edit : lines) QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.place));
+        // A light header: horizontal lines only, and a rule under the last row.
+        const DocumentStyle slateLook = documentStyle(*findStylePack(QStringLiteral("slate-minimal")));
+        const QList<PlannedEdit> light = defaultSheetStyle(books, slateLook);
+        QCOMPARE(light[0].command.arguments.value(QStringLiteral("borderInsideH")).toString(), QStringLiteral("thin"));
+        QVERIFY(!light[0].command.arguments.value(QStringLiteral("borders")).toBool());
+        bool ruled = false;
+        for (const PlannedEdit& edit : light)
+            ruled = ruled || (edit.command.arguments.value(QStringLiteral("range")).toString() == QStringLiteral("A8:B8")
+                              && edit.command.arguments.value(QStringLiteral("borderBottom")).toString() == QStringLiteral("medium")
+                              && edit.command.arguments.value(QStringLiteral("borderColor")).toString() == slateLook.palette.primary);
+        QVERIFY(ruled);
         QVERIFY(defaultSheetStyle({{QStringLiteral("used"), QStringLiteral("A1:A1")}, {QStringLiteral("rows"), QJsonArray{QJsonArray{QString()}}}},
                                   blue).isEmpty()); // an empty sheet
         // A title above the table, a total row, dates, rates and amounts (the round-2 sample,
@@ -778,10 +912,12 @@ private slots:
                 if (edit.command.arguments.value(QStringLiteral("range")).toString() == range) return edit.command.arguments;
             return QJsonObject();
         };
-        QCOMPARE(costLook.size(), 13);
+        QCOMPARE(costLook.size(), 14);
         QCOMPARE(costLook.first().command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:G1")); // the title
         QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("fontSize")).toInt(), 14);
-        QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("align")).toString(), QStringLiteral("left"));
+        QVERIFY(at(QStringLiteral("A1:G1")).value(QStringLiteral("merge")).toBool()); // across the table, placed as the pack's titles
+        QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("align")).toString(), blue.pack.titleAlign);
+        QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("rowHeight")).toInt(), 30);
         QVERIFY(!at(QStringLiteral("A1:G1")).contains(QStringLiteral("fill")) && !at(QStringLiteral("A1:G1")).value(QStringLiteral("borders")).toBool());
         QVERIFY(at(QStringLiteral("A2:G7")).value(QStringLiteral("borders")).toBool()); // lines from the header down
         QCOMPARE(at(QStringLiteral("A2:G2")).value(QStringLiteral("fill")).toString(), blue.palette.primary); // the real header
@@ -795,8 +931,21 @@ private slots:
         QCOMPARE(at(QStringLiteral("G3:G7")).value(QStringLiteral("align")).toString(), QStringLiteral("left"));
         QVERIFY(at(QStringLiteral("A7:G7")).value(QStringLiteral("bold")).toBool()); // the total row
         QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("fill")).toString(), blue.palette.tintStrong);
-        QCOMPARE(costLook.last().command.name, QStringLiteral("cells.fit"));
-        QCOMPARE(costLook.last().command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:G7")); // the title left out
+        QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("rowHeight")).toInt(), 24);
+        QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("borderTop")).toString(), QStringLiteral("medium"));
+        QCOMPARE(costLook[costLook.size() - 2].command.name, QStringLiteral("cells.fit"));
+        QCOMPARE(costLook[costLook.size() - 2].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:G7")); // the title left out
+        QCOMPARE(costLook.last().command.name, QStringLiteral("sheet.printFit"));
+        // A title wider than the table is not merged (a merged cell cuts it off).
+        QJsonObject narrow = costs;
+        QJsonArray narrowRows = costs.value(QStringLiteral("rows")).toArray();
+        QJsonArray titleCells = narrowRows[0].toArray();
+        titleCells[0] = QStringLiteral("这是一个非常非常长的总标题，比下面整张表格的宽度还要长出很多很多很多很多很多很多很多很多很多很多很多");
+        narrowRows[0] = titleCells;
+        narrow.insert(QStringLiteral("rows"), narrowRows);
+        const QList<PlannedEdit> narrowLook = defaultSheetStyle(narrow, blue);
+        QVERIFY(!narrowLook.first().command.arguments.contains(QStringLiteral("merge")));
+        QCOMPARE(narrowLook.first().command.arguments.value(QStringLiteral("align")).toString(), QStringLiteral("left"));
         for (const PlannedEdit& edit : costLook) QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.place));
         // A year or a code is no amount; a lone first cell over a narrow table is no title.
         QJsonObject years = costs;
@@ -1062,7 +1211,8 @@ private slots:
             for (const double chroma : {0.0, 0.25, 0.5, 0.8, 1.0}) {
                 const StylePalette palette = paletteFor(hue, chroma);
                 const QString where = QStringLiteral("hue %1 chroma %2").arg(hue).arg(chroma);
-                QVERIFY2(contrastRatio(palette.primary, QStringLiteral("#FFFFFF")) >= 7.0, qPrintable(where));
+                const bool vividWarm = hue >= 15 && hue <= 45 && chroma >= 0.6; // stays orange at 5:1 instead of brown
+                QVERIFY2(contrastRatio(palette.primary, QStringLiteral("#FFFFFF")) >= (vividWarm ? 5.0 : 7.0), qPrintable(where));
                 QVERIFY2(contrastRatio(palette.accent, QStringLiteral("#FFFFFF")) >= 4.5, qPrintable(where));
                 QVERIFY2(contrastRatio(palette.text, palette.tint) >= 12.0, qPrintable(where));
                 QVERIFY2(contrastRatio(palette.text, palette.tintStrong) >= 7.0, qPrintable(where));
@@ -1219,7 +1369,7 @@ private slots:
                                   .arg(blue.palette.accent)));
         QVERIFY(html.contains(QStringLiteral("<li style=\"font-family:'SimSun'")));
         // The table: filled header with white text, banded rows, numbers on the right.
-        QVERIFY(html.contains(QStringLiteral("background-color:%1;border:1px solid").arg(primary)));
+        QVERIFY(html.contains(QStringLiteral("background-color:%1;border:1px solid %1;").arg(primary))); // one dark band, no light lines across it
         QVERIFY(html.contains(QStringLiteral("color:#FFFFFF")));
         QVERIFY(html.contains(QStringLiteral("background-color:%1;text-align:right\">1500元</td>").arg(blue.palette.tint)));
         QVERIFY(html.contains(QStringLiteral("text-align:right\">2000</td>")));
@@ -1248,7 +1398,11 @@ private slots:
         // A light header: rules above and below it, horizontal lines only.
         const DocumentStyle slate = documentStyle(*findStylePack(QStringLiteral("slate-minimal")));
         const QString light = markdownToHtml(totals, MarkdownTarget::Document, &slate);
-        QVERIFY(light.contains(QStringLiteral("border-top:1.25pt solid %1;border-bottom:1pt solid %1;border-left:none;border-right:none").arg(slate.palette.primary)));
+        // Filled cells have sides in their own colour, or a hairline seam shows between them.
+        QVERIFY(light.contains(QStringLiteral("background-color:%1;border-top:1.25pt solid %2;border-bottom:1pt solid %2;border-left:0.5pt solid %1;border-right:0.5pt solid %1")
+                                   .arg(slate.palette.tintStrong, slate.palette.primary)));
+        QVERIFY(light.contains(QStringLiteral("border-left:0.5pt solid %1;border-right:0.5pt solid %1;border-top:1.25pt solid %2;border-bottom:1.25pt solid %2;font-weight:bold;background-color:%1")
+                                   .arg(slate.palette.tint, slate.palette.primary)));
         QVERIFY(light.contains(QStringLiteral("border-left:none;border-right:none;border-top:none;border-bottom:0.5pt solid %1").arg(slate.palette.border)));
         QVERIFY(!light.contains(QStringLiteral("border=\"1\"")));
         // Grey packs write headings near black; official papers' sub-sections in 楷体.

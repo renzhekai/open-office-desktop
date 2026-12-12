@@ -12,11 +12,42 @@
 #include <memory>
 
 namespace openoffice {
+
+QString InsertTextStream::consume(const QString& fragment)
+{
+    QString text;
+    for (QChar c : fragment) {
+        if (!m_inString) {
+            if (c == QLatin1Char('"')) { m_inString = true; m_string.clear(); }
+            else if (c == QLatin1Char(':')) { m_key = m_string; m_value = true; }
+            else if (c == QLatin1Char(',')) m_value = false;
+            continue;
+        }
+        if (m_hexLeft) {
+            bool ok = false;
+            const ushort digit = QString(c).toUShort(&ok, 16);
+            if (!ok) { m_hexLeft = 0; continue; }
+            m_unicode = static_cast<ushort>(m_unicode * 16 + digit);
+            if (--m_hexLeft) continue;
+            c = QChar(m_unicode);
+        } else if (m_escaped) {
+            m_escaped = false;
+            if (c == QLatin1Char('u')) { m_unicode = 0; m_hexLeft = 4; continue; }
+            if (QStringLiteral("nrtbf").contains(c)) c = QLatin1Char(' ');
+        } else if (c == QLatin1Char('\\')) { m_escaped = true; continue; }
+        else if (c == QLatin1Char('"')) { m_inString = false; continue; }
+        if (!m_value) m_string += c;
+        else if (m_key == QStringLiteral("text")) text += c;
+    }
+    return text;
+}
+
 namespace {
 
 struct ToolCallParts {
     QString id;
     QString name;
+    InsertTextStream progress;
     QString arguments; // streamed in pieces
 };
 
@@ -256,7 +287,12 @@ quint64 EngineClient::chat(const QString& model, const QJsonArray& messages, con
                     parts.id = call.value(QStringLiteral("id")).toString();
                 const QJsonObject function = call.value(QStringLiteral("function")).toObject();
                 if (function.contains(QStringLiteral("name"))) parts.name += function.value(QStringLiteral("name")).toString();
-                parts.arguments += function.value(QStringLiteral("arguments")).toString();
+                const QString fragment = function.value(QStringLiteral("arguments")).toString();
+                parts.arguments += fragment;
+                if (parts.name == QStringLiteral("text_insert")) {
+                    const QString text = parts.progress.consume(fragment);
+                    if (!text.isEmpty()) emit writingFragment(id, text);
+                }
             }
             if (!choice.value(QStringLiteral("finish_reason")).toString().isEmpty()) *done = true;
         }

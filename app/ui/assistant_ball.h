@@ -62,6 +62,7 @@ public:
     bool stoppable() const { return m_stoppable; }
     void requestStop(); // test/automation seam: like clicking the stop button
     // Shown under "正在思考…" when an answer is slow to start.
+    void showWritingProgress(int chars);
     void setWaitHint(const QString& hint) { m_waitHint = hint; }
     void showOutcome(const AssistantCommand& command, const CommandOutcome& outcome);
     // Test/automation seam: exactly like typing the text and pressing Enter.
@@ -116,7 +117,7 @@ public:
         QString reason;
     };
     // intro: the line above the list; empty: "找到 N 处可能的问题…" (for fixes).
-    void showCorrections(const QString& title, const QList<CorrectionItem>& items, const QString& intro = QString());
+    void showCorrections(const QString& title, const QList<CorrectionItem>& items, const QString& intro = QString(), bool slidePlan = false);
     // The model list (the button left of 新对话): its groups, and the label of the model in use.
     void setModelChoices(const QList<ModelChoice>& choices, const QString& currentLabel, const QString& where = QString());
     QList<ModelChoice> modelChoices() const { return m_modelChoices; }
@@ -239,6 +240,7 @@ private:
     void endThinking();
     QList<QPointer<QPushButton>> m_correctionButtons;
     QPointer<QPushButton> m_correctionAll;
+    bool m_slidePlan = false;
     QLineEdit* m_input = nullptr;
     SendButton* m_send = nullptr;
     bool m_restoring = false;     // bubbles shown again from a saved conversation are not reported
@@ -288,6 +290,7 @@ private:
     QLabel* m_caption = nullptr;
     QPointer<QWidget> m_replyRow;
     QPointer<QLabel> m_replyBody;
+    QString m_replyHeading;
     QPointer<QLabel> m_replyTitle;
     QString m_replyText;
 };

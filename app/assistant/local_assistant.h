@@ -103,6 +103,10 @@ public:
     // the model gets the commands written for it (and the prompt that explains them).
     void setDocumentKind(const QString& kind) { m_documentKind = kind; }
     QString documentKind() const { return m_documentKind; }
+    bool wantsSlideDeck(const QString& text) const
+    {
+        return m_documentKind == QStringLiteral("presentation") && slideDeckRequest(text);
+    }
     void cancel(); // stops the running answer or task, and an Ollama download
     // What the model remembers of the current conversation (user, assistant and
     // tool messages). A new conversation passes {}, a reopened one its saved history.
@@ -129,6 +133,7 @@ signals:
     void commandProposed(openoffice::AssistantCommand command);
     void downloadProgress(QString text);
     void taskStarted(QString id);
+    void writingProgress(int chars);
     void taskDelta(QString text);
     void taskFinished(QString id, QString text, bool ok, QString error);
 
@@ -139,6 +144,7 @@ private:
     void send();
     void dispatch(const QJsonArray& messages, const ChatOptions& options);
     void finishWithError(const QString& message);
+    void noteWritingFragment(quint64 id, const QString& fragment);
     void handleDelta(quint64 id, const QString& text);
     void handleFinished(quint64 id, bool ok, const QString& content, const QJsonArray& toolCalls, const QString& error);
     ChatClient* activeClient() const;
@@ -171,6 +177,10 @@ private:
     quint64 m_chatId = 0;
     int m_rounds = 0;
     QString m_downloadStatus;
+    int m_writtenChars = 0;
+    int m_reportedChars = 0;
+    QElapsedTimer m_progressTime;
+    QString m_taskRequest;
     QString m_task; // the running office task's id; empty for a conversation
     QElapsedTimer m_warmed;
     // The built-in engine starts on first use; the request waits for it.

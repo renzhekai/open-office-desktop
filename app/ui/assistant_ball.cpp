@@ -1401,6 +1401,12 @@ void AssistantBall::showCard(const QString& title, const QString& text, const QL
     }
 }
 
+void AssistantBall::showWritingProgress(int chars)
+{
+    if (!m_replyRow || !m_replyTitle) return;
+    m_replyTitle->setText(QStringLiteral("正在写作，已生成约 %1 字…").arg(chars));
+}
+
 void AssistantBall::beginReply(const QString& title, bool markdown)
 {
     if (m_replyRow) endReply(QString(), true);
@@ -1413,6 +1419,7 @@ void AssistantBall::beginReply(const QString& title, bool markdown)
     m_replyRow = row;
     m_replyBody = row ? row->findChild<QLabel*>(QStringLiteral("assistantBody")) : nullptr;
     m_replyTitle = row ? row->findChild<QLabel*>(QStringLiteral("assistantBubbleTitle")) : nullptr;
+    m_replyHeading = title;
     m_replyText.clear();
     m_replyMarkdown = markdown;
     m_replyClock.start();
@@ -1474,6 +1481,7 @@ void AssistantBall::replaceReply(const QString& text)
 void AssistantBall::endReply(const QString& text, bool ok)
 {
     m_waitTimer->stop();
+    if (m_replyTitle) m_replyTitle->setText(m_replyHeading);
     endThinking();
     if (!m_replyRow) {
         if (!text.trimmed().isEmpty()) {
@@ -1848,19 +1856,20 @@ QStringList AssistantBall::modelMenuLines() const
     return lines;
 }
 
-void AssistantBall::showCorrections(const QString& title, const QList<CorrectionItem>& items, const QString& intro)
+void AssistantBall::showCorrections(const QString& title, const QList<CorrectionItem>& items, const QString& intro, bool slidePlan)
 {
     for (const QPointer<QPushButton>& button : m_correctionButtons)
         if (button) button->setEnabled(false); // only the newest list can still be applied
     if (m_correctionAll) m_correctionAll->setEnabled(false);
     m_correctionButtons.clear();
+    m_slidePlan = slidePlan;
     if (!m_expanded) expand();
     m_welcome->hide();
     addAssistantMessage(title, intro.isEmpty() ? QStringLiteral("找到 %1 处可能的问题。可以逐条改，也可以全部改正；改完都能撤销。").arg(items.size())
                                                : intro, true);
     QStringList found{intro.isEmpty() ? QStringLiteral("找到 %1 处可能的问题：").arg(items.size()) : intro};
     for (const CorrectionItem& item : items)
-        found << item.original + QStringLiteral(" → ") + item.corrected
+        found << item.original + (slidePlan ? QStringLiteral("  ") : QStringLiteral(" → ")) + item.corrected
                      + (item.reason.isEmpty() ? QString() : QStringLiteral("（%1）").arg(item.reason));
     record(QStringLiteral("assistant"), title, found.join(QLatin1Char('\n')), true);
     QWidget* bubble = nullptr;
@@ -1874,13 +1883,15 @@ void AssistantBall::showCorrections(const QString& title, const QList<Correction
         text->setObjectName(QStringLiteral("assistantBody"));
         text->setTextFormat(Qt::RichText);
         text->setWordWrap(true);
-        text->setText(QStringLiteral("<span style=\"text-decoration:line-through\">%1</span> → <b>%2</b>"
-                                     "<br><span style=\"color:%3\">%4</span>")
+        const QString heading = slidePlan ? QStringLiteral("<span>%1</span> <b>%2</b>")
+                                          : QStringLiteral("<span style=\"text-decoration:line-through\">%1</span> → <b>%2</b>");
+        text->setText((heading + QStringLiteral("<br><span style=\"color:%3\">%4</span>"))
                           .arg(items[i].original.toHtmlEscaped(), items[i].corrected.toHtmlEscaped(),
                                colors.secondary.name(), items[i].reason.toHtmlEscaped()));
         text->setMinimumWidth(kTextWidth - 70);
         row->addWidget(text, 1);
-        auto* fix = new QPushButton(QStringLiteral("改"), bubble);
+        auto* fix = new QPushButton(slidePlan ? QStringLiteral("执行") : QStringLiteral("改"), bubble);
+        if (slidePlan && i > 0) fix->setEnabled(false);
         fix->setObjectName(QStringLiteral("assistantSecondary"));
         fix->setCursor(Qt::PointingHandCursor);
         connect(fix, &QPushButton::clicked, this, [this, i, fix] {
@@ -1891,7 +1902,7 @@ void AssistantBall::showCorrections(const QString& title, const QList<Correction
         inner->addLayout(row);
         m_correctionButtons.append(fix);
     }
-    auto* all = new QPushButton(QStringLiteral("全部改正"), bubble);
+    auto* all = new QPushButton(slidePlan ? QStringLiteral("全部执行") : QStringLiteral("全部改正"), bubble);
     all->setObjectName(QStringLiteral("assistantPrimary"));
     all->setCursor(Qt::PointingHandCursor);
     connect(all, &QPushButton::clicked, this, [this, all] {
@@ -1907,11 +1918,19 @@ void AssistantBall::showCorrections(const QString& title, const QList<Correction
 void AssistantBall::markCorrection(int index, bool ok)
 {
     if (index < 0 || index >= m_correctionButtons.size() || !m_correctionButtons[index]) return;
+    if (m_slidePlan) {
+        m_correctionButtons[index]->setText(ok ? QStringLiteral("已执行") : QStringLiteral("重试"));
+        m_correctionButtons[index]->setEnabled(!ok);
+        if (ok && index + 1 < m_correctionButtons.size() && m_correctionButtons[index + 1])
+            m_correctionButtons[index + 1]->setEnabled(true);
+        if (m_correctionAll) m_correctionAll->setEnabled(!ok || index + 1 < m_correctionButtons.size());
+        return;
+    }
     m_correctionButtons[index]->setEnabled(false);
-    m_correctionButtons[index]->setText(ok ? QStringLiteral("✓ 已改") : QStringLiteral("没改成"));
+    m_correctionButtons[index]->setText(ok ? (m_slidePlan ? QStringLiteral("已执行") : QStringLiteral("✓ 已改")) : QStringLiteral("未完成"));
     bool remaining = false;
     for (const QPointer<QPushButton>& button : m_correctionButtons)
-        if (button && button->text() == QStringLiteral("改")) remaining = true;
+        if (button && button->isEnabled()) remaining = true;
     if (!remaining && m_correctionAll) m_correctionAll->setEnabled(false);
 }
 
@@ -1934,6 +1953,10 @@ void AssistantBall::showOutcome(const AssistantCommand& command, const CommandOu
         quote = outcome.value.value(QStringLiteral("text")).toString();
     }
     addAssistantMessage(title, text, outcome.ok, quote);
+    if (outcome.ok && (command.name == QStringLiteral("text.insert") || command.name == QStringLiteral("selection.replace"))) {
+        record(QStringLiteral("assistant"), title, text + QStringLiteral("\n\n") + command.arguments.value(QStringLiteral("text")).toString(), true);
+        return;
+    }
     record(QStringLiteral("assistant"), title,
            quote.isEmpty() ? text : text + QStringLiteral("\n\n") + (quote.size() > 600 ? quote.left(600) + QStringLiteral("…") : quote),
            outcome.ok);

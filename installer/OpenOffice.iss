@@ -19,6 +19,7 @@
 #define AppVersion "0.1.0"
 
 [Setup]
+SetupIconFile=..\app\resources\openoffice.ico
 AppId={{ABE6780B-54BF-4D7B-B666-31FA29478AAA}
 AppName=Open Office
 AppVersion={#AppVersion}

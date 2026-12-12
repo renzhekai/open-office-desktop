@@ -26,6 +26,7 @@ enum class TaskOutput {
     Rewrite,    // plain text that stands in for the selection
     Markdown,   // structured text (headings, lists, tables) to insert
     Corrections, // a list of exact fixes the person can apply one by one
+    SlideDeck,
     TablePlan,   // a list of cell changes (text or format), checked and applied one by one
     Choice       // one of the options the program offers (TaskInput::options), as {"style": id}
 };
@@ -50,10 +51,16 @@ QList<const TaskSpec*> tasksFor(TaskScope scope); // the quick actions of a scop
 // into several inserts.
 enum class RequestKind {
     Chat,            // a question or anything else: the conversation with tools
+    DocumentLayout,
     ReworkSelection, // text is selected and this is an instruction for it ("详细点"): task "rework"
     Write            // "写一篇…", "帮我起草…": task "write", shown before it goes in
 };
 RequestKind classifyRequest(const QString& text, bool hasSelection);
+struct DraftLength { int minimum = 0; QString label; int maximum = 0; };
+DraftLength draftLength(const QString& request);
+int countDraftBodyChars(const QString& markdown);
+QJsonObject explicitBodyFormat(const QString& text);
+bool unsupportedDocumentLayout(const QString& text);
 bool isQuestion(const QString& request);
 
 // A request about a table: it names one (表格、表头、单元格…) or the cursor is in one,
@@ -83,8 +90,13 @@ struct PlannedEdit {
     QString before; // the text now, or what the format change is about
     QString after;  // the new text, or the format
     QString reason;
-    AssistantCommand command; // table.setCell or format.cells
+    AssistantCommand command;
 };
+
+bool slideDeckRequest(const QString& request);
+// 只允许生成追加幻灯片的步骤。风格由宿主确定，指标值须能在输入中找到。
+QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& style, const QString& source);
+QString slidePreview(const QJsonObject& arguments);
 // The model's plan checked against the table: cells must exist; the change must be one
 // of text, bold, italic, align, fill, color or fontSize with a valid value; a text change
 // is one cell; nothing that is already so; no duplicates; at most 20.

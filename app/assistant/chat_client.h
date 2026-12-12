@@ -41,6 +41,7 @@ public:
     virtual double lastTokensPerSecond() const = 0;
 
 signals:
+    void writingFragment(quint64 id, QString fragment);
     void chatDelta(quint64 id, QString content);
     void chatFinished(quint64 id, bool ok, QString content, QJsonArray toolCalls, QString error);
 };

@@ -10,6 +10,20 @@ class QNetworkReply;
 
 namespace openoffice {
 
+// Reads the text string from streamed text_insert JSON. Never displays the tool envelope.
+class InsertTextStream {
+public:
+    QString consume(const QString& fragment);
+private:
+    QString m_string;
+    QString m_key;
+    bool m_inString = false;
+    bool m_escaped = false;
+    bool m_value = false;
+    ushort m_unicode = 0;
+    int m_hexLeft = 0;
+};
+
 // Client for the built-in engine (llama.cpp's server, started by LocalEngine on
 // a loopback port with a one-off key). Speaks its OpenAI-compatible chat API:
 // streamed answers, tool calls and JSON-schema answers; never uses a proxy.

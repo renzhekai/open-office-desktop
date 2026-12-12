@@ -435,7 +435,7 @@ QList<int> columnPercents(const QList<QStringList>& rows, int columns)
 
 } // namespace
 
-QString markdownToHtml(const QString& markdown, MarkdownTarget target, const DocumentStyle* style)
+QString markdownToHtml(const QString& markdown, MarkdownTarget target, const DocumentStyle* style, const QJsonObject& bodyFormat)
 {
     QString source = stripThinking(markdown);
     source.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(QLatin1Char('\r'), QLatin1Char('\n'));
@@ -630,11 +630,12 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                             css = QStringLiteral("font-weight:bold;width:%1%;color:%2;").arg(widths[c]).arg(headText) + headFont;
                             if (lineTable)
                                 css += QStringLiteral("border-top:1.5pt solid %1;border-bottom:0.75pt solid %1;border-left:none;border-right:none").arg(colors->text);
-                            else if (tintTable)
-                                css += QStringLiteral("background-color:%1;border-top:1.25pt solid %2;border-bottom:1pt solid %2;border-left:none;border-right:none")
+                            else if (tintTable) // sides in the fill's colour, or a hairline seam shows between cells
+                                css += QStringLiteral("background-color:%1;border-top:1.25pt solid %2;border-bottom:1pt solid %2;"
+                                                      "border-left:0.5pt solid %1;border-right:0.5pt solid %1")
                                            .arg(fill, colors->primary);
-                            else
-                                css += QStringLiteral("background-color:%1;border:1px solid %2").arg(fill, colors->border);
+                            else // lines in the fill's own colour: one dark band, no light lines across it
+                                css += QStringLiteral("background-color:%1;border:1px solid %1").arg(fill);
                             css += QStringLiteral(";text-align:") + align;
                         } else if (document) {
                             css = QStringLiteral("background-color:#D9E2F3;font-weight:bold;width:%1%").arg(100 / qMax(1, columns));
@@ -648,12 +649,20 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                     const bool band = pack && pack->banded && !total && banding % 2 == 0;
                     if (document && pack) {
                         css = cellFont + QStringLiteral("width:%1%;color:%2;").arg(widths[c]).arg(total ? colors->ink : colors->text);
+                        const QString background = total ? (lineTable ? QString() : pack->banded ? colors->tintStrong : colors->tint)
+                                                 : band  ? colors->tint
+                                                         : QString();
+                        // A filled cell without side lines shows a hairline seam next to the next
+                        // one (seen in the PDF, 2026-12-05): its sides in its own colour.
+                        const QString sides = background.isEmpty() ? QStringLiteral("border-left:none;border-right:none")
+                                                                   : QStringLiteral("border-left:0.5pt solid %1;border-right:0.5pt solid %1").arg(background);
                         if (lineTable) {
-                            css += total ? QStringLiteral("border:none;border-top:0.75pt solid %1;border-bottom:1.5pt solid %1").arg(colors->text)
-                                 : last  ? QStringLiteral("border:none;border-bottom:1.5pt solid %1").arg(colors->text)
-                                         : QStringLiteral("border:none");
+                            css += QStringLiteral("border:none") + (background.isEmpty() ? QString() : QLatin1Char(';') + sides)
+                                + (total ? QStringLiteral(";border-top:0.75pt solid %1;border-bottom:1.5pt solid %1").arg(colors->text)
+                                   : last ? QStringLiteral(";border-bottom:1.5pt solid %1").arg(colors->text)
+                                          : QString());
                         } else if (tintTable) {
-                            css += QStringLiteral("border-left:none;border-right:none;border-top:%1;border-bottom:%2")
+                            css += sides + QStringLiteral(";border-top:%1;border-bottom:%2")
                                        .arg(total ? QStringLiteral("1.25pt solid %1").arg(colors->primary) : QStringLiteral("none"),
                                             last ? QStringLiteral("1.25pt solid %1").arg(colors->primary)
                                                  : QStringLiteral("0.5pt solid %1").arg(colors->border));
@@ -661,12 +670,8 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                             css += QStringLiteral("border:1px solid %1").arg(colors->border);
                             if (total) css += QStringLiteral(";border-top:1.25pt solid %1").arg(colors->primary);
                         }
-                        if (total) {
-                            css += QStringLiteral(";font-weight:bold");
-                            if (!lineTable) css += QStringLiteral(";background-color:%1").arg(pack->banded ? colors->tintStrong : colors->tint);
-                        } else if (band) {
-                            css += QStringLiteral(";background-color:%1").arg(colors->tint);
-                        }
+                        if (total) css += QStringLiteral(";font-weight:bold");
+                        if (!background.isEmpty()) css += QStringLiteral(";background-color:") + background;
                         css += QStringLiteral(";text-align:") + align;
                     } else if (band) {
                         css = QStringLiteral("background-color:%1").arg(colors->tint);
@@ -689,7 +694,18 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
         }
         closeList();
         const QString text = quote.match(trimmed).hasMatch() ? quote.match(trimmed).captured(1) : trimmed;
-        const QString css = !(document && pack) ? QString() : closing.contains(i) ? closingCss : paragraphCss;
+        QString css = !(document && pack) ? QString() : closing.contains(i) ? closingCss : paragraphCss;
+        if (!bodyFormat.isEmpty()) {
+            const auto add = [&](const QString& key, const QString& property, const QString& unit) {
+                if (bodyFormat.contains(key)) css += QLatin1Char(';') + property + QLatin1Char(':') + QString::number(bodyFormat.value(key).toDouble()) + unit;
+            };
+            if (bodyFormat.contains(QStringLiteral("font"))) css += QStringLiteral(";font-family:'%1'").arg(bodyFormat.value(QStringLiteral("font")).toString().toHtmlEscaped());
+            add(QStringLiteral("fontSize"), QStringLiteral("font-size"), QStringLiteral("pt"));
+            add(QStringLiteral("firstLineIndentChars"), QStringLiteral("text-indent"), QStringLiteral("em"));
+            add(QStringLiteral("lineHeight"), QStringLiteral("line-height"), {});
+            add(QStringLiteral("spaceBefore"), QStringLiteral("margin-top"), QStringLiteral("pt"));
+            add(QStringLiteral("spaceAfter"), QStringLiteral("margin-bottom"), QStringLiteral("pt"));
+        }
         html += styled(QStringLiteral("p"), css) + inlineStyled(text) + QStringLiteral("</p>");
     }
     closeList();

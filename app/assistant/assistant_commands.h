@@ -25,11 +25,13 @@ enum class ArgumentType {
     String,
     DocumentKind,
     Choice,
+    Number,  // bounded JSON number, including fractional values
     Integer, // a JSON number (or a string of digits) between minimum and maximum
     Boolean, // true or false (or the strings "true"/"false")
     Color,   // "#RRGGBB" (the # may be left out); "none" too where the description says so
     Address, // a cell or a range in A1 notation: D2, A1:C10
     Grid,    // rows of cell texts: [["名称","数量"],["笔","3"]]; at most maximum rows, maxLength per cell
+    Cards,   // 演示指标卡数组，每卡仅含 value、label、detail 文本
     Lines,   // lines of text: ["第一点","第二点"]; at most maximum lines, maxLength per line
     Column,  // a spreadsheet column: C (or a cell of it, C1)
     Areas    // one to four cell ranges split by commas: A1:A9,C1:C9

@@ -1,4 +1,5 @@
 #include "engine/onlyoffice_engine_adapter.h"
+#include "ui/brand_icon.h"
 #include "ui/main_window.h"
 #include "ui/mcp_server.h"
 #include "ui/relocation.h"
@@ -39,6 +40,7 @@ bool actionEnabled(QObject& object, const char* name)
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
+    QApplication::setWindowIcon(openoffice::brandIcon());
     QApplication::setApplicationName(QStringLiteral("Open Office"));
     QApplication::setApplicationVersion(QStringLiteral(OPEN_OFFICE_VERSION));
     QApplication::setOrganizationName(QStringLiteral("Open Office Project"));

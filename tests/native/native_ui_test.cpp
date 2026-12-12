@@ -42,6 +42,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QWindow>
 #include <QtTest>
 
@@ -195,7 +196,7 @@ public:
                                QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                               QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"),
+                               QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"),
                                QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     int editorCommandCalls = 0;
     bool answerReads = false; // answer document/selection reads automatically, outside editorCommandCalls
@@ -381,6 +382,36 @@ private slots:
         qputenv("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(m_settings.filePath(QStringLiteral("settings.ini"))));
     }
 
+    void windowAndTitleBarUseFluentSheetAtEverySize()
+    {
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        auto* button = window.findChild<QToolButton*>(QStringLiteral("brandButton"));
+        QVERIFY(button);
+        QCOMPARE(button->iconSize(), QSize(20, 20));
+        for (const QIcon& icon : {window.windowIcon(), button->icon()}) {
+            QVERIFY(!icon.isNull());
+            for (int size : {32, 64, 128, 256}) {
+                const QSize pixels(size, size);
+                QVERIFY(icon.availableSizes().contains(pixels));
+                const QImage actual = icon.pixmap(pixels, 1.0).toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                const QImage master(QStringLiteral(":/brand/openoffice-brand-%1.png").arg(size));
+                QCOMPARE(actual.size(), pixels);
+                QCOMPARE(actual, master.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+            }
+            const QImage mark = icon.pixmap(button->iconSize(), 1.0).toImage();
+            int royalBlue = 0;
+            for (int y = 0; y < mark.height(); ++y) {
+                for (int x = 0; x < mark.width(); ++x) {
+                    const QColor pixel = mark.pixelColor(x, y);
+                    if (pixel.alpha() > 240 && pixel.blue() > 100 && pixel.blue() > pixel.green() + 50
+                        && pixel.green() > pixel.red()) ++royalBlue;
+                }
+            }
+            QVERIFY(royalBlue > 10);
+        }
+    }
+
     void theModelListSwitchesAndAsksOnceBeforeCloud()
     {
         openoffice::aiSettings().clear();
@@ -509,7 +540,7 @@ private slots:
         // The bad command went back to the model; the person sees only the good one, described.
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("第 1 段：加粗")));
         QCOMPARE(buttons(QStringLiteral("执行")), 1);
-        QVERIFY(QString::fromUtf8(QJsonDocument(fake.chatRequests().at(1)).toJson()).contains(QStringLiteral("没有说要设置哪种格式")));
+        QVERIFY(QString::fromUtf8(QJsonDocument(fake.chatRequests().at(1)).toJson()).contains(QStringLiteral("请指定要调整的格式")));
         QCOMPARE(engine.editorCommandCalls, 0);
     }
 
@@ -1900,7 +1931,8 @@ private slots:
                       FakeOllama::chat({}, QStringLiteral("slide_add"),
                                        {{QStringLiteral("title"), QStringLiteral("项目进度")},
                                         {QStringLiteral("points"), QJsonArray{QStringLiteral("需求已完成"), QStringLiteral("开发进行中")}}}),
-                      FakeOllama::chat({QStringLiteral("加好了。")})};
+                      FakeOllama::chat({QStringLiteral("加好了。")}),
+                      FakeOllama::chat({QStringLiteral(R"({"slides":[{"layout":"cover","title":"季度复盘"},{"layout":"bullets","title":"工作回顾","points":["整理工作"]},{"layout":"ending","title":"谢谢"}]})")})};
         ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
         ControlledEngine engine;
         engine.answerReads = true;
@@ -1980,18 +2012,19 @@ private slots:
         engine.sheetValue.insert(QStringLiteral("used"), QStringLiteral("A1:C2"));
         panel->submitText(QStringLiteral("美化一下这个表格"));
         QTRY_VERIFY(button(QStringLiteral("全部改正")) != nullptr);
-        QVERIFY2(panel->lastMessageText().contains(QStringLiteral("风格，建议改 4 处")), qPrintable(panel->lastMessageText()));
+        QVERIFY2(panel->lastMessageText().contains(QStringLiteral("风格，建议改 6 处")), qPrintable(panel->lastMessageText()));
         QCOMPARE(fake.chatRequests().size(), modelCalls);
         const int before = engine.editorCommandCalls;
         button(QStringLiteral("全部改正"))->click();
-        const QStringList expected{QStringLiteral("cells.format"), QStringLiteral("cells.format"), QStringLiteral("cells.format"), // lines, header, the numbers
-                                    QStringLiteral("cells.fit")};
+        const QStringList expected{QStringLiteral("cells.format"), QStringLiteral("cells.format"), QStringLiteral("cells.format"), // lines, header, the rule under the
+                                    QStringLiteral("cells.format"), // last row (a light-header pack), the numbers
+                                    QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit")};
         for (int i = 0; i < expected.size(); ++i) {
             QTRY_COMPARE(engine.editorCommandCalls, before + i + 1);
             QCOMPARE(engine.lastCommandName, expected[i]);
             engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已设置。"));
         }
-        QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:C2"));
+        QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("pagesWide")).toInt(), 1);
         QTRY_VERIFY(!panel->working());
 
         // A presentation: its own commands; "加一页…" becomes a slide.
@@ -2010,6 +2043,18 @@ private slots:
         button(QStringLiteral("执行"))->click();
         QCOMPARE(engine.lastCommandName, QStringLiteral("slide.add"));
         engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已加了一页幻灯片（第 2 页），可以撤销。"));
+        QTRY_VERIFY(!panel->working());
+
+        panel->submitText(QStringLiteral("帮我做一份季度复盘PPT"));
+        QTRY_VERIFY(button(QStringLiteral("全部执行")) != nullptr);
+        button(QStringLiteral("全部执行"))->click();
+        QTRY_COMPARE(engine.lastCommandName, QStringLiteral("slide.add"));
+        QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("layout")).toString(), QStringLiteral("cover"));
+        engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已添加"));
+        QTRY_COMPARE(engine.lastCommandArguments.value(QStringLiteral("layout")).toString(), QStringLiteral("bullets"));
+        engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已添加"));
+        QTRY_COMPARE(engine.lastCommandArguments.value(QStringLiteral("layout")).toString(), QStringLiteral("ending"));
+        engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已添加"));
         QTRY_VERIFY(!panel->working());
 
         // A text document again has everything.
@@ -2301,6 +2346,50 @@ private slots:
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("已改好 1 处")));
     }
 
+    void paperPreviewAfterOneAutomaticExpansion()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"), {QStringLiteral("completion"), QStringLiteral("tools")})});
+        const QString draft = QStringLiteral("# 压力与进步\n班级：【】\n姓名：【】\n学号：【】\n用矛盾的观点，说说中职生活中压力与进步的辩证关系。");
+        fake.chats = {FakeOllama::chat({draft}), FakeOllama::chat({draft}), FakeOllama::chat({QStringLiteral(R"({"style":"official-classic"})")})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        ControlledEngine engine;
+        engine.answerReads = true;
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        openFixture(window, engine, "text-table.docx");
+        panel->submitText(QStringLiteral("作业要求：围绕压力与进步，600～800字，宋体小四，首行缩进2字符。"));
+        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("当前正文约")));
+        QTRY_VERIFY(!panel->working());
+        QCOMPARE(fake.chatRequests().size(), 3);
+        const auto message = fake.chatRequests()[1].value(QStringLiteral("messages")).toArray().last().toObject().value(QStringLiteral("content")).toString();
+        QVERIFY(message.contains(QStringLiteral("还差约")) && message.contains(QStringLiteral("班级：【】")));
+        QVERIFY(!window.conversation().modelHistory.isEmpty());
+        bool expand = false;
+        for (auto* button : panel->findChildren<QPushButton*>()) if (button->text() == QStringLiteral("再扩写")) expand = true;
+        QVERIFY(expand);
+        QCOMPARE(engine.editorCommandCalls, 0);
+    }
+
+    void selectedPaperLayoutUsesNoModel()
+    {
+        FakeOllama fake;
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.selectionText = QStringLiteral("中职专业学习与未来职业发展的关系");
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        openFixture(window, engine, "text-table.docx");
+        panel->submitText(QStringLiteral("帮我首行缩进2字符"));
+        QTRY_VERIFY(panel->correctionCount() == 1);
+        QTRY_VERIFY(!panel->working());
+        panel->submitText(QStringLiteral("分栏并调整页边距"));
+        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("目前还不支持")));
+        QCOMPARE(fake.chatRequests().size(), 0);
+        QCOMPARE(engine.editorCommandCalls, 0);
+    }
+
     void reworkThatChangesNothingIsTriedAgainThenExplained()
     {
         FakeOllama fake;
@@ -2340,7 +2429,7 @@ private slots:
 
         // Twice the original: said so, with 重试, and nothing new to replace.
         panel->submitText(QStringLiteral("详细一定啊"));
-        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("两次都没有真正改动")));
+        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("原文已保留")));
         QCOMPARE(fake.chatRequests().size(), 4);
         QCOMPARE(replaceButtons(), 1);
         QTRY_VERIFY(!panel->working());

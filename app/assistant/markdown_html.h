@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -22,7 +23,7 @@ struct DocumentStyle; // document_style.h
 // pack's way (filled, light or three-line; banded; numbers on the right), and a closing sender
 // and date on the right. Without one, the plain look (shaded header, default fonts).
 QString markdownToHtml(const QString& markdown, MarkdownTarget target = MarkdownTarget::Document,
-                       const DocumentStyle* style = nullptr);
+                       const DocumentStyle* style = nullptr, const QJsonObject& bodyFormat = {});
 
 // Text a rewrite should put back into the document: no Markdown emphasis or
 // heading markers, no code fences, no quotes wrapped around the whole answer
