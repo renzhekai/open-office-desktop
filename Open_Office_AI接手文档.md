@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-12，Codex。第 103 条已完成阶段 5 批次 2，未提交、打包或发布。
+最后更新于 2026-12-13，Codex。第 104 条已完成阶段 5 批次三（phase5-b3c-6）及瘦身安装包验收，待监理复审。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -17,15 +17,17 @@
 
 ## 0. 当前速览
 
+2026-12-13，Codex，第 104 条。阶段 5 批次三最终构建 `phase5-b3c-6` 已通过真机和安装验收，默认打包源及稳定版入口为 `build/full-source-run-phase5-b3`，安装包为 `dist/OpenOffice-Setup-0.1.0-dev-20261213-win64.exe`，待监理复审后统一提交并推送 GitHub。
+
 2026-12-12，Codex，第 103 条。阶段 5 批次 2 的独立运行目录为 `build/full-source-run-phase5-b2`。最终构建 `phase5-b2-7`，177 项通过，五组连续真机检查见 `build/assistant-live/phase5-batch2/live-7/`。起草字数可能需要点击再扩写，仍需人工核稿。
 
-2026-12-12，Codex，第 101 条。阶段 4 的中文校对、内置模型调优、CLI、MCP 和两个默认关闭开关已完成，默认打包源为 `build/full-source-run-phase4-cli`，本机验收包为 `dist/OpenOffice-Setup-0.1.0-dev-20261212-5-win64.exe`，按用户要求未提交。 完整记录见第 101 条及 `build/assistant-live/phase4-cli/audit.json`。
+2026-12-12，Codex，第 101 条。阶段 4 的中文校对、内置模型调优、CLI、MCP 和两个默认关闭开关已完成，当时打包源为 `build/full-source-run-phase4-cli`，本机验收包为 `dist/OpenOffice-Setup-0.1.0-dev-20261212-5-win64.exe`，按用户要求未提交。 完整记录见第 101 条及 `build/assistant-live/phase4-cli/audit.json`。
 
 **最终目标：** 用户自己的 Windows 开源办公软件。第一版不含 AI，功能接近 Microsoft Office，所有功能免费，文件兼容性高；第二阶段再加本地部署的 AI 助手和专用 MCP。底座已定为 ONLYOFFICE v10.0.0，保留其署名和标识。详见第 2 节和附录 A。
 
-**本机安装包 r23（2026-12-05，只给用户自己装，没发布；第 91 条）：** `dist/OpenOffice-Setup-0.1.0-dev-20261205-win64.exe`，程序目录 `build/full-source-run-builtin-ai-r23` = r22 只换主程序为 feel-87-3（新版前端、42px 标题栏、动效、编辑器五项功能、两批写作手感）。默认入口（`build_installer.py` 的 `SOURCE`）仍是 r22，这一批做完、发布时再改。
+**本机安装包 r23（2026-12-05，只给用户自己装，没发布；第 91 条）：** `dist/OpenOffice-Setup-0.1.0-dev-20261205-win64.exe`，程序目录 `build/full-source-run-builtin-ai-r23` = r22 只换主程序为 feel-87-3（新版前端、42px 标题栏、动效、编辑器五项功能、两批写作手感）。默认入口（`build_installer.py` 的 `SOURCE`）当时仍是 r22。
 
-**默认入口（2026-11-27 起）：** `build/full-source-run-builtin-ai-r22`（按用户规则“每次装最新版”，与安装包一致；第 71 条）。之前是 r19（2026-11-23，第 69 条）。之前是 r18（2026-11-21，第 66 条）。之前是 r17（2026-11-20，第 64 条）。同日更早是 r16（第 62 条）。同日更早是 r14（第 59 条）；r15 装配后发现草稿标题层级的问题，改好出了 r16，r15 没有发布。之前是 r12（2026-11-17，第 57 条）；r13 装配后发现问题，没有发布（第 59 条）。以后每次修改后都换成新的最新版本。之前是 r11、r10（2026-11-16，第 55、53 条）、r9（2026-11-09，第 51 条）。
+**历史默认入口（2026-11-27，第 71 条）：** `build/full-source-run-builtin-ai-r22`（按用户规则“每次装最新版”，与安装包一致；第 71 条）。之前是 r19（2026-11-23，第 69 条）。之前是 r18（2026-11-21，第 66 条）。之前是 r17（2026-11-20，第 64 条）。同日更早是 r16（第 62 条）。同日更早是 r14（第 59 条）；r15 装配后发现草稿标题层级的问题，改好出了 r16，r15 没有发布。之前是 r12（2026-11-17，第 57 条）；r13 装配后发现问题，没有发布（第 59 条）。之前是 r11、r10（2026-11-16，第 55、53 条）、r9（2026-11-09，第 51 条）。
 
 **新版前端 HTML 视觉原型与 AI 合并接入说明（2026-12-03～04，独立目录，未改动任何老代码，第 73–77 条）：** `frontend-v2-prototype/`（直接双击 `index.html` 即可离线浏览，无需构建）。采用“42px 无边框一体化标题栏 + 编辑时自动收窄 52px 左侧轨 + AI 悬浮玻璃球⇄右侧停靠栏双形态 + 深浅色全适配分页设置中心”，落地 `requirements.md` 全部 10 条视觉打磨规范、Q 弹物理微交互与 AI 思考态动效、创作手感引擎及高跟手速度全链路调校，严守零假数据规范。另已在 `frontend-v2-prototype/AI合并接入说明.md` 写好供另一 AI 快速合并到 Qt 6 + ONLYOFFICE 桌面端的完整指南，明确要求**合并后彻底去除所有面向用户展示、演示与解释的文字和检验组件**并给出逐行清理表与零残留校验正则。
 
@@ -1721,6 +1723,14 @@ python -B scripts/verify_full_source_docx_sample.py
     - **验证**。最终 `phase5-b2-7` Ninja 清理后重建 87 步，编译警告 0，CTest 4/4，24+75+71+7 共 177 项，0 失败、0 跳过。使用 `dependencies/llama.cpp-b12202` 和 `complete_runtime_extras.py` 装配 `build/full-source-run-phase5-b2`。证据根目录 `build/assistant-live/phase5-batch2/`，`audit.json` 核验宿主、原生 DLL、CLI 的 SHA-256 与通过构建一致，宿主静态无 CEF、ONLYOFFICE、QtMultimedia，CLI 无 GUI、CEF，系统路径下帮助正常。
     - **真机**。`live-7/engine.json` 记录 Vulkan 加载 Qwen3-4B-Q4_K_M，`session-log.json`、`checks.json` 和 14 张助手截图记录同一进程按 1、5、2、3、4 顺序完成。汽修专业中职生、务实简洁跨轮生效。首次预览 238 字，点一次再扩写得正文 310 字，实际文末新增电控维修规划 93 字符。切新对话后再打开，16 条历史、两项约束和焦点恢复，可继续改正式。无选区实训段落由 102 缩至 41 字符（含末尾换行），一次撤销与旧文逐字相同。实查 2 处固定错字，一键修正后复查 0 处。空白工作总结单句确认后插入五项留空框架。
     - **回归与边界**。`regression-7/` 回环模拟云端通过 HTTP/1.1、断流重试、思考内容回传、服务名和自由样式检查。真实本地选区外两个二级标题均读回绿色。三个测试会话正常退出，残留 0。早期试跑发现风格焦点未及时保存、程序临时选区残留、续写照抄末段，已修复。生成的心得仍有重复表达，字数、句间连贯和事实不能由规则完全保证。早期记录与探测目录保留供排查，以第 7 版证据为准。
+
+### 第 104 条（2026-12-13，Codex）阶段 5 批次三交付与 3C-2 瘦身安装包验收
+
+- **第一层共 14 项标准命令。** Word 7 项为 `page.setup`、`document.headerFooter`、`document.insertBreak`、`document.insertToc`、`document.insertRule`、扩展的 `format.paragraphs` 和 `table.style`。Excel 3 项为 `sheet.freeze`、`cells.conditionalFormat`、多列 `cells.sort`。PPT 4 项为 `slides.theme`、`slide.insertTable`、`slide.insertShape`、`slide.styleElement`。全部接入 `openoffice-cli.exe` 与自然语言确认卡，分栏、页边距、水印等可直接确认执行。
+- **第二层为沙盒化的 `editor.runApi`。** C++ 词法静态黑名单先行检查，注入 `__step()` 限制 5,000 步和 3,000 ms，任一超限即中止。JS 使用 `Proxy` 膜与 `with(scope)` 形参遮蔽。云端开放，本地 4B 禁用。执行前强制中文确认，修改可原子一步撤销。
+- **构建和真机验收。** `phase5-b3c-6` 修复真机发现的 5 项编辑器脚本与 MCP 确认卡缺陷，编译 0 警告，CTest 4/4，191 项全过。Word、Excel、PPT 的 OOXML 与真机截图通过，Word、PPT 的 PDF 通过。Excel 条件格式以编辑器截图验收，附加 PDF 未显示阈值红色。`editor.runApi` 单次撤销后 `document.xml` 逐字节还原，两次死循环分别在 48 ms 和 84 ms 中止，6 类恶意脚本均未进入编辑器。本地 `Qwen3-4B` 与 CLI 联调通过，PE 导入检查通过，三个二进制文件的 SHA-256 与宿主构建一致。证据见 `build/assistant-live/phase5-batch3/live-audit.json`。
+- **批次 3C-2 安装验收。** Codex 将 `scripts/build_installer.py` 的 `SOURCE` 切至 `build/full-source-run-phase5-b3`，稳定版同步生效。`dist/OpenOffice-Setup-0.1.0-dev-20261213-win64.exe` 共 364,599,527 字节，SHA-256 为 `dfb39ebd0d0cf89c4bef430c16acbcd301966f2a318c05b1752f5fc9bbc08d15`，与 `.sha256.txt` 一致。安装目录共 6,545 个文件，含 2 个卸载文件，6,543/6,543 份载荷 SHA-256 一致。静默安装、启动、卸载通过，残留 0，PATH 与原安装登记状态不变。`evidence/installer/OpenOffice-Setup-0.1.0-dev-20261213-win64.json` 的 `install_test.ok` 对应 `test_ok: true`。
+- **隔离与交接。** 当前用户未检测到原卸载登记，脚本未传 `/OfficeInstallCheck=1`。试装只指向 `build/installer-check/` 下的独立目录，安装和卸载日志均未涉及 `D:\OpenOffice`。保留旧包，未改上游，未提交或发布。收尾审计见 `build/assistant-live/phase5-batch3/final-pack-audit.json`。待监理复审后统一提交并推送 GitHub。
 
 ## 附录 A：requirements.md 完整原文
 
