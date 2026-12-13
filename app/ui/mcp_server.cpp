@@ -695,7 +695,8 @@ void McpServer::waitForAssistant(int since, int timeoutMs, const std::function<v
         bool confirm = false;
         if (ball)
             for (QPushButton* button : ball->findChildren<QPushButton*>())
-                confirm = confirm || (button->text() == QStringLiteral("执行") && button->isEnabled() && !button->isHidden());
+                confirm = confirm || ((button->text() == QStringLiteral("执行") || button->text() == QStringLiteral("确认执行"))
+                                      && button->isEnabled() && !button->isHidden());
         const bool idle = assistantIdle();
         *idleTicks = idle ? *idleTicks + 1 : 0;
         // Idle for a second (a retry or a follow-up has had time to start), or waiting for the person.

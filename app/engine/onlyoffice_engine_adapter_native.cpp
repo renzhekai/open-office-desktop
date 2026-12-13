@@ -757,7 +757,10 @@ edit(function(){
     }
   };
   var header=a.headerText!==undefined,footer=a.footerText!==undefined||has(a.pageNumbers);
+  // 水印锚定在页眉段落，替换页眉文字后恢复原有水印。
+  var mark=header?doc.GetWatermarkSettings():null;
   if(header||(a.alignment&&!footer))update(sec.GetHeader('default',header),a.headerText);
+  if(mark&&mark.GetType()!=='none')doc.SetWatermarkSettings(mark);
   if(footer||(a.alignment&&!header))update(sec.GetFooter('default',footer),a.footerText,a.pageNumbers);
   return {};
 },'header_footer');
@@ -789,6 +792,7 @@ edit(function(){
     if(a.kind==='column')split.AddColumnBreak();else split.AddPageBreak();
     doc.InsertContent([split],false);
   }else if(a.kind==='column')p.AddColumnBreak();else p.AddPageBreak();
+  if(logic.GetTableOfContents())doc.UpdateAllTOC(true);
   return {kind:a.kind};
 },'break_inserted');
 )JS";
@@ -798,13 +802,11 @@ var doc=B.GetDocument(),levels=+args.levels||3;
 edit(function(){
   logic.RemoveSelection();
   if(args.position!=='cursor')logic.MoveCursorToStartPos(false);
-  if(args.title){
-    var title=B.CreateParagraph();
-    title.SetJc('center');title.AddText(args.title);title.SetBold(true);
-    doc.InsertContent([title],true);
-  }
-  doc.AddTableOfContents({ShowPageNums:true,RightAlgn:true,LeaderType:'dot',FormatAsLinks:true,
-    BuildFrom:{OutlineLvls:levels},TocStyle:'standard'});
+  // 此版本的 Builder 未提供 GetTablesOfContents，改用编辑器的原生目录操作。
+  var options=new Asc.CTableOfContentsPr();
+  options.put_OutlineRange(1,levels);
+  logic.AddTableOfContents(args.title||'',options);
+  if(!logic.GetTableOfContents())throw new Error('未能插入目录');
   return {levels:levels};
 },'toc_inserted');
 )JS";
@@ -822,14 +824,14 @@ for(var r=0;r<rows;r++){
 }
 edit(function(){
   var preset=a.preset,three=preset==='threeLine',grid=preset==='grid'||(!preset&&a.borderColor);
-  var color=rgb(a.borderColor||'#334155'),tpr=tbl.GetTablePr();
+  var color=rgb(a.borderColor||'#334155'),tpr=tbl;
   if(preset||a.borderColor){
     ['Top','Bottom','Left','Right','InsideH','InsideV'].forEach(function(side){
       var on=grid||(three&&(side==='Top'||side==='Bottom'));
       tpr['SetTableBorder'+side](on?'single':'none',on?(three?12:4):0,0,color[0],color[1],color[2]);
     });
   }
-  if(widths)tbl.SetWidth('percent',100);
+  if(widths){tbl.SetTableLayout('fixed');tbl.SetWidth('percent',100);}
   var header=a.headerFill||(preset==='zebra'||grid?'#E2E8F0':'none');
   var stripe=a.stripeFill||(preset==='zebra'?'#F1F5F9':'none');
   for(var i=0;i<rows;i++){
@@ -842,9 +844,17 @@ edit(function(){
         if(fill==='none')cell.SetShd('nil',0,0,0);
         else{var c=rgb(fill);cell.SetShd('clear',c[0],c[1],c[2]);}
       }
+      // HTML 粘贴的单元格有独立网格线，会覆盖表级边框。
+      if(preset){
+        ['Top','Bottom','Left','Right'].forEach(function(side){
+          var outer=three&&((side==='Top'&&i===0)||(side==='Bottom'&&i===rows-1));
+          var rule=(three||preset==='minimal')&&i===0&&side==='Bottom';
+          var size=outer?12:rule?6:grid?4:0;
+          cell['SetCellBorder'+side](size?'single':'none',size,0,color[0],color[1],color[2]);
+        });
+      }
       if(i===0&&preset){
-        var content=cell.GetContent(),underline=three||preset==='minimal'||grid;
-        cell.GetCellPr().SetCellBorderBottom(underline?'single':'none',underline?6:0,0,color[0],color[1],color[2]);
+        var content=cell.GetContent();
         for(var k=0;k<content.GetElementsCount();k++){
           var p=content.GetElement(k);
           if(p.GetClassType()==='paragraph'){p.SetBold(true);p.SetJc('center');}
@@ -1113,7 +1123,7 @@ if(has(args.keys)){
  for(var j=0;j<items.length;j++){var p=String(items[j]).trim().split(':'),c=columnIn(ws,box,p[0]);if(c<box.c1||c>box.c2){reply(false,'no_column',{column:p[0]});return;}cols.push({c:c,order:p[1]==='desc'?'xlDescending':'xlAscending'});}
  var head=headerOf(ws,box,has(args.hasHeader)?args.hasHeader:args.header);
  edit(function(){if(has(args.sheet))sh.SetActive();var range=sh.GetRange(boxName(box));function sort(part){var a=[];part.forEach(function(k){a.push(name(box.r1,k.c),k.order);});while(a.length<6)a.push(null);a.push(head?'xlYes':'xlNo','xlSortColumns');range.SetSort.apply(range,a);}
- if(cols.length>3)sort(cols.slice(3));sort(cols.slice(0,3));return {sheet:ws.getName(),range:boxName(box)};},'sorted');return;
+ if(cols.length>3)sort(cols.slice(3));sort(cols.slice(0,3));return {sheet:ws.getName(),range:boxName(box),keys:items.join(', '),rows:box.r2-box.r1+(head?0:1)};},'sorted');return;
 }
 var kc=columnIn(ws,box,args.by);if(kc<0){reply(false,'no_column',{by:args.by});return;}
 if(kc<box.c1||kc>box.c2){reply(false,'outside_range',{by:args.by,range:boxName(box)});return;}
@@ -1253,7 +1263,7 @@ var styleShape=function(sh,a){
     }
   }
 };
-var titleShape=function(sh,parts){var name=sh.GetName?sh.GetName():'';return sh===parts.title||/^oo:[^:]+:(title|leftTitle|rightTitle)(:|$)/.test(name);};
+var titleShape=function(sh,parts){var name=sh.GetName?sh.GetName():'';return !!(parts.title&&sh.GetInternalId()===parts.title.GetInternalId())||/^oo:[^:]+:(title|leftTitle|rightTitle)(:|$)/.test(name);};
 var p=S.GetPresentation(),count=p.GetSlidesCount(),page=(args.slide||1)-1,pages=[],selected=[];
 if(args.operation!=='slides.theme'&&(page<0||page>=count)){reply(false,'slide_not_found',null);return;}
 if(args.operation==='slides.theme'){
@@ -1273,26 +1283,32 @@ edit(function(){
     var colors=palettes[args.palette||'businessBlue']||palettes.businessBlue;
     pages.forEach(function(i){var sl=p.GetSlideByIndex(i),parts=partsOf(sl);sl.SetBackground(fillOf(args.backgroundColor||colors[0]));
       sl.GetAllShapes().forEach(function(sh){var title=titleShape(sh,parts),dc=sh.GetDocContent&&sh.GetDocContent();var a={fontFamily:args.fontFamily,textColor:title?(args.titleColor||colors[1]):(args.bodyColor||colors[2])};
-        if(!dc||!linesOf(sh).length)a.fillColor=args.accentColor||colors[3];styleShape(sh,a);});});
+        if(!kindOf(sh)&&(!dc||!linesOf(sh).length))a.fillColor=args.accentColor||colors[3];styleShape(sh,a);});});
     return {slides:pages.length};
   }
-  var sl=p.GetSlideByIndex(page),emu=function(key,fallback){return Math.round((has(key)?args[key]:fallback)*360000);};
+  var sl=p.GetSlideByIndex(page),emu=function(key,fallback){return Math.round((has(args[key])?args[key]:fallback)*360000);};
   if(args.operation==='slide.styleElement'){selected.forEach(function(sh){styleShape(sh,args);});return {slide:page+1,elements:selected.length};}
   if(args.operation==='slide.insertShape'){
     var sh=S.CreateShape(args.shapeType==='arrowRight'?'rightArrow':args.shapeType,emu('widthCm',8),emu('heightCm',3),args.fillColor?fillOf(args.fillColor):S.CreateNoFill(),S.CreateStroke(args.strokeColor?12700:0,args.strokeColor?fillOf(args.strokeColor):S.CreateNoFill()));
     sh.SetPosition(emu('xCm',3),emu('yCm',5));
-    if(has('text')){var para=sh.GetDocContent().GetElement(0),run=S.CreateRun();run.AddText(args.text);run.SetFontSize(40);if(args.textColor)run.SetFill(fillOf(args.textColor));para.AddElement(run);}
+    if(has(args.text)){var para=sh.GetDocContent().GetElement(0),run=S.CreateRun();run.AddText(args.text);run.SetFontSize(40);if(args.textColor)run.SetFill(fillOf(args.textColor));para.AddElement(run);}
     sl.AddObject(sh);return {slide:page+1,shapeType:args.shapeType};
   }
   var data=args.rows.map(function(row){return String(row).split(/[|,，]/);}),headers=args.headers||[];
   if(headers.length)data.unshift(headers);
-  var tbl=S.CreateTable(data.length,data[0].length);tbl.SetPosition(emu('xCm',3),emu('yCm',5));tbl.SetSize(emu('widthCm',27),emu('heightCm',9));
+  var tbl=S.CreateTable(data.length,data[0].length);
+  if(!sl.AddObject(tbl))throw new Error('无法插入幻灯片表格');
   for(var r=0;r<data.length;r++)for(var c=0;c<data[r].length;c++){
     var cell=tbl.GetRow(r).GetCell(c),dc=cell.GetContent(),para=dc.GetElement(0),run=S.CreateRun();run.AddText(String(data[r][c]));run.SetFontSize(32);
     if(headers.length&&r===0){run.SetBold(true);if(typeof cell.SetShd==='function')cell.SetShd(fillOf(args.headerFill||'#DBEAFE'));}
     para.AddElement(run);
   }
-  sl.AddObject(tbl);return {slide:page+1,rows:data.length,columns:data[0].length};
+  // 先挂到目标页，再按实际内容设置行列尺寸和位置，避免 resize 重置变换。
+  for(var j=0;j<data[0].length;j++)tbl.SetColumnWidth(j,Math.round(emu('widthCm',27)/data[0].length));
+  for(var i=0;i<data.length;i++)tbl.GetRow(i).SetHeight(Math.round(emu('heightCm',9)/data.length));
+  tbl.SetSize(emu('widthCm',27),emu('heightCm',9));
+  tbl.SetPosition(emu('xCm',3),emu('yCm',5));
+  return {slide:page+1,rows:data.length,columns:data[0].length};
 },'slide_updated');
 )JS";
 
@@ -1648,11 +1664,11 @@ edit(function(){if(has(args.sheet))sh.SetActive();var fc=sh.GetRange(args.range)
  if(ops[args.rule])cond=fc.Add('xlCellValue',ops[args.rule],args.value,args.value2);
  else if(args.rule==='textContains')cond=fc.Add('xlTextString',undefined,args.value);
  else if(args.rule==='top10'){cond=fc.AddTop10();if(has(args.value)&&cond&&typeof cond.SetRank==='function')cond.SetRank(+args.value);}
- else if(args.rule==='colorScale')fc.AddColorScale(args.value==='2'?2:3);else fc.AddDatabar();
+ else if(args.rule==='colorScale')fc.AddColorScale(args.value==='2'?2:3);else {var bar=fc.AddDatabar();if(bar&&args.fillColor)bar.SetBarColor(color(args.fillColor));}
  function color(v){var x=rgb(v);return C.CreateColorFromRGB(x[0],x[1],x[2]);}
  if(cond&&has(args.fillColor)&&typeof cond.SetFillColor==='function')cond.SetFillColor(color(args.fillColor));
  var f=cond&&typeof cond.GetFont==='function'?cond.GetFont():null;if(f&&has(args.textColor))f.SetColor(color(args.textColor));if(f&&has(args.bold))f.SetBold(bool(args.bold));
- return {sheet:sh.GetName(),range:args.range};},'formatted');
+ return {sheet:sh.GetName(),range:args.range};},'conditional_format');
 )JS", arguments);
     } else if (name == QStringLiteral("cells.sort")) {
         body = officeScript(kSheetHelpers, kCellsSortScript, arguments);
@@ -1848,6 +1864,13 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
             .arg(value.value(QStringLiteral("row")).toInt()).arg(value.value(QStringLiteral("column")).toInt());
     if (code == QStringLiteral("unchanged")) return QStringLiteral("这一格本来就是这些文字，没有改动。");
     if (code == "page_setup") return "已更新页面设置，可以撤销。";
+    if (code == "frozen") return value["rows"].toInt() || value["columns"].toInt()
+        ? QString("已冻结前 %1 行、前 %2 列。").arg(value["rows"].toInt()).arg(value["columns"].toInt()) : QString("已取消冻结窗格。");
+    if (code == "conditional_format") return QString("已为 %1 设置条件格式。").arg(value["range"].toString());
+    if (code == "slide_updated") return "已更新演示文稿，可以撤销。";
+    if (code == "element_not_found") return "未找到指定的幻灯片元素。";
+    if (code == "sorted" && value.contains("keys"))
+        return QString("已对 %1 按 %2 排序（%3 行）。").arg(value["range"].toString(), value["keys"].toString()).arg(value["rows"].toInt());
     if (code == "header_footer") return "已更新页眉页脚设置，可以撤销。";
     if (code == "rule_inserted") return "已插入水平分割线，可以撤销。";
     if (code == "break_inserted") return "已插入分隔符，可以撤销。";
