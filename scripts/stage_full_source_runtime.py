@@ -547,6 +547,7 @@ def stage(report, finish_host):
         write_json(temporary, committed)
         temporary.replace(TARGET / MARKER_NAME)
         report.update(staged=True, status="staged_pending_runtime_validation")
+        stage_presentation_hints(TARGET)
         return
     if TARGET.exists():
         raise FileExistsError("New runtime already exists; no overwrite is allowed: " + str(TARGET))
@@ -562,6 +563,14 @@ def stage(report, finish_host):
     pending.rename(TARGET)
     report.pop("pending_directory")
     report.update(staged=True, status="staged_pending_runtime_validation")
+    stage_presentation_hints(TARGET)
+
+
+def stage_presentation_hints(target):
+    """Apply the verified Chinese presentation hints after runtime commit."""
+    from stage_presentation_hints import stage_hints
+
+    stage_hints(target)
 
 
 def main():

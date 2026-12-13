@@ -55,7 +55,7 @@ struct Dialog : QDialog{
  #tools QListWidget#nav {padding:8px;background:%9;border:0;}
  #tools QPushButton#go {background:#2863d9;color:white;font-weight:600;min-width:106px;}
  #tools QPushButton#go:hover {background:#174ab4;}
- #tools QPushButton#card {text-align:left;padding:14px 18px;font-size:14px;font-weight:600;}
+ #tools QPushButton#card {text-align:left;min-height:64px;padding:10px 18px;font-size:14px;font-weight:600;}
  #tools QPushButton#card:hover {border:1px solid %7;}
  #tools QProgressBar {background:%6;border:none;height:3px;}
  #tools QProgressBar::chunk {background:%7;}

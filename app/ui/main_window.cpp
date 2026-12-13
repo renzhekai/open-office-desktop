@@ -1230,6 +1230,9 @@ void MainWindow::buildInterface()
     statusBar()->setSizeGripEnabled(true);
     m_buildStatusLabel = textLabel(QString(), "statusPrototypeLabel", this);
     m_attributionLabel = textLabel(QString(), "attributionStatusLabel", this);
+    // 最大化时客户区可能延伸到屏幕外，给两端的文字留出边框空间。
+    m_buildStatusLabel->setContentsMargins(14, 0, 0, 0);
+    m_attributionLabel->setContentsMargins(0, 0, 14, 0);
     statusBar()->addWidget(m_buildStatusLabel);
     statusBar()->addWidget(m_editorFeedbackLabel, 1);
     statusBar()->addPermanentWidget(m_attributionLabel);

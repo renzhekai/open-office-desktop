@@ -69,7 +69,13 @@ if errorlevel 1 exit /b 5
 "D:\Qt\6.11.1\msvc2022_64\bin\qmake.exe" -nocache -spec win32-msvc -o Makefile "%CORE_SOURCE%\%CORE_PRO%" "QMAKE_TARGET.arch=x86_64" "CONFIG-=debug" "CONFIG-=debug_and_release" "CONFIG-=debug_and_release_target" "CONFIG-=force_debug_info" "CONFIG-=separate_debug_info" "CONFIG-=core_debug" "CONFIG+=release" "CONFIG+=vs2022" "CONFIG+=desktop" "CONFIG+=disable_precompiled_header" "QMAKE_CXXFLAGS+=/utf-8" -after "OBJECTS_DIR=%CORE_WORK%/obj/%CORE_NAME%" >"%CORE_LOG%\qmake.log" 2>&1
 if errorlevel 1 goto fail
 rem Keep object_parallel_to_source: libxml xmlwriter.c and our xmlwriter.cpp must remain distinct.
-"D:\Qt\Tools\QtCreator\bin\jom\jom.exe" /J %CORE_JOBS% /NOLOGO /F Makefile >"%CORE_LOG%\build.log" 2>&1
+set "CORE_MAKEFILE=Makefile"
+if "%CORE_NAME%"=="pdf" (
+    python -I "%~dp0prepare_pdf_password_sources.py" "." >"%CORE_LOG%\pdf-password.log" 2>&1
+    if errorlevel 1 goto fail
+    set "CORE_MAKEFILE=Makefile.password"
+)
+"D:\Qt\Tools\QtCreator\bin\jom\jom.exe" /J %CORE_JOBS% /NOLOGO /F "%CORE_MAKEFILE%" >"%CORE_LOG%\build.log" 2>&1
 if errorlevel 1 goto fail
 popd
 echo CORE_BUILD_PASSED %CORE_NAME%
