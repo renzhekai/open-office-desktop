@@ -1,4 +1,5 @@
 #pragma once
+#include <QMap>
 
 #include "assistant_commands.h"
 
@@ -177,13 +178,26 @@ struct TaskInput {
     bool insist = false;  // a second try: the first result was the original again
     QStringList options;  // Choice: the ids the answer must be one of
     int paragraph = 0; // 指定改写的顶层段落，0 表示当前选区
+    QString documentExcerpt;
+    bool draftRevision = false;
 };
 
 // Characters of document text a task sends to the model at most.
 constexpr int kTaskTextLimit = 12000;
 
 // The chat messages (system, user) for one task.
-QJsonArray taskMessages(const TaskSpec& spec, const TaskInput& input);
+QJsonArray taskMessages(const TaskSpec& spec, const TaskInput& input, const QString& context = {});
+bool reviewRequest(const QString& request);
+bool reviewAssistantReply(const QString& answer, const QString& source);
+bool vagueEdit(const QString& request);
+QString draftGenre(const QString& request);
+bool followupRewrite(const QString& request);
+bool followupStyle(const QString& request);
+bool repeatsDocument(const TaskInput& input, const QString& result);
+QString draftContext(const QString& text, const QJsonObject& outline);
+QString fitReflection(const QString& text, const DraftLength& length);
+QString groundedDraft(const QString& text, const QString& material);
+QString blankFramework(const QString& genre);
 // Ollama "format" for tasks with structured output (corrections, plans, a choice among
 // input.options); empty otherwise.
 QJsonObject taskFormat(const TaskSpec& spec, const TaskInput& input = {});
@@ -191,6 +205,13 @@ QJsonObject taskFormat(const TaskSpec& spec, const TaskInput& input = {});
 int contextLengthFor(const QJsonArray& messages, bool withTools);
 
 bool mostlyChinese(const QString& text);
+
+struct Diagnosis {
+    QString description;
+    QMap<QString, QString> replacements;
+    int safeCount = 0;
+};
+Diagnosis diagnoseDocument(const QString& text, const QJsonObject& outline, bool truncated);
 
 struct Correction {
     QString original;

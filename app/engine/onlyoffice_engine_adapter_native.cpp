@@ -583,6 +583,11 @@ for(var i=0;i<all.length;i++){var e=all[i],k=e.GetClassType();
   if(k==='paragraph'){tp++;if(out.length<400){var st=e.GetStyle(),t=String(e.GetText({Numbering:true})||'').replace(/[\r\n]+$/,'');
       var o={id:'P'+tp,style:st?st.GetName():'',text:t.slice(0,160),length:t.length},lk=t.length?looks(e.GetRange()):{};
       for(var k in lk)o[k]=lk[k];try{var jc=e.GetJc();if(jc&&jc!=='left')o.align=jc==='both'?'justify':jc;}catch(x){}
+      try{var prop=e.Paragraph.Get_CompiledPr2(false).ParaPr.Spacing;
+        if(typeof prop.Before==='number'&&typeof prop.After==='number')o.spacing=[prop.Before,prop.After];}catch(x){}
+      try{var txt=e.GetRange().private_GetTextPr(),fonts=txt.RFonts;
+        var font=fonts&&(/[\u3400-\u9fff]/.test(t)?fonts.EastAsia:fonts.Ascii);
+        if(font&&font.Name)o.font=font.Name;}catch(x){}
       out.push(o);}
     if(curPara&&e.GetInternalId()===curPara)cursor={paragraph:tp};}
   else if(k==='table'){tt++;var rows=e.GetRowsCount(),cols=0,first=[];for(var r=0;r<rows;r++)cols=Math.max(cols,e.GetRow(r).GetCellsCount());
@@ -1196,7 +1201,7 @@ reply(true,'ok',{text:s.slice(0,20000),length:s.length,truncated:s.length>20000,
             "var r=B.GetDocument().GetRangeBySelect();var ps=r&&r.GetAllParagraphs();var n=ps&&ps.length?ps.length:1;"
             "var parts=t.replace(/\\r\\n?/g,'\\n').split('\\n').filter(function(l){return l.trim()!=='';});"
             "if(!parts.length){reply(false,'invalid_argument',null);return;}"
-            "var ok=function(){reply(true,'replaced_selection',{length:t.length,paragraphs:parts.length});};"
+            "var ok=function(){%3reply(true,'replaced_selection',{length:t.length,paragraphs:parts.length});};"
             "var plugins=window.g_asc_plugins;"
             "if(parts.length<n||!plugins||!api.pluginMethod_ReplaceTextSmart){pasteHtml(paras(parts.join('\\n')),{MergeLast:true},ok);return;}"
             "var old=plugins.onPluginMethodReturn,finished=false;"
@@ -1205,7 +1210,9 @@ reply(true,'ok',{text:s.slice(0,20000),length:s.length,truncated:s.length>20000,
             "plugins.onPluginMethodReturn=function(){finish(true);};"
             "setTimeout(function(){finish(false);},12000);"
             "api.pluginMethod_ReplaceTextSmart(parts,'\\t','\\r\\n');")
-                   .arg(jsValue(arguments, "text"), jsValue(arguments, "expected"));
+                   .arg(jsValue(arguments, "text"), jsValue(arguments, "expected"),
+                        // 只有定位整段时才收起程序临时建立的选区。
+                        arguments.contains("paragraph") ? QStringLiteral("if(logic.IsSelectionUse())logic.MoveCursorRight(false,false);") : QString());
         if (arguments.contains(QStringLiteral("paragraph"))) {
             // 预览后可能移动了光标或修改了文档。只在原位置与全文完全匹配时才选中并复用原生智能替换。
             body.prepend(structureScript(R"JS(
@@ -1229,7 +1236,7 @@ target.Select();
             "out.push('| '+cells.join(' | ')+' |');}}"
             "else{try{out.push(e.GetContent().GetText({}).replace(/[\\r\\n]+$/,''));}catch(x){}}}"
             "var text=out.join('\\n');"
-            "reply(true,'read',{text:text.slice(0,40000),length:text.length,truncated:text.length>40000,blocks:n});");
+            "reply(true,'read',{text:text.slice(0,40000),tail:text.length>40000?text.slice(-950):undefined,length:text.length,truncated:text.length>40000,blocks:n});");
     } else if (name == QStringLiteral("document.replaceText")) {
         body = QStringLiteral("var f=%1,rp=%2;if(!logic){reply(false,'editor_not_ready',null);return;}"
             "var clear=function(){try{if(logic.ClearSearch)logic.ClearSearch();}catch(e){}};"

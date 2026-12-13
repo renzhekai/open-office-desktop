@@ -26,7 +26,12 @@ QJsonObject toJson(const Conversation& conversation)
         messages.append(QJsonObject{{QStringLiteral("role"), message.role}, {QStringLiteral("title"), message.title},
                                     {QStringLiteral("text"), message.text}, {QStringLiteral("ok"), message.ok},
                                     {QStringLiteral("markdown"), message.markdown}});
-    return {{QStringLiteral("version"), 1},
+    const auto& f = conversation.sessionFocus;
+    return {{QStringLiteral("version"), 2},
+            {"sessionConstraints", QJsonArray::fromStringList(conversation.sessionConstraints)},
+            {"sessionFocus", QJsonObject{{"lastParagraph", f.lastParagraph}, {"lastDraftText", f.lastDraftText},
+                {"lastStyleId", f.lastStyleId}, {"lastTable", f.lastTable}, {"lastActionKind", f.lastActionKind},
+                {"documentKey", f.documentKey}, {"pendingDraft", f.pendingDraft}}},
             {QStringLiteral("id"), conversation.id},
             {QStringLiteral("title"), conversation.title},
             {QStringLiteral("titleChosen"), conversation.titleChosen},
@@ -58,6 +63,11 @@ std::optional<Conversation> fromJson(const QJsonObject& object)
                                       message.value(QStringLiteral("markdown")).toBool()});
     }
     conversation.modelHistory = object.value(QStringLiteral("modelHistory")).toArray();
+    for (const auto& item : object["sessionConstraints"].toArray())
+        if (item.isString()) conversation.sessionConstraints.append(item.toString());
+    const auto f = object["sessionFocus"].toObject();
+    conversation.sessionFocus = {f["lastParagraph"].toInt(), f["lastDraftText"].toString(), f["lastStyleId"].toString(),
+        f["lastTable"].toInt(), f["lastActionKind"].toString(), f["documentKey"].toString(), f["pendingDraft"].toString()};
     return conversation;
 }
 

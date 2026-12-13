@@ -103,7 +103,8 @@ public:
         if (answerReads && (name == QStringLiteral("document.getText") || name == QStringLiteral("selection.getText"))) {
             // Reads the window makes for the AI: answered like the editor would, a moment later.
             ++readCalls;
-            const QString text = name == QStringLiteral("document.getText") ? documentText : selectionText;
+            const QString text = name == QStringLiteral("document.getText") ? documentText
+                : arguments.contains("paragraph") ? paragraphText : selectionText;
             QTimer::singleShot(0, this, [this, id, text] {
                 emit editorCommandFinished(id, {true, QStringLiteral("read"), QStringLiteral("read")},
                                            {{QStringLiteral("text"), text}, {QStringLiteral("length"), text.size()}});
@@ -214,6 +215,7 @@ public:
     QJsonObject slidesValue; // what slides.read answers
     QJsonObject lastReadArguments;
     QString documentText;
+    QString paragraphText;
     QString selectionText;
     int readCalls = 0;
     QList<bool> appearance;
@@ -1593,6 +1595,114 @@ private slots:
         QCOMPARE(fake.chatRequests().size(), count);
     }
 
+    void diagnoseAndConfirmWithoutModel()
+    {
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.documentText = "再接再励。";
+        openoffice::MainWindow window(&engine);
+        openFixture(window, engine, "text-table.docx");
+        auto* panel = window.assistantBall();
+        const auto button = [panel](const QString& label) -> QPushButton* {
+            for (auto* b : panel->findChildren<QPushButton*>())
+                if (b->text().contains(label) && b->isEnabled() && !b->isHidden()) return b;
+            return nullptr;
+        };
+        panel->submitText("帮我把把关");
+        QTRY_VERIFY(panel->lastMessageText().contains("固定错字 1 处"));
+        QVERIFY(button("全文深度审阅") && button("一键排版美化") && button("润色语言更通顺"));
+        QVERIFY(button("修正查出"));
+        button("修正查出")->click();
+        QTRY_COMPARE(engine.lastCommandName, "document.replaceText");
+        QCOMPARE(engine.lastCommandArguments["replace"].toString(), "再接再厉");
+        engine.completeCommand(engine.lastCommandId, true, "已改好");
+        QTRY_VERIFY(window.localAssistant()->taskContext().contains("全部改正"));
+        engine.documentText.clear();
+        panel->submitText("写个工作总结");
+        QTRY_VERIFY(button("按通用框架"));
+        button("按通用框架")->click();
+        QTRY_VERIFY(window.conversation().sessionFocus.lastDraftText.contains("【】"));
+        QVERIFY(button("插入文档"));
+        button("插入文档")->click();
+        QTRY_COMPARE(engine.lastCommandName, "text.insert");
+        engine.completeCommand(engine.lastCommandId, true, "已插入");
+        QTRY_COMPARE(window.conversation().sessionFocus.lastActionKind, "insert");
+        QVERIFY(window.localAssistant()->taskContext().contains("插入文档"));
+    }
+
+    void paragraphFollowupRereadsTheDocument()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion","tools"})});
+        fake.chats = {FakeOllama::chat({"实训时先检查设备，再逐项登记结果。"}), FakeOllama::chat({"实训先检查，再登记。"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.documentText = engine.paragraphText = "我在实训里学到了不少检查设备和做好记录的方法。";
+        engine.outlineValue = {{"blocks", QJsonArray{QJsonObject{{"id","P1"},{"text",engine.documentText}}}}};
+        openoffice::MainWindow window(&engine);
+        openFixture(window, engine, "text-table.docx");
+        auto* panel = window.assistantBall();
+        panel->submitText("改写第一段");
+        QTRY_COMPARE(window.conversation().sessionFocus.lastParagraph, 1);
+        QTRY_VERIFY(!panel->working());
+        QPushButton* replace = nullptr;
+        for (auto* button : panel->findChildren<QPushButton*>())
+            if (button->text() == "替换原文") replace = button;
+        QVERIFY(replace);
+        replace->click();
+        QTRY_COMPARE(engine.lastCommandName, "selection.replace");
+        QCOMPARE(engine.lastCommandArguments["paragraph"].toInt(), 1);
+        engine.completeCommand(engine.lastCommandId, true, "替换成功");
+        QTRY_VERIFY(!panel->working());
+        engine.paragraphText = "实训时先逐项检查设备，然后及时登记检查结果。";
+        panel->submitText("还是太啰嗦，再短一点但保留实训内容");
+        QTRY_COMPARE(panel->lastMessageText(), "实训先检查，再登记。");
+        QCOMPARE(fake.chatRequests().size(), 2);
+        const auto messages = fake.chatRequests().last()["messages"].toArray();
+        QVERIFY(messages.first().toObject()["content"].toString().contains("第 1 段替换"));
+        QVERIFY(messages.last().toObject()["content"].toString().contains(engine.paragraphText));
+    }
+
+    void clarifiedDraftRestoresAndRevises()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion","tools"})});
+        fake.chats = {FakeOllama::chat({"# 实训总结\n\n实训中学习了检查和记录。"}), FakeOllama::chat({"{}"}),
+                      FakeOllama::chat({"本次实训以检查和记录为主。"}), FakeOllama::chat({"{}"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.documentText.clear();
+        openoffice::MainWindow window(&engine);
+        openFixture(window, engine, "text-table.docx");
+        auto* panel = window.assistantBall();
+        panel->submitText("写个总结");
+        QTRY_VERIFY(!window.conversation().sessionFocus.pendingDraft.isEmpty());
+        QTRY_VERIFY(!panel->working() && window.localAssistant()->state() == openoffice::LocalAiState::Ready);
+        panel->submitText("我是汽修专业中职生，文风务实简洁，主题是实训");
+        QTRY_VERIFY2(!window.conversation().sessionFocus.lastStyleId.isEmpty() && !panel->working(),
+            qPrintable(QString("requests=%1 reply=%2 kind=%3 busy=%4").arg(fake.chatRequests().size()).arg(panel->lastMessageText(),
+                window.localAssistant()->focus().lastActionKind).arg(panel->working())));
+        QVERIFY(fake.chatRequests().first()["messages"].toArray().last().toObject()["content"].toString().contains("写个总结"));
+        const auto old = window.conversation();
+        panel->submitText("/新对话");
+        QVERIFY(window.localAssistant()->sessionConstraints().isEmpty());
+        QTRY_VERIFY(!panel->working());
+        panel->conversationOpenRequested(old.id);
+        QCOMPARE(window.conversation().modelHistory, old.modelHistory);
+        QCOMPARE(window.localAssistant()->sessionConstraints(), old.sessionConstraints);
+        QCOMPARE(window.localAssistant()->focus().lastDraftText, old.sessionFocus.lastDraftText);
+        QTRY_VERIFY(!panel->working());
+        panel->submitText("再正式一点");
+        QTRY_VERIFY(window.conversation().sessionFocus.lastDraftText.contains("本次实训") && !panel->working());
+        QVERIFY(fake.chatRequests().at(2)["messages"].toArray().first().toObject()["content"].toString().contains("汽修"));
+        const auto priorPack = window.localAssistant()->focus().lastStyleId;
+        panel->submitText("换个稳重点的风格");
+        QTRY_VERIFY(!panel->working() && priorPack != window.localAssistant()->focus().lastStyleId);
+        QCOMPARE(fake.chatRequests().size(), 4);
+    }
+
     void localLayoutAndStyleCardsWithoutModel()
     {
         ControlledEngine engine;
@@ -2076,7 +2186,10 @@ private slots:
         QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("position")).toString(), QStringLiteral("after"));
         const QString noticeHtml = engine.lastCommandArguments.value(QStringLiteral("html")).toString();
         QVERIFY(noticeHtml.contains(QStringLiteral("通知</h1>")) && noticeHtml.contains(QStringLiteral("<h1 style=")));
-        QVERIFY(!noticeHtml.contains(QStringLiteral("FangSong"))); // the look picked second, not the first
+        // 两个包都用仿宋，按实际选中的风格核对标题和正文。
+        const auto* selected = openoffice::findStylePack(window.documentStyleId());
+        QVERIFY(selected && selected->id != "official-classic");
+        QVERIFY(noticeHtml.contains(selected->headingFont) && noticeHtml.contains(selected->bodyFont));
         // The style profile learned: the first look was switched away from, the second chosen.
         const openoffice::StyleProfile learned = openoffice::loadStyleProfile();
         QCOMPARE(learned.entries.size(), 2);
@@ -3076,7 +3189,7 @@ private slots:
         // The document is read first (an editor answers reads), then the missing AI is explained.
         engine.answerReads = true;
         const int before = panel->messageCount();
-        panel->submitText(QStringLiteral("帮我写一段总结"));
+        panel->submitText(QStringLiteral("帮我写一段安全培训总结"));
         // No local AI here: the answer is a setup card, never a made-up reply.
         QTRY_VERIFY_WITH_TIMEOUT(panel->messageCount() == before + 2, 8000);
         QVERIFY(panel->lastMessageText().contains(QStringLiteral("Ollama")));

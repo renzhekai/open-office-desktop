@@ -35,6 +35,103 @@ class AssistantTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void sessionMemoryAndTaskContext()
+    {
+        LocalAssistant ai;
+        ai.rememberConstraints("我是汽修专业中职生，文风务实简洁，全文宋体小四、首行缩进2字符，不要口语，受众是老师");
+        for (int i = 0; i < 20; ++i) ai.recordExchange(QString("轮次%1").arg(i), "确认");
+        ai.recordAction("套用风格", "学院酒红");
+        QVERIFY(ai.conversation().size() <= 16);
+        const auto context = ai.taskContext();
+        QVERIFY(!context.contains("轮次12") && context.contains("轮次15"));
+        for (const auto id : {"write","rework","polish","expand","shorten","formal","summary","todos","table","slideDeck"}) {
+            const auto prompt = taskMessages(*findTask(id), {}, context).first().toObject()["content"].toString();
+            for (auto word : {"汽修","务实简洁","首行缩进","不要口语","受众是老师","学院酒红"}) QVERIFY2(prompt.contains(word), id);
+        }
+        for (const auto id : {"proofread","tableProofread","styleChoice"})
+            QCOMPARE(taskMessages(*findTask(id), {}, context), taskMessages(*findTask(id), {}));
+        QTemporaryDir dir;
+        ConversationStore store(dir.path());
+        auto c = ConversationStore::create({}, {});
+        c.modelHistory = ai.conversation();
+        c.sessionConstraints = ai.sessionConstraints();
+        c.sessionFocus = {5, "正文", "steady-blue", 2, "paragraph", "key", {}};
+        QVERIFY(store.save(c));
+        const auto loaded = store.load(c.id);
+        QVERIFY(loaded);
+        ai.setConversation({});
+        QVERIFY(ai.sessionConstraints().isEmpty() && !ai.focus().lastParagraph);
+        ai.setConversation(loaded->modelHistory, loaded->sessionConstraints, loaded->sessionFocus);
+        QCOMPARE(ai.taskContext(), context);
+        QCOMPARE(ai.focus().lastParagraph, 5);
+        QCOMPARE(ai.focus().lastDraftText, "正文");
+        QCOMPARE(ai.focus().lastStyleId, "steady-blue");
+        QCOMPARE(ai.focus().lastTable, 2);
+        QCOMPARE(ai.focus().lastActionKind, "paragraph");
+    }
+
+    void followupsDiagnosticsAndReviewScope()
+    {
+        for (auto request : {"还是太啰嗦，再短一点但保留实训内容","再正式一点","保留刚才的例子再改","换一种写法"})
+            QVERIFY(followupRewrite(request));
+        QVERIFY(!followupRewrite("润色第二段"));
+        for (auto request : {"换个稳重点的风格","这个风格太艳了，换一个"}) QVERIFY(followupStyle(request));
+        for (auto request : {"在最后补一段未来规划结尾","接着写第三部分","加个引言"})
+            QCOMPARE(classifyRequest(request, false), RequestKind::Write);
+        for (auto request : {"写个总结","写个报告","帮我做个方案","写篇发言稿","写个工作总结"})
+            QVERIFY(!draftGenre(request).isEmpty() && blankFramework(draftGenre(request)).contains("【】"));
+        QVERIFY(draftGenre("写个汽修实习报告").isEmpty());
+        for (auto request : {"帮我改改","优化一下","感觉不太行，弄好一点","帮我看看有什么问题","帮我把把关"})
+            QVERIFY(vagueEdit(request));
+        QVERIFY(!vagueEdit("优化样式"));
+        const QJsonObject outline{{"blocks", QJsonArray{
+            QJsonObject{{"id","P1"},{"text","实训记录"},{"style","Heading 1"},{"font","宋体"},{"spacing",QJsonArray{0,0}}},
+            QJsonObject{{"id","P2"},{"text","再接再励"},{"length",301},{"font","黑体"},{"spacing",QJsonArray{0,0}}}}}};
+        const auto report = diagnoseDocument("再接再励,再接再励", outline, false);
+        QCOMPARE(report.safeCount, 3);
+        QVERIFY(report.description.contains("固定错字 2 处，标点 1 处"));
+        QVERIFY(report.description.contains("间距统一，字体不统一"));
+        QVERIFY(report.description.contains("300 字符的段落 1 个"));
+        QCOMPARE(diagnoseDocument("再接再励", {}, true).safeCount, 0);
+        QCOMPARE(diagnoseDocument("再接再励 和 https://再接再励", {}, false).safeCount, 0);
+        const auto excerpt = draftContext("开头" + QString("文").repeated(3000) + "结尾", outline);
+        QVERIFY(excerpt.contains("实训记录") && excerpt.contains("开头") && excerpt.contains("结尾") && excerpt.size() < 1800);
+        TaskInput continuation{{}, "在最后补一段未来规划结尾", {}};
+        continuation.documentExcerpt = "前面内容。\n未来我会继续学习汽车检测技术。";
+        QVERIFY(repeatsDocument(continuation, "未来我会继续学习汽车检测技术。"));
+        QVERIFY(!repeatsDocument(continuation, "下一步计划把检测的记录进行分类。"));
+        continuation.insist = true;
+        QVERIFY(taskMessages(*findTask("write"), continuation).last().toObject()["content"].toString().contains("重新组织措辞"));
+        QVERIFY(reviewAssistantReply("整体不错，建议丰富论据。", "实训记录"));
+        QVERIFY(!reviewAssistantReply("第1段整体不错。", "实训记录"));
+        QVERIFY(!reviewAssistantReply("“实训记录”整体不错。", "实训记录"));
+        QVERIFY(!reviewAssistantReply("是的。", "实训记录"));
+        QVERIFY(!reviewAssistantReply("整体不错。", {}));
+        QVERIFY(!reviewRequest("文档字数是多少？"));
+    }
+
+    void reviewRetriesOnlyOnceWithoutPollutingHistory()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion","tools"})});
+        fake.chats = {FakeOllama::chat({"整体不错。"}), FakeOllama::chat({"建议丰富论据。"}), FakeOllama::chat({"整体不错。"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        LocalAssistant ai;
+        ai.refresh();
+        QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+        QSignalSpy reply(&ai, &LocalAssistant::replyFinished);
+        QVERIFY(ai.ask("请审阅", "<<<\n实训记录\n>>>"));
+        QTRY_COMPARE(reply.size(), 1);
+        QCOMPARE(fake.chatRequests().size(), 2);
+        QVERIFY(fake.chatRequests().last()["messages"].toArray().first().toObject()["content"].toString().contains("重新审阅"));
+        QVERIFY(!reply.first().last().toBool());
+        QVERIFY(!ai.taskContext().contains("丰富论据"));
+        QVERIFY(ai.ask("文档中有什么词？", "<<<\n实训记录\n>>>"));
+        QTRY_COMPARE(reply.size(), 2);
+        QCOMPARE(fake.chatRequests().size(), 3);
+        QVERIFY(reply.last().last().toBool());
+    }
+
     void guardAndSampling()
     {
         const QString wrong = "请再接再励,一如继往支持按装。";
@@ -144,6 +241,13 @@ private slots:
         QCOMPARE(draftLength(QStringLiteral("至少500字")).minimum, 500);
         QCOMPARE(draftLength(QStringLiteral("不少于800字")).minimum, 800);
         QCOMPARE(draftLength(QStringLiteral("约1000字")).minimum, 1000);
+        QCOMPARE(draftLength("写一篇300字实习心得").minimum, 300);
+        QCOMPARE(draftLength("写一篇300字以内的文章").minimum, 0);
+        QCOMPARE(groundedDraft("认真学习。实习200小时。记录实训内容。", "实习心得"), "认真学习。记录实训内容。");
+        QCOMPARE(groundedDraft("实习200小时。", "实习200小时"), "实习200小时。");
+        QCOMPARE(groundedDraft("我曾参与了装配。需要细心。", "实习心得"), "需要细心。");
+        QCOMPARE(fitReflection("实训需要细心。工作时还需要耐心。也要重视记录。", {12, "12字", 13}),
+                 "实训需要细心。也要重视记录。");
         QCOMPARE(countDraftBodyChars(QStringLiteral("# 标题\n姓名：【】\n**正文** A1。")), 4);
         const auto format = explicitBodyFormat(brief + QStringLiteral("，1.5倍行距，段后6磅"));
         QCOMPARE(format.value(QStringLiteral("font")).toString(), QStringLiteral("宋体"));

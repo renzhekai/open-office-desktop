@@ -325,7 +325,12 @@ private:
     void showDraftStyle(const StylePack* pack, const QString& why);
     const DocumentStyle* currentDocumentStyle(); // nullptr: no draft went into this document yet
     QString documentKey() const;
-    void routeTypedRequest(const QString& text, const QString& documentText, const QString& selection);
+    void routeTypedRequest(const QString& text, const QString& documentText, const QString& selection, const QString& excerpt);
+    void offerDiagnosis(const QString& request, const QString& text, const QJsonObject& outline, bool truncated);
+    void confirmDraft(const QString& request, const QString& genre);
+    void rememberPreview(const QString& kind, const QString& fact);
+    void rememberEdit(const AssistantCommand& command, bool replaceAll);
+    bool m_replacingDocument = false;
     bool m_speedAdviceShown = false;  // the "slow model" card appears once per session
     bool setMcpEnabled(bool enabled);
     McpServer* m_mcp = nullptr;

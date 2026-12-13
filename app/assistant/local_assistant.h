@@ -3,6 +3,7 @@
 #include "assistant/assistant_commands.h"
 #include "assistant/assistant_tasks.h"
 #include "assistant/cloud_models.h"
+#include "assistant/conversation_store.h"
 #include "assistant/engine_client.h"
 #include "assistant/local_engine.h"
 #include "assistant/model_catalog.h"
@@ -119,7 +120,13 @@ public:
     QJsonArray conversation() const;
     // What the person asked last (the newest user message), for the window's checks.
     QString lastRequest() const;
-    void setConversation(const QJsonArray& history); // only while no answer is running
+    void setConversation(const QJsonArray& history, const QStringList& constraints = {}, const SessionFocus& focus = {});
+    void rememberConstraints(const QString& request);
+    QStringList sessionConstraints() const { return m_constraints; }
+    SessionFocus& focus() { return m_focus; }
+    void recordExchange(const QString& request, const QString& reply);
+    void recordAction(const QString& action, const QString& fact);
+    QString taskContext() const; // only while no answer is running
 
     // Where the Ollama desktop app is installed, if anywhere.
     static QString ollamaAppPath();
@@ -148,6 +155,7 @@ private:
     void refreshBuiltin();
     void refreshCloud(const QString& providerAndModel);
     void send();
+    void trimHistory();
     void dispatch(const QJsonArray& messages, const ChatOptions& options);
     void finishWithError(const QString& message);
     void noteWritingFragment(quint64 id, const QString& fragment);
@@ -178,6 +186,10 @@ private:
     bool m_thinkingTurn = false;
     QJsonArray m_history; // user/assistant/tool messages; the system prompt is added per request
     QString m_context;
+    QStringList m_constraints;
+    SessionFocus m_focus;
+    QString m_reviewSource;
+    bool m_reviewRetried = false;
     QString m_documentKind;
     QString m_pendingTool;
     QStringList m_writtenThisTurn; // texts the model put into the document since the person's message

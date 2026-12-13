@@ -10,6 +10,16 @@
 
 namespace openoffice {
 
+struct SessionFocus {
+    int lastParagraph = 0;
+    QString lastDraftText;
+    QString lastStyleId;
+    int lastTable = 0;
+    QString lastActionKind;
+    QString documentKey;
+    QString pendingDraft;
+};
+
 // One bubble of a conversation as the assistant ball showed it.
 struct ConversationMessage {
     QString role;  // "user" or "assistant"
@@ -31,6 +41,8 @@ struct Conversation {
     QDateTime created;
     QDateTime updated;
     QList<ConversationMessage> messages;
+    QStringList sessionConstraints;
+    SessionFocus sessionFocus;
     QJsonArray modelHistory; // LocalAssistant's context, so a reopened conversation continues
 };
 

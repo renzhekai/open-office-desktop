@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -77,6 +78,7 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
         ? QStringLiteral("你通过云端服务运行，用户已同意把提问和文档内容发给这个服务。")
         : QStringLiteral("你运行在用户自己的电脑上，不联网。")) + QStringLiteral(
         "用简体中文回答，简洁、友好，面向不熟悉电脑的人；可以用 Markdown 列表和表格。\n"
+        "审阅和评价必须逐项引用具体段落号或原文短句，说明问题和可直接采用的改法。禁止只说整体不错、丰富论据、增强逻辑性。\n"
         "下面附有当前文档的内容和用户选中的文字。回答关于文档的问题时以它为准，不要编造文档里没有的内容。\n"
         "只是回答问题时直接回答，不要调用工具。用户要你修改文档时才调用工具，不要假装已经改了：\n"
         "- 往文档里写新内容：text_insert，format 用 markdown，position 用 after；用户说放在文末、最后时 position 用 end；只写正文，不要加解释；\n"
@@ -467,12 +469,69 @@ LocalModel LocalAssistant::currentModel() const
     return {};
 }
 
+void LocalAssistant::rememberConstraints(const QString& request)
+{
+    // 只保留用户明确表达的偏好，不从模型回复、原文或工具结果推断。
+    static const QRegularExpression preference(QStringLiteral(
+        "^(?:我是|我的身份是|我是一名|我在读|受众|读者|面向|写给|给.{1,16}看|文风|语气|写作风格|语言风格|不要口语|不用口语|"
+        "请?以后|今后|始终|每次|一直|默认|字数控制|全文.{0,12}(?:字体|宋体|黑体|楷体|仿宋|[小五四三]号?|行距|缩进|字以内)|"
+        "首行缩进|行距|正文字体|正文用|字体用|字号|格式要求|请?记住)"));
+    static const QRegularExpression split("[，,。；;！!？?\\n]+");
+    for (const auto& part : request.split(split, Qt::SkipEmptyParts)) {
+        const auto value = part.trimmed();
+        if (value.size() > 96 || !preference.match(value).hasMatch() || value.endsWith("吗")) continue;
+        m_constraints.removeAll(value);
+        m_constraints.append(value);
+        while (m_constraints.size() > 16) m_constraints.removeFirst();
+    }
+}
+
+QString LocalAssistant::taskContext() const
+{
+    QStringList lines;
+    int turns = 0;
+    for (qsizetype i = m_history.size(); i > 0 && turns < 6; ) {
+        const auto item = m_history.at(--i).toObject();
+        const auto role = item["role"].toString();
+        const auto text = item["content"].toString().simplified();
+        if (role == "user") ++turns;
+        if (text.isEmpty()) continue;
+        const QString label = role == "user" ? "用户：" : role == "tool" ? "工具回报：" : "助手：";
+        lines.prepend(label + (text.size() > 240 ? text.left(160) + "…" + text.right(70) : text));
+    }
+    if (!m_constraints.isEmpty()) lines.append("用户会话硬约束（冲突时以后述为准）：" + m_constraints.join("；"));
+    return lines.join('\n');
+}
+
+void LocalAssistant::recordExchange(const QString& request, const QString& reply)
+{
+    if (reply.trimmed().isEmpty() || !m_pendingTool.isEmpty()) return;
+    m_history.append(QJsonObject{{"role", "user"}, {"content", request.left(600)}});
+    const QString fact = reply.size() > 600 ? reply.left(440) + "…" + reply.right(140) : reply;
+    m_history.append(QJsonObject{{"role", "assistant"}, {"content", fact}});
+    trimHistory();
+}
+
+void LocalAssistant::recordAction(const QString& action, const QString& fact)
+{
+    recordExchange(action, "[已执行] " + fact);
+}
+
 bool LocalAssistant::ask(const QString& text, const QString& documentContext)
 {
     if (m_state != LocalAiState::Ready || text.trimmed().isEmpty()) return false;
     m_history = conversation();
     m_thinkingTurn = false;
+    rememberConstraints(text);
     m_context = documentContext;
+    if (!m_constraints.isEmpty()) m_context += "\n会话硬约束（当前明确要求优先）：" + m_constraints.join("；");
+    m_reviewRetried = false;
+    m_reviewSource.clear();
+    if (reviewRequest(text)) {
+        const auto begin = documentContext.indexOf("<<<\n");
+        const auto end = documentContext.indexOf("\n>>>", begin + 4);
+        if (begin >= 0 && end > begin + 4) m_reviewSource = documentContext.mid(begin + 4, end - begin - 4);
+    }
     // The person wrote again instead of answering 执行/不要: the call still gets its answer.
     if (!m_pendingTool.isEmpty())
         m_history.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("tool")}, {QStringLiteral("tool_name"), m_pendingTool},
@@ -487,7 +546,7 @@ bool LocalAssistant::ask(const QString& text, const QString& documentContext)
     return true;
 }
 
-void LocalAssistant::send()
+void LocalAssistant::trimHistory()
 {
     while (m_history.size() > kHistoryLimit) {
         m_history.removeFirst();
@@ -495,6 +554,11 @@ void LocalAssistant::send()
         while (!m_history.isEmpty() && m_history.first().toObject().value(QStringLiteral("role")).toString() != QStringLiteral("user"))
             m_history.removeFirst();
     }
+}
+
+void LocalAssistant::send()
+{
+    trimHistory();
     QJsonArray messages{QJsonObject{{QStringLiteral("role"), QStringLiteral("system")},
                                     {QStringLiteral("content"), systemPrompt(m_context, cloud(), m_documentKind)}}};
     for (const QJsonValue& message : m_history) messages.append(message);
@@ -560,7 +624,9 @@ void LocalAssistant::noteWritingFragment(quint64 id, const QString& fragment)
 void LocalAssistant::handleDelta(quint64 id, const QString& text)
 {
     if (id != m_chatId) return;
-    if (m_task.isEmpty()) emit replyDelta(text);
+    if (m_task.isEmpty()) {
+        if (m_reviewSource.isEmpty() || m_rounds > 0) emit replyDelta(text);
+    }
     else {
         if (!m_taskRequest.isEmpty()) noteWritingFragment(id, text);
         emit taskDelta(text);
@@ -579,10 +645,7 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
     if (!m_task.isEmpty()) {
         const QString task = m_task;
         m_task.clear();
-        if (ok && !stopped && !m_taskRequest.isEmpty() && !content.trimmed().isEmpty()) {
-            m_history.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), m_taskRequest}});
-            m_history.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), content}});
-        }
+        // 界面在清洗、校验、补写完成后统一记录最终结果，避免记录被丢弃的初稿和原始 JSON。
         m_taskRequest.clear();
         setState(LocalAiState::Ready);
         emit taskFinished(task, content, ok && !stopped, ok && !stopped ? QString() : failure);
@@ -593,6 +656,18 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
         setState(LocalAiState::Ready);
         emit replyFinished(failure, false);
         if (lostEngine) refresh(); // the engine stopped meanwhile
+        return;
+    }
+    if (!m_reviewSource.isEmpty() && !m_rounds && toolCalls.isEmpty()
+        && reviewAssistantReply(content, m_reviewSource)) {
+        if (!m_reviewRetried) {
+            m_reviewRetried = true;
+            m_context += "\n上次回答只有泛泛评价，缺少依据。请重新审阅：逐字引用原文短句，指出问题并给出具体替换句，不调用工具。";
+            send();
+            return;
+        }
+        setState(LocalAiState::Ready);
+        emit replyFinished("审阅结果缺少可核对的原文依据，未采纳。请指定要审阅的段落。", false);
         return;
     }
     // The last answer of a turn that wrote into the document: no second copy of what was written;
@@ -670,7 +745,9 @@ bool LocalAssistant::runTask(const TaskSpec& spec, const TaskInput& input)
     if (m_state != LocalAiState::Ready) return false;
     m_history = conversation();
     m_thinkingTurn = false;
-    const QJsonArray messages = taskMessages(spec, input);
+    if (spec.output != TaskOutput::Choice && spec.output != TaskOutput::Corrections)
+        rememberConstraints(input.detail);
+    const QJsonArray messages = taskMessages(spec, input, taskContext());
     ChatOptions options;
     options.think = thinkSetting();
     // A reasoning model that cannot stop reasoning (gpt-oss) stalls on a
@@ -815,9 +892,16 @@ QJsonArray LocalAssistant::conversation() const
     return result;
 }
 
-void LocalAssistant::setConversation(const QJsonArray& history)
+void LocalAssistant::setConversation(const QJsonArray& history, const QStringList& constraints, const SessionFocus& focus)
 {
+    m_focus = focus;
+    m_constraints = constraints;
+    if (constraints.isEmpty()) {
+        for (const auto& value : history)
+            if (value.toObject()["role"] == "user") rememberConstraints(value.toObject()["content"].toString());
+    }
     m_history = history;
+    trimHistory();
     m_history = conversation(); // the window switches only while no answer is running
     m_pendingTool.clear();
     m_rounds = 0;
