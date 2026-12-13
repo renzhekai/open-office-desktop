@@ -481,7 +481,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                           {"font", false, 60, {}}, flag("merge"), edge("borderTop"), edge("borderBottom"), edge("borderLeft"),
                                           edge("borderRight"), edge("borderInsideH"), edge("borderInsideV"), sheet()}},
         {QStringLiteral("cells.fit"), {{"range", false, 20, {}, 'a'}, sheet()}},
-        {QStringLiteral("sheet.printFit"), {{"pagesWide", false, 0, {}, 'i', 0, 10}, sheet()}},
+        {QStringLiteral("sheet.printFit"), {{"pagesWide", false, 0, {}, 'i', 0, 10}, flag("landscape"), sheet()}},
         {"sheet.view", {{"gridlines", true, 0, {}, 'b'}, sheet()}},
         {QStringLiteral("sheet.freeze"), {{"rows", false, 0, {}, 'i', 0, 1048575}, {"columns", false, 0, {}, 'i', 0, 16383}, sheet(), flag("unfreeze")}},
         {QStringLiteral("cells.sort"), {{"by", false, 40, {}, 'k'}, {"keys", false, 40, {}, 'l', 0, 5}, {"order", false, 0, {QStringLiteral("asc"), QStringLiteral("desc")}},
@@ -1105,7 +1105,9 @@ var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});re
 var ws=sh.worksheet,pages=has(args.pagesWide)?+args.pagesWide:1;
 var view=ws.workbook&&ws.workbook.oApi&&ws.workbook.oApi.wb&&ws.workbook.oApi.wb.getWorksheet(ws.getIndex());
 if(!view||typeof view.setPrintScale!=='function'){reply(false,'editor_not_ready',null);return;}
-edit(function(){if(has(args.sheet))sh.SetActive();view.setPrintScale(pages,0,100);
+edit(function(){if(has(args.sheet))sh.SetActive();
+  if(has(args.landscape))sh.SetPageOrientation(bool(args.landscape)?'xlLandscape':'xlPortrait');
+  view.setPrintScale(pages,0,100);
   var setup=ws.PagePrintOptions.pageSetup;
   return {sheet:sh.GetName(),pagesWide:setup.asc_getFitToWidth(),pagesTall:setup.asc_getFitToHeight(),scale:setup.asc_getScale()};},'print_fit');
 )JS";
@@ -1190,7 +1192,9 @@ var inRows=areas.length===1&&(all.c2-all.c1)>(all.r2-all.r1);
 var used=usedOf(ws),right=args.placement==='right',col=right?used.c2+2:used.c1,row=right?all.r1:used.r2+2;
 for(var i=0;i<ws.Drawings.length;i++){var d=ws.Drawings[i];if(d&&d.from&&d.to&&d.to.col>=col&&(right||d.from.col<=used.c2))row=Math.max(row,d.to.row+2);}
 edit(function(){if(has(args.sheet))sh.SetActive();
-  var chart=sh.AddChart(ref,inRows,type,2,6400000,3200000,col,0,row,0);if(!chart)return {refused:'no_chart'};
+  // 下置图表给横向 A4 留出表头、明细与旋转轴标签的空间。
+  var compact=!right&&row<=13&&(kind==='column'||kind==='line');
+  var chart=sh.AddChart(ref,inRows,type,2,6400000,compact?2380000:3200000,col,0,row,0);if(!chart)return {refused:'no_chart'};
   var series=chart.GetAllSeries?chart.GetAllSeries().length:0,round=kind==='pie'||kind==='doughnut';
   if(typeof C.CreateNoFill==='function'){
     if(typeof chart.SetFill==='function')chart.SetFill(C.CreateNoFill());
@@ -1272,6 +1276,17 @@ function paintChart(ch,v,count,type){
   if(typeof ch.SetPlotAreaOutLine==='function')ch.SetPlotAreaOutLine(none);
   if(typeof ch.SetMajorHorizontalGridlines==='function'&&type!=='pie')
     ch.SetMajorHorizontalGridlines(S.CreateStroke(6350,solid(v.chartGrid)));
+  // 原生图表默认使用浅色主题的深灰轴标签，在深底上不可读。
+  if(type!=='pie'&&ch.Chart&&ch.Chart.chart&&ch.Chart.chart.plotArea){
+    var plot=ch.Chart.chart.plotArea;
+    ch.SetHorAxisLabelsFontSize(26);
+    ch.SetVertAxisLabelsFontSize(24);
+    [plot.getHorizontalAxis(),plot.getVerticalAxis()].forEach(function(axis){
+      if(!axis||!axis.txPr||!axis.txPr.content)return;
+      var p=axis.txPr.content.Content[0],pr=p.Pr.Copy();
+      if(pr.DefaultRunPr){pr.DefaultRunPr.Unifill=solid(v.muted).UniFill;p.Set_Pr(pr);}
+    });
+  }
   for(var i=0;i<count;i++){
     if(typeof ch.SetSeriesFill==='function')ch.SetSeriesFill(solid(colors[i%3]),i,false);
     if(type==='lineNormal'&&typeof ch.SetSeriesOutLine==='function')ch.SetSeriesOutLine(S.CreateStroke(25400,solid(colors[i%3])),i,false);

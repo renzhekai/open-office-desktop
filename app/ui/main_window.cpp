@@ -34,6 +34,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QCryptographicHash>
+#include <QProcess>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -1455,6 +1457,65 @@ QString MainWindow::chooseSaveDestination(const QString& suggestedPath, Document
     return dialog.selectedFiles().constFirst();
 }
 
+static QByteArray sheetDigest(const QString& path)
+{
+    QFile file(path);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file)) return {};
+    return hash.result();
+}
+
+// 在原编辑会话里直接回放新增条件格式会使 PDF 漏掉命中的颜色。
+// 只转换刚保存并核对过的副本，不重新打开编辑器，不破坏用户的撤销栈。
+bool MainWindow::exportSavedConditionalSheet()
+{
+    const auto cli = QCoreApplication::applicationDirPath() + "/openoffice-cli.exe";
+    if (m_savedSheetHash.isEmpty() || m_documentModified || m_engine->documentModified()
+        || !QFileInfo::exists(cli)) return false;
+    const bool menu = !m_pdfTemp;
+    auto temp = menu ? std::make_unique<QTemporaryDir>() : nullptr;
+    auto* dir = menu ? temp.get() : m_pdfTemp.get();
+    if (!dir->isValid()) return false;
+    const auto input = dir->filePath("sheet.xlsx"), output = dir->filePath("export.pdf");
+    if (!QFile::copy(m_openedPath, input) || sheetDigest(input) != m_savedSheetHash) return false;
+    if (menu) {
+        const QFileInfo info(m_openedPath);
+        const auto start = info.dir().filePath(info.completeBaseName() + ".pdf");
+        QString target;
+        if (m_exportDestinationChooser) target = m_exportDestinationChooser(start, "pdf");
+        else {
+            QFileDialog dialog(this, "导出为 PDF", start, "PDF 文件 (*.pdf)");
+            dialog.setAcceptMode(QFileDialog::AcceptSave);
+            dialog.setDefaultSuffix("pdf");
+            dialog.selectFile(start);
+            if (dialog.exec() == QDialog::Accepted) target = dialog.selectedFiles().value(0);
+        }
+        logEditorRequest({{"event","export.destination"},{"format","pdf"},{"chosen",!target.isEmpty()}});
+        if (target.isEmpty()) { showFeedback("已取消导出。"); return true; }
+        if (sameFile(target, m_openedPath) || !target.endsWith(".pdf", Qt::CaseInsensitive)) {
+            showFeedback("请选择另一个 PDF 文件。", true);
+            return true;
+        }
+        m_pdfTarget = target;
+        m_pdfOverwrite = QFileInfo::exists(target);
+        m_pdfTemp = std::move(temp);
+    }
+    showFeedback("正在导出 PDF…");
+    auto* process = new QProcess(this);
+    const auto finish = [this, process, output](bool ok) {
+        process->deleteLater();
+        handleExportFinished({ok, ok ? "sheet_pdf" : "export_failed", {}}, output);
+    };
+    connect(process, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
+        finish(code == 0 && status == QProcess::NormalExit);
+    });
+    connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) finish(false);
+    });
+    process->start(cli, {"convert", input, output});
+    return true;
+}
+
 void MainWindow::runEditorAction(EditorAction action)
 {
     const bool print = action == EditorAction::Print;
@@ -1464,6 +1525,8 @@ void MainWindow::runEditorAction(EditorAction action)
     }
     m_workspace->setCurrentWidget(m_editorPage);
     logEditorRequest({{QStringLiteral("event"), print ? QStringLiteral("print.menu") : QStringLiteral("export.menu")}});
+    if (m_pdfTemp) { showFeedback("正在导出 PDF，请稍后再试。"); return; }
+    if (action == EditorAction::ExportPdf && exportSavedConditionalSheet()) return;
     if (!m_engine->triggerEditorAction(action))
         showFeedback(QStringLiteral("编辑器正忙（正在保存、导出或打印），请稍后再试。"), true);
 }
@@ -1867,7 +1930,7 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
             m_pdfTemp = std::make_unique<QTemporaryDir>();
             m_pdfDone = done;
             if (!m_pdfTemp->isValid() || !m_engine->supportsEditorAction(EditorAction::ExportPdf)
-                || !m_engine->triggerEditorAction(EditorAction::ExportPdf)) {
+                || (!exportSavedConditionalSheet() && !m_engine->triggerEditorAction(EditorAction::ExportPdf))) {
                 m_pdfTemp.reset();
                 m_pdfDone = {};
                 finishNow({false,"export_failed","无法启动导出",{}});
@@ -1994,6 +2057,7 @@ void MainWindow::handleEditorCommandFinished(quint64 requestId, const EngineResu
 
 void MainWindow::rememberEdit(const AssistantCommand& command, bool replaceAll, const QJsonObject& value)
 {
+    if (command.name == "cells.conditionalFormat") m_sheetRulesChanged = true;
     const auto* spec = findCommand(command.name);
     if (!spec || !spec->changesDocument || m_conversation.messages.isEmpty()
         || (command.source == CommandSource::External && command.name != "edit.undo" && command.name != "editor.runApi")) return;
@@ -4370,6 +4434,9 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
         return;
     }
     const QString previousPath = m_openedPath;
+    if (operation != EngineOperation::Save) m_sheetRulesChanged = false;
+    m_savedSheetHash = m_sheetRulesChanged && kind == DocumentKind::Spreadsheet
+        && path.endsWith(".xlsx", Qt::CaseInsensitive) && result.code != "unchanged" ? sheetDigest(path) : QByteArray();
     m_openedPath = path;
     m_openedKind = kind;
     if (!path.isEmpty() && operation != EngineOperation::Create) rememberDocument(path);

@@ -340,6 +340,7 @@ QList<CommandSpec> buildCatalog()
         {QStringLiteral("sheet.printFit"), QStringLiteral("打印缩放"),
          QStringLiteral("打印时把工作表缩小到所有列都排进 pagesWide 页宽（默认 1），往下需要几页就几页；0 为取消缩放（100%）。可用撤销恢复。"),
          {A{QStringLiteral("pagesWide"), ArgumentType::Integer, false, 0, QStringLiteral("横向排成几页宽，1 到 10；0 为取消缩放。不给就是 1。"), {}, 0, 10},
+          A{"landscape", ArgumentType::Boolean, false, 0, "横向打印，省略则保留原方向。"},
           sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
         {QStringLiteral("cells.conditionalFormat"), QStringLiteral("条件格式"), QStringLiteral("为单元格区域添加条件格式。"),
@@ -1154,6 +1155,8 @@ QString formatWords(const QJsonObject& arguments)
 
 QString describeCommand(const AssistantCommand& command)
 {
+    if (command.name == "document.replaceText")
+        return QStringLiteral("将“%1”改为“%2”").arg(command.arguments["find"].toString(), command.arguments["replace"].toString());
     if (command.name == "editor.runApi")
         return command.arguments["summary"].toString() + "\n（将在隔离沙盒内执行，支持一步撤销）";
     if (command.name == QStringLiteral("sheet.freeze")) {

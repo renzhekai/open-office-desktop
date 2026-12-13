@@ -968,14 +968,28 @@ std::optional<SheetLayout> sheetLayout(const QJsonObject& read)
     if (!range.hasMatch()) return {};
     if (blankSheet(read)) return {};
     const int left = columnIndex(range.captured(1));
-    const int right = columnIndex(range.captured(3));
+    int right = columnIndex(range.captured(3));
     const int top = range.captured(2).toInt();
-    const int bottom = range.captured(4).toInt();
+    int bottom = range.captured(4).toInt();
     SheetCells cells{read.value(QStringLiteral("rows")).toArray(), read.value(QStringLiteral("formulas")).toObject(), top, left};
     static const QRegularExpression origin(QStringLiteral("^([A-Za-z]{1,3})([0-9]+)"));
     if (const QRegularExpressionMatch at = origin.match(read.value(QStringLiteral("range")).toString()); at.hasMatch()) {
         cells.originColumn = columnIndex(at.captured(1));
         cells.originRow = at.captured(2).toInt();
+    }
+    // 引擎的使用范围可能包含图表锚点或读取时生成的空单元格。只裁掉完整读回的空边。
+    if (!read["charts"].toArray().isEmpty() && !read["truncated"].toBool()
+        && top == cells.originRow && left == cells.originColumn && bottom - top < cells.rows.size()
+        && right - left < 26 && top > 0 && left >= 0 && bottom >= top && right >= left) {
+        int lastRow = top, lastCol = left;
+        for (int r = top; r <= bottom; ++r)
+            for (int c = left; c <= right; ++c)
+                if (!cells.text(r, c).isEmpty() || !cells.formula(r, c).isEmpty()) {
+                    lastRow = qMax(lastRow, r);
+                    lastCol = qMax(lastCol, c);
+                }
+        bottom = lastRow;
+        right = lastCol;
     }
     const int width = right - left + 1;
     if (width <= 0 || right >= 16384 || top <= 0 || top > bottom || bottom > 1048576) return {};
@@ -1163,6 +1177,15 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
         // About how wide each column will print, in characters (a CJK character two), for the
         // title: kept on the low side, as a merged title that is wider than the table is cut.
         const int visibleEnd = std::min(bottom, cells.originRow + int(cells.rows.size()) - 1);
+        static const QRegularExpression metric("^(行数|字节|大小|指标)(数|值|\\s*[(（]?[KMG]i?B[)）]?)?$", QRegularExpression::CaseInsensitiveOption);
+        bool mixedMetrics = false;
+        for (int c = left; c <= right && !mixedMetrics; ++c) {
+            if (!metric.match(cells.text(headerRow, c)).hasMatch()) continue;
+            for (int r = headerRow + 1; r <= dataEnd; ++r) {
+                double value = 0;
+                if (cells.number(r, c, &value) && !wholeNumber(value)) { mixedMetrics = true; break; }
+            }
+        }
         bool cents = false;
         for (int c = left; c <= right && !cents; ++c) {
             if (!moneyHeader(cells.text(headerRow, c))) continue;
@@ -1210,7 +1233,7 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
                        && (!whole || divided * 2 >= filledCells)) {
                 look = {6, {{QStringLiteral("numberFormat"), QStringLiteral("0.0%")}, {QStringLiteral("align"), QStringLiteral("right")}}};
             } else if (numbers && !codeName.match(name).hasMatch()) {
-                bool allWhole = whole && !(cents && moneyHeader(name));
+                bool allWhole = whole && !(cents && moneyHeader(name)) && !(mixedMetrics && metric.match(name).hasMatch());
                 for (int r = dataEnd + 1; r <= bottom; ++r) { // the total row too
                     double v = 0;
                     if (cells.number(r, c, &v)) allWhole = allWhole && wholeNumber(v);
@@ -1321,8 +1344,8 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
                  titleRow ? QStringLiteral("调整到能放下内容（不算总标题）") : QStringLiteral("调整到能放下内容"), QStringLiteral("文字不再被挡住"),
                  AssistantCommand{QStringLiteral("cells.fit"), {{QStringLiteral("range"), table}}, CommandSource::Assistant}});
     // 12. Printed one page wide whatever the widths came to (100% when it fits already).
-    plan.append({QStringLiteral("打印"), QString(), QStringLiteral("所有列缩到 1 页宽"), QStringLiteral("打印出来不会有几列跑到第 2 页"),
-                 AssistantCommand{QStringLiteral("sheet.printFit"), {{QStringLiteral("pagesWide"), 1}}, CommandSource::Assistant}});
+    plan.append({QStringLiteral("打印"), QString(), QStringLiteral("横向打印，所有列缩到 1 页宽"), QStringLiteral("打印出来不会有几列跑到第 2 页"),
+                 AssistantCommand{QStringLiteral("sheet.printFit"), {{"pagesWide", 1}, {"landscape", true}}, CommandSource::Assistant}});
     return plan;
 }
 

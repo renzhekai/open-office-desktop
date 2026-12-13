@@ -168,6 +168,9 @@ private:
     void answerOpenFiles(const QString& filter, bool multiple);
     void answerExportDestination(const QString& suggestedPath, const QString& format);
     void handleExportFinished(const EngineResult& result, const QString& path);
+    bool exportSavedConditionalSheet();
+    bool m_sheetRulesChanged = false;
+    QByteArray m_savedSheetHash;
     void answerPrint(QPrinter* printer, int pageCount, int currentPage, bool systemDialog);
     void handlePrintFinished(const EngineResult& result);
     void setSlideshow(bool active);

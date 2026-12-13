@@ -973,6 +973,7 @@ private slots:
             QVERIFY(hidden && frozen);
             if (i == 2) QVERIFY(accounting);
             QCOMPARE(plan->edits.last().command.arguments["pagesWide"].toInt(), 1);
+            QVERIFY(plan->edits.last().command.arguments["landscape"].toBool());
         }
         for (const auto& read : QList<QJsonObject>{
                  {{"used", "A1:A1"}, {"formulas", QJsonObject{{"A1", "=IFERROR(A2,\"\")"}}}},
@@ -1045,6 +1046,15 @@ private slots:
         read["used"] = "A1:E7";
         const auto total = argsFor("在最下面加一行合计", "cells.set");
         QCOMPARE(total["start"].toString(), "A8");
+        auto padded = read;
+        padded["used"] = "A1:F8";
+        padded["charts"] = QJsonArray{QJsonObject{}};
+        auto paddedRows = rows;
+        paddedRows.append(QJsonArray{});
+        padded["rows"] = paddedRows;
+        const auto paddedPlan = planSheetWish("在最下面加一行合计", padded, pack);
+        QVERIFY(paddedPlan && !paddedPlan->edits.isEmpty());
+        QCOMPARE(paddedPlan->edits.first().command.arguments["start"].toString(), "A8");
         QCOMPARE(total["rows"].toArray().first().toArray().at(1).toString(), "=SUM(B4:B7)");
         QVERIFY(argsFor("在底部加一行平均", "cells.set")["rows"].toArray().first().toArray().at(2).toString().contains("AVERAGE(C4:C7)"));
     }

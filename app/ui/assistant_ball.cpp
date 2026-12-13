@@ -1913,8 +1913,12 @@ QWidget* AssistantBall::showModelMenu()
     // Above the button when there is room (it sits above the input box), else below it.
     const QPoint anchor = m_modelButton->mapToGlobal(QPoint(-12, 0));
     QPoint place(anchor.x(), anchor.y() - popup->height() + 8);
-    if (const QScreen* screen = m_modelButton->screen(); screen && place.y() < screen->availableGeometry().top())
-        place.setY(anchor.y() + m_modelButton->height() - 8);
+    if (const QScreen* screen = m_modelButton->screen()) {
+        const QRect bounds = screen->availableGeometry();
+        if (place.y() < bounds.top()) place.setY(anchor.y() + m_modelButton->height() - 8);
+        place.setX(qBound(bounds.left(), place.x(), qMax(bounds.left(), bounds.right() + 1 - popup->width())));
+        place.setY(qBound(bounds.top(), place.y(), qMax(bounds.top(), bounds.bottom() + 1 - popup->height())));
+    }
     popup->move(place);
     popup->show();
     return popup;
