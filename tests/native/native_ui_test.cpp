@@ -734,7 +734,7 @@ private slots:
         }
         const auto* choose = window.findChild<QAction*>(QStringLiteral("selectFileAction"));
         QVERIFY(choose && choose->isEnabled());
-        QCOMPARE(window.findChild<QLabel*>(QStringLiteral("statusPrototypeLabel"))->text(), QStringLiteral("开发原型"));
+        QCOMPARE(window.findChild<QLabel*>(QStringLiteral("statusPrototypeLabel"))->text(), QStringLiteral("准备中"));
         QVERIFY(window.findChild<QLabel*>(QStringLiteral("attributionStatusLabel"))->text().contains(QStringLiteral("未包含上游引擎")));
     }
 
@@ -743,7 +743,7 @@ private slots:
         ControlledEngine engine;
         openoffice::MainWindow window(&engine);
         const auto* attribution = window.findChild<QLabel*>(QStringLiteral("attributionStatusLabel"));
-        QCOMPARE(window.findChild<QLabel*>(QStringLiteral("statusPrototypeLabel"))->text(), QStringLiteral("开发版"));
+        QCOMPARE(window.findChild<QLabel*>(QStringLiteral("statusPrototypeLabel"))->text(), QStringLiteral("就绪"));
         QVERIFY(attribution->text().contains(QStringLiteral("Ascensio System SIA")));
         QVERIFY(!attribution->text().contains(QStringLiteral("未包含")));
         engine.changeCapabilities({});

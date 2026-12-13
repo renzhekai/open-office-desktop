@@ -1805,14 +1805,36 @@ void MainWindow::openToolbox(QString action)
         return;
     }
     if (action == "shortcuts") {
-        QDialog dialog(this);dialog.setObjectName("shortcutHelpDialog");dialog.setWindowTitle("快捷键速查表");dialog.resize(640,600);
-        auto* layout = new QVBoxLayout(&dialog);auto* text = new QTextBrowser(&dialog);
-        text->setHtml(QString::fromUtf8(R"HTML(<h2>快捷键速查表</h2><h3>通用与工具</h3>
-<p>Ctrl+O 打开 · Ctrl+S 保存 · F12 / Ctrl+Shift+S 另存为<br>Ctrl+Z 撤销 · Ctrl+Y 重做 · Ctrl+P 打印<br>Ctrl+Shift+A AI 助手 · Alt+T 工具箱 · Ctrl+Shift+E 导出高清图片 · F1 本表</p>
-<h3>Word</h3><p>Ctrl+D 字体高级设置<br>Ctrl+1 / 2 / 5 单倍 / 双倍 / 1.5 倍行距<br>Ctrl+Alt+1 / 2 / 3 标题 1 / 2 / 3<br>Ctrl+[ / ] 缩小 / 放大字号<br>Ctrl+Shift+N 正文 · Ctrl+Shift+L 项目符号<br>Ctrl+Enter 分页 · Ctrl+K 超链接 · Ctrl+G 定位</p>
-<h3>Excel</h3><p>Ctrl+D 向下填充 · Ctrl+R 向右填充<br>Ctrl+; 当前日期 · Ctrl+Shift+; 当前时间<br>Ctrl+Shift+1 千分位 · Ctrl+Shift+4 货币 · Ctrl+Shift+5 百分比<br>Ctrl+G 定位</p>
-<h3>PPT</h3><p>Ctrl+D 复制对象或幻灯片 · Ctrl+M 新建幻灯片<br>Ctrl+G 组合 · Ctrl+Shift+G 取消组合<br>F5 从头放映 · Shift+F5 从当前页放映</p>)HTML"));
-        layout->addWidget(text);auto* close=new QPushButton("关闭",&dialog);layout->addWidget(close);connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);dialog.exec();return;
+        QDialog dialog(this);dialog.setObjectName("shortcutHelpDialog");dialog.setWindowTitle("快捷键速查表");dialog.resize(680,620);
+        const auto theme=themeTokens(m_darkTheme);
+#ifdef Q_OS_WIN
+        const BOOL immersiveDark=m_darkTheme?TRUE:FALSE;
+        DwmSetWindowAttribute(reinterpret_cast<HWND>(dialog.winId()),20,&immersiveDark,sizeof(immersiveDark));
+#endif
+        dialog.setStyleSheet(QString("QDialog#shortcutHelpDialog{background:%1;color:%2;font-family:'Microsoft YaHei UI';} QLineEdit,QTextBrowser{background:%3;color:%2;border:1px solid %4;border-radius:6px;padding:8px;selection-background-color:%6;} QPushButton{background:%3;color:%2;border:1px solid %4;border-radius:6px;padding:8px 18px;} QPushButton:focus,QLineEdit:focus{border:2px solid %5;outline:none;}").arg(theme.surface0.name(),theme.inkPrimary.name(),theme.surface2.name(),cssColor(theme.hairlineStrong),theme.accent.name(),cssColor(theme.accentSoft)));
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* search = new QLineEdit(&dialog);search->setObjectName("shortcutSearch");search->setPlaceholderText("搜索快捷键或功能");search->setClearButtonEnabled(true);layout->addWidget(search);
+        auto* text = new QTextBrowser(&dialog);text->setObjectName("shortcutContent");
+        text->setHtml(QString::fromUtf8(R"HTML(<h2>快捷键速查表</h2>
+<h3>通用与工具</h3><p>Ctrl+O　打开　　Ctrl+S　保存　　F12 / Ctrl+Shift+S　另存为<br>Ctrl+Z　撤销　　Ctrl+Y　重做　　Ctrl+P　打印<br>Ctrl+Shift+A　AI 助手　　Alt+T　工具箱　　Ctrl+Shift+E　导出高清图片　　F1　本表</p>
+<h3>文字文档</h3><p>Ctrl+D　字体高级设置<br>Ctrl+1 / 2 / 5　单倍 / 双倍 / 1.5 倍行距　　Ctrl+Alt+1 / 2 / 3　标题级别<br>Ctrl+[ / ]　缩小 / 放大字号　　Ctrl+Shift+N　正文　　Ctrl+Shift+L　项目符号<br>Ctrl+Enter　分页　　Ctrl+K　超链接　　Ctrl+G　定位</p>
+<h3>电子表格</h3><p>Ctrl+D　向下填充　　Ctrl+R　向右填充<br>Ctrl+;　当前日期　　Ctrl+Shift+;　当前时间<br>Ctrl+Shift+1　千分位　　Ctrl+Shift+4　货币　　Ctrl+Shift+5　百分比　　Ctrl+G　定位</p>
+<h3>演示文稿</h3><p>Ctrl+D　复制对象或幻灯片　　Ctrl+M　新建幻灯片<br>Ctrl+G　组合　　Ctrl+Shift+G　取消组合<br>F5　从头放映　　Shift+F5　从当前页放映</p>)HTML"));
+        layout->addWidget(text);
+        const QString shortcutHtml=text->toHtml();
+        connect(search,&QLineEdit::textChanged,&dialog,[text,shortcutHtml](const QString& query){
+            text->setHtml(shortcutHtml);
+            if(query.trimmed().isEmpty())return;
+            QTextCursor cursor(text->document());
+            QList<QTextEdit::ExtraSelection> matches;
+            while(!(cursor=text->document()->find(query,cursor)).isNull()){
+                QTextEdit::ExtraSelection selection;selection.cursor=cursor;
+                selection.format.setBackground(QColor(0xF4,0xC9,0x72));selection.format.setForeground(QColor(0x18,0x1A,0x20));
+                matches.append(selection);
+            }
+            text->setExtraSelections(matches);
+        });
+        auto* close=new QPushButton("关闭",&dialog);layout->addWidget(close);connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);dialog.exec();return;
     }
     if (documentBusy()) return;
     if (action == "templates") {
@@ -4604,7 +4626,7 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
         else showQuickActionsFor({});
         showFeedback(operation == EngineOperation::Create
             ? QStringLiteral("已新建文档，编辑引擎已确认就绪。")
-            : QStringLiteral("编辑引擎已确认文档就绪。"));
+            : QStringLiteral("文档已就绪"));
     }
 }
 
@@ -4734,8 +4756,7 @@ void MainWindow::refreshCapabilities()
     const auto capabilities = m_engine ? m_engine->capabilities() : EngineCapabilities{};
     const bool ready = capabilities.available;
     if (!m_documentOpened)
-        setWindowTitle(ready ? QStringLiteral("Open Office[*] · 开发版")
-                             : QStringLiteral("Open Office[*] · 开发原型"));
+        setWindowTitle(QStringLiteral("Open Office[*]"));
     const bool idle = m_pendingRequestId == 0 && !m_waitingForSavedState;
     const bool sessionOpenLocked = ready && !capabilities.open && m_documentOpened;
     const QString openUnavailable = sessionOpenLocked
@@ -4769,12 +4790,12 @@ void MainWindow::refreshCapabilities()
     }
     m_selectFileAction->setToolTip(ready && !capabilities.open ? openUnavailable : m_selectFileAction->text());
     if (ready && !capabilities.open) m_openDocumentAction->setToolTip(openUnavailable);
-    m_buildStatusLabel->setText(ready ? QStringLiteral("开发版") : QStringLiteral("开发原型"));
+    m_buildStatusLabel->setText(ready ? QStringLiteral("就绪") : QStringLiteral("准备中"));
     m_attributionLabel->setText(ready
         ? QStringLiteral("基于 ONLYOFFICE · 原开发者 Ascensio System SIA")
         : QStringLiteral("ONLYOFFICE 接入准备中 · 未包含上游引擎"));
-    m_engineStatusLabel->setText(ready ? QStringLiteral("开发版 · ONLYOFFICE 引擎可用")
-                                       : QStringLiteral("开发原型 · ONLYOFFICE 引擎未接入"));
+    m_engineStatusLabel->setText(ready ? QStringLiteral("ONLYOFFICE 引擎可用")
+                                       : QStringLiteral("正在准备编辑引擎"));
     if (m_engineBanner) m_engineBanner->setVisible(!ready || sessionOpenLocked);
     m_engineDescriptionLabel->setText(!ready
         ? QStringLiteral("当前可选择本地文件；编辑、新建和保存暂不可用。")
@@ -4797,8 +4818,7 @@ void MainWindow::showAbout()
     dialog.setWindowTitle(QStringLiteral("关于 Open Office"));
     dialog.setTextFormat(Qt::PlainText);
     const bool ready = m_engine && m_engine->capabilities().available;
-    dialog.setText(ready ? QStringLiteral("Open Office\nWindows 桌面开发版")
-                         : QStringLiteral("Open Office\nWindows 桌面开发原型"));
+    dialog.setText(QStringLiteral("Open Office\nWindows 桌面办公软件"));
     const QString engineInfo = ready ? QStringLiteral(
         "本程序已接入 ONLYOFFICE 编辑引擎，当前可用操作由引擎能力决定。文档加载与保存结果以引擎确认为准。\n\n"
         "ONLYOFFICE 开源组件原开发者：Ascensio System SIA。保留原开发者署名及适用的许可信息。\n\n") : QStringLiteral(

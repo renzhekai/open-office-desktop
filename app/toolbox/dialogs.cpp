@@ -16,6 +16,9 @@
 #include <QStandardPaths>
 #include <QTextBrowser>
 #include <QThreadPool>
+#ifdef Q_OS_WIN
+#include <dwmapi.h>
+#endif
 
 namespace openoffice::tools {
 namespace {
@@ -23,6 +26,10 @@ struct Dialog : QDialog{
  bool busy=false;
  Dialog(QWidget* parent,bool dark,QString title):QDialog(parent){
  setWindowTitle(title);setObjectName("tools");
+#ifdef Q_OS_WIN
+ BOOL immersiveDark=dark?TRUE:FALSE;
+ DwmSetWindowAttribute(reinterpret_cast<HWND>(winId()),20,&immersiveDark,sizeof(immersiveDark));
+#endif
  auto t=themeTokens(dark);
  setStyleSheet(QString(R"(
  QDialog#tools {background:%1}
@@ -33,6 +40,8 @@ struct Dialog : QDialog{
  #tools QPushButton,#tools QLineEdit,#tools QComboBox,#tools QListWidget,#tools QTextBrowser {
  background:%4;border:1px solid %5;border-radius:7px;padding:7px 12px;min-height:20px;}
  #tools QPushButton:hover,#tools QListWidget::item:hover {background:%6;}
+ #tools QPushButton:focus,#tools QLineEdit:focus,#tools QComboBox:focus,#tools QListWidget:focus,#tools QTextBrowser:focus {border:2px solid %7;outline:none;}
+ #tools QLineEdit,#tools QTextBrowser,#tools QListWidget {selection-background-color:%8;selection-color:%2;}
  #tools QPushButton:checked,#tools QListWidget::item:selected {color:%7;background:%8;}
  #tools QListWidget::item {border-radius:5px;padding:7px;}
  #tools QListWidget#nav {padding:8px;background:%9;border:0;}
@@ -74,7 +83,7 @@ QString templateCenter(QWidget* parent,bool dark,const QString& outputRoot){
  auto dir=(outputRoot.isEmpty()?QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation):outputRoot)+"/Open Office";
  v->addWidget(label("点击模板创建可编辑文档　·　保存位置  "+QDir::toNativeSeparators(dir)));
  QString result;QList<QPushButton*> cards,filters;
- const QStringList desc={"成果  /  差距  /  行动","红色标题  /  通知正文","观点  /  依据  /  建议","摘要  /  研究方法  /  三线表","剩余额度  /  执行率","营收  /  成本  /  净利润","任务量  /  完成率","数量  ×  单价  /  汇总","fluent-light","mckinsey-exec","dark-keynote"};
+ const QStringList desc={"成果  /  差距  /  行动","红色标题  /  通知正文","观点  /  依据  /  建议","摘要  /  研究方法  /  三线表","剩余额度  /  执行率","营收  /  成本  /  净利润","任务量  /  完成率","数量  ×  单价  /  汇总","浅色清爽  /  现代商务","深蓝金线  /  咨询简报","深邃石板  /  主题发布"};
  for(int i=0;i<templates().size();++i){
  auto ext=QString(i<4?"docx":i<8?"xlsx":"pptx");
  auto* card=button(templates()[i]+"\n\n"+desc[i],"card");

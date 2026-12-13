@@ -390,7 +390,7 @@ void AiSettingsDialog::rebuild()
     const QString models = QDir::toNativeSeparators(modelFolder());
     QString note;
     if (!qEnvironmentVariable("OPEN_OFFICE_MODEL_DIR").isEmpty()) {
-        note = QStringLiteral("开发版：模型位置由环境变量 OPEN_OFFICE_MODEL_DIR 指定（%1），迁移只搬软件本身。").arg(models);
+        note = QStringLiteral("模型位置由环境变量 OPEN_OFFICE_MODEL_DIR 指定（%1），迁移只搬软件本身。").arg(models);
     } else {
         note = QStringLiteral("下载的模型放在软件文件夹里的 models%1；迁移时会一起搬走。")
                    .arg(modelBytes > 0 ? QStringLiteral("（现有 %1 GB）").arg(QString::number(modelBytes / double(1LL << 30), 'f', 1))
