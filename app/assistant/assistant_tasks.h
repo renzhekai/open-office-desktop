@@ -109,6 +109,16 @@ struct PlannedEdit {
     AssistantCommand command;
 };
 
+struct WordWishPlan {
+    QList<PlannedEdit> edits;
+    QStringList notes;
+    QString styleId;
+};
+
+bool compoundWordWish(const QString& request);
+std::optional<WordWishPlan> planWordWish(const QString& request, const QString& text, const QJsonObject& outline,
+                                        bool truncated = false, const StylePack* choice = nullptr);
+
 bool slideDeckRequest(const QString& request);
 // 只允许生成追加幻灯片的步骤。风格由宿主确定，指标值须能在输入中找到。
 QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& style, const QString& source);

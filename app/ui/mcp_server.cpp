@@ -634,12 +634,8 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
     }
     if (name == QStringLiteral("test.press")) {
         const QString title = arguments.value(QStringLiteral("button")).toString();
-        QPushButton* target = nullptr;
-        for (QPushButton* button : ball->findChildren<QPushButton*>())
-            if (button->text() == title && button->isEnabled() && !button->isHidden()) target = button; // the newest
-        if (!target) return fail(QStringLiteral("no_button"), QStringLiteral("没有可以按的“%1”。").arg(title));
         const int since = m_said.size();
-        target->click();
+        if (!ball->clickCardAction(title)) return fail(QStringLiteral("no_button"), QStringLiteral("没有可以按的“%1”。").arg(title));
         waitForAssistant(since, timeoutMs, done);
         return;
     }
@@ -725,6 +721,10 @@ QJsonObject McpServer::assistantReport(int since) const
                 && button->isEnabled() && !button->isHidden() && !buttons.contains(button->text()))
                 buttons << button->text();
         }
+    if (AssistantBall* ball = m_window ? m_window->assistantBall() : nullptr) {
+        buttons.append(ball->overflowActionLabels());
+        buttons.removeDuplicates();
+    }
     QJsonObject report = stateReport();
     report.insert(QStringLiteral("said"), said);
     report.insert(QStringLiteral("buttons"), QJsonArray::fromStringList(buttons));

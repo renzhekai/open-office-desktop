@@ -472,6 +472,8 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
             && pack->bodyFont == QStringLiteral("FangSong");
         subheadingCss = QStringLiteral("color:%1;%2font-size:%3;font-weight:bold;margin-top:8pt;margin-bottom:4pt")
             .arg(colors->ink, officialLevels ? QStringLiteral("font-family:'KaiTi';") : headingFont, points(pack->subheadingSize));
+        headingCss += ";page-break-after:avoid;break-after:avoid";
+        subheadingCss += ";page-break-after:avoid;break-after:avoid";
         paragraphCss = body + QStringLiteral("margin-top:0pt;margin-bottom:%1").arg(points(pack->spaceAfter));
         if (pack->firstLineIndent) paragraphCss += QStringLiteral(";text-indent:2em");
         closingCss = body + QStringLiteral("margin-top:0pt;margin-bottom:0pt;text-align:right");
@@ -560,7 +562,8 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                 html += QStringLiteral("<h%1 style=\"%2\">%3</h%1>")
                             .arg(tag).arg(title ? titleCss : level <= 2 ? headingCss : subheadingCss, text);
             } else if (document) {
-                html += QStringLiteral("<h%1>%2</h%1>").arg(level).arg(text);
+                const QString keep = (level == 2 || level == 3) ? QStringLiteral(" style=\"page-break-after:avoid;break-after:avoid\"") : QString();
+                html += QStringLiteral("<h%1%2>%3</h%1>").arg(level).arg(keep, text);
             } else if (pack) {
                 html += QStringLiteral("<p><b style=\"color:%1\">%2</b></p>").arg(colors->ink, text);
             } else {

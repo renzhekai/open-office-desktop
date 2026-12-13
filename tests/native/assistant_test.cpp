@@ -137,6 +137,47 @@ private slots:
         for (const auto& cmd : invalid) QVERIFY2(!validateCommand(cmd).ok, qPrintable(cmd.name));
     }
 
+    void compoundWordWishPlansOnlyVerifiedTargets()
+    {
+        const QString request = "帮我把这篇文档弄好看点，加目录、页眉写‘年度报告’、加页码，再把表格做成三线表";
+        const QString text = "年度报告";
+        QJsonObject outline{{"blocks", QJsonArray{QJsonObject{{"id", "P1"}, {"text", text}}}}, {"tables", 1}};
+        QVERIFY(compoundWordWish(request));
+        const auto plan = planWordWish(request, text, outline);
+        QVERIFY(plan);
+        QStringList commands;
+        for (const auto& edit : plan->edits) {
+            QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.command.name));
+            commands << edit.command.name;
+        }
+        QCOMPARE(commands, (QStringList{"format.paragraphs", "document.headerFooter", "table.style", "document.insertToc"}));
+        QCOMPARE(plan->edits[0].command.arguments["paragraphs"].toString(), "1");
+        QCOMPARE(plan->edits[1].command.arguments["headerText"].toString(), text);
+        QVERIFY(plan->edits[1].command.arguments["pageNumbers"].toBool());
+        QCOMPARE(plan->edits[2].command.arguments["table"].toInt(), 1);
+        QCOMPARE(plan->edits[2].command.arguments["preset"].toString(), "threeLine");
+        QCOMPARE(plan->edits[3].command.arguments["position"].toString(), "start");
+
+        outline["tables"] = 0;
+        const auto empty = planWordWish(request, text, outline);
+        QVERIFY(empty);
+        QVERIFY(empty->notes.contains("当前文档无表格，已跳过三线表"));
+        QCOMPARE(empty->edits.size(), 3);
+        for (const auto& edit : empty->edits) QVERIFY(edit.command.name != "table.style");
+        outline["truncated"] = true;
+        const auto partial = planWordWish(request, text, outline);
+        QVERIFY(partial);
+        QVERIFY(partial->notes.contains("未能确认目标表格，已跳过三线表"));
+        QVERIFY(!partial->notes.join(' ').contains("无表格"));
+        for (const auto& edit : partial->edits) QVERIFY(edit.command.name != "table.style");
+        QVERIFY(!planWordWish(request, {}, outline));
+        for (const QString& other : QStringList{"帮我起草一份带目录和页码的年度报告", "怎么给文档加目录和页码？",
+                                                "目录和页码有什么区别？", "不要加目录和页码", "加目录"}) {
+            QVERIFY2(!compoundWordWish(other), qPrintable(other));
+            QVERIFY(!planWordWish(other, text, outline));
+        }
+    }
+
     void directWordLayout()
     {
         for (const auto& word : {"分成两栏", "双栏", "三栏", "横向 A4", "页边距 2 厘米", "加机密水印", "去掉水印",
@@ -1844,6 +1885,19 @@ private slots:
 
     // --- office tasks ---
 
+    void markdownHeadingsStayWithFollowingParagraph()
+    {
+        const QString source = "# 年度报告\n\n## 目录\n\n### 备注\n\n正文";
+        const auto style = documentStyle(*findStylePack("steady-blue"));
+        for (const auto& html : {markdownToHtml(source), markdownToHtml(source, MarkdownTarget::Document, &style)}) {
+            for (const auto& tag : QStringList{"h2", "h3"}) {
+                const auto opening = QRegularExpression("<" + tag + "\\b[^>]*>").match(html).captured();
+                const auto styles = opening.section('"', 1, 1).split(';');
+                QVERIFY2(styles.contains("break-after:avoid"), qPrintable(opening));
+            }
+        }
+    }
+
     void markdownBecomesDocumentFormatting()
     {
         const QString html = markdownToHtml(QStringLiteral(
@@ -1891,7 +1945,7 @@ private slots:
         QVERIFY(converted.startsWith(QStringLiteral("联系人如下：\n\n| 姓名 | 电话 |")));
         QVERIFY(converted.endsWith(QStringLiteral("## 备注\n- 甲 & 乙\n- 丙")));
         QVERIFY(!converted.contains(QLatin1Char('<')));
-        QVERIFY(markdownToHtml(converted).contains(QStringLiteral("<h2>备注</h2>")));
+        QVERIFY(markdownToHtml(converted).contains(QRegularExpression("<h2\\b[^>]*>备注</h2>")));
         // The columns the person named; the header the model left out is put back.
         QCOMPARE(requestedColumns(QStringLiteral("在文档最后加一个表格，两列：姓名、电话。张三 13800000001")),
                  (QStringList{QStringLiteral("姓名"), QStringLiteral("电话")}));

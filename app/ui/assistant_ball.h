@@ -102,6 +102,9 @@ public:
         QString id;
         QString title;
     };
+    void setWelcomeExamples(const QStringList& examples);
+    bool clickCardAction(const QString& title);
+    QStringList overflowActionLabels() const;
     void setQuickActions(const QString& context, const QList<QuickAction>& actions);
     QStringList quickActionIds() const;
     QString quickContext() const;

@@ -449,51 +449,57 @@ void fitWidth(QLabel* label, int limit)
     label->setMinimumWidth(qMin(widest + 6, qMin(235, limit)));
 }
 
-// 每个操作保留其完整的文字与内边距，按气泡实际宽度重排。
+// 主行最多两个操作，更多操作与主行共用同一组 QAction 和互斥状态。
 class CardButtons final : public QWidget {
 public:
     explicit CardButtons(QWidget* parent) : QWidget(parent)
     {
+        setObjectName("assistantActions");
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setObjectName(QStringLiteral("assistantActions"));
+        m_row = new QHBoxLayout(this);
+        m_row->setContentsMargins(0, 0, 0, 0);
+        m_row->setSpacing(6);
+        m_row->addStretch();
     }
 
-    void add(QPushButton* button)
+    void add(const AssistantBall::ReplyAction& item, int index)
     {
-        button->setParent(this);
-        m_buttons.append(button);
-        arrange();
-    }
-
-    QSize sizeHint() const override { return {kTextWidth, minimumHeight()}; }
-
-protected:
-    void resizeEvent(QResizeEvent*) override { arrange(); }
-    void changeEvent(QEvent* event) override
-    {
-        QWidget::changeEvent(event);
-        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) arrange();
+        auto* action = new QAction(item.title, this);
+        if (item.once) m_exclusive << action;
+        connect(action, &QAction::triggered, this, [this, item] {
+            if (item.once)
+                for (auto* other : m_exclusive) other->setEnabled(false);
+            if (item.run) item.run();
+        });
+        if (index < 2) {
+            QPushButton* button = item.once ? new QPushButton(item.title, this) : new CopyFeedbackButton(item.title, this);
+            button->setObjectName(index ? "assistantSecondary" : "assistantPrimary");
+            button->setCursor(Qt::PointingHandCursor);
+            connect(button, &QPushButton::clicked, action, &QAction::trigger);
+            connect(action, &QAction::changed, button, [button, action] { button->setEnabled(action->isEnabled()); });
+            m_row->insertWidget(index, button);
+            return;
+        }
+        if (!m_more) {
+            auto* more = new QPushButton("···", this);
+            more->setObjectName("assistantCardMore");
+            more->setToolTip("更多操作");
+            more->setAccessibleName(more->toolTip());
+            more->setCursor(Qt::PointingHandCursor);
+            m_more = new QMenu(more);
+            m_more->setObjectName("assistantCardMenu");
+            connect(more, &QPushButton::clicked, m_more, [more, menu = m_more] {
+                menu->popup(more->mapToGlobal(QPoint(0, more->height())));
+            });
+            m_row->insertWidget(2, more);
+        }
+        m_more->addAction(action);
     }
 
 private:
-    void arrange()
-    {
-        int x = 0, y = 0, row = 0;
-        for (auto* button : m_buttons) {
-            button->ensurePolished();
-            const auto size = button->sizeHint().expandedTo(QSize(button->fontMetrics().horizontalAdvance(button->text()) + 32, 30));
-            if (x && x + size.width() > width()) {
-                y += row + 7;
-                x = row = 0;
-            }
-            button->setGeometry(QRect(QPoint(x, y), size));
-            x += size.width() + 7;
-            row = qMax(row, size.height());
-        }
-        setFixedHeight(y + row);
-    }
-
-    QList<QPushButton*> m_buttons;
+    QHBoxLayout* m_row;
+    QMenu* m_more = nullptr;
+    QList<QAction*> m_exclusive;
 };
 
 class StatusMark final : public QWidget {
@@ -652,7 +658,8 @@ AssistantBall::AssistantBall(QWidget* anchor)
     welcome->setContentsMargins(16, 14, 16, 14);
     welcome->setSpacing(8);
     welcome->addWidget(label(QStringLiteral("有什么可以帮你？"), "assistantHeadline", m_welcome));
-    m_caption = label(QStringLiteral("正在检测模型…\n以 / 开头的指令随时可用。"), "assistantCaption", m_welcome);
+    m_caption = label(QStringLiteral("正在检测模型，可直接输入指令"), "assistantCaption", m_welcome);
+    m_caption->setWordWrap(false);
     welcome->addWidget(m_caption);
     m_messages->addWidget(m_welcome);
     m_scroll->setWidget(list);
@@ -686,7 +693,7 @@ AssistantBall::AssistantBall(QWidget* anchor)
     m_modelButton->setObjectName(QStringLiteral("assistantLink"));
     m_modelButton->setCursor(Qt::PointingHandCursor);
     m_modelButton->setToolTip(QStringLiteral("切换模型：本机模型、云端模型"));
-    m_modelButton->setMaximumWidth(180);
+    m_modelButton->setMaximumWidth(120);
     contextRow->addWidget(m_modelButton);
     connect(m_modelButton, &QPushButton::clicked, this, [this] {
         if (!m_working) showModelMenu();
@@ -1614,36 +1621,73 @@ void AssistantBall::addButtons(const QList<ReplyAction>& actions)
     auto* inner = lastBubbleLayout(&bubble);
     if (!inner || !bubble) return;
     auto* row = new CardButtons(bubble);
-    QList<QPointer<QPushButton>> exclusive;
-    QList<QPushButton*> created;
-    for (int i = 0; i < actions.size(); ++i) {
-        QPushButton* button = actions[i].once ? new QPushButton(actions[i].title, bubble)
-                                              : new CopyFeedbackButton(actions[i].title, bubble);
-        button->setObjectName(i == 0 ? QStringLiteral("assistantPrimary") : QStringLiteral("assistantSecondary"));
-        button->setCursor(Qt::PointingHandCursor);
-        if (actions[i].once) exclusive.append(button);
-        created.append(button);
-        row->add(button);
-    }
+    for (int i = 0; i < actions.size(); ++i) row->add(actions[i], i);
     inner->addWidget(row);
     followBottom();
-    for (int i = 0; i < actions.size(); ++i) {
-        const ReplyAction action = actions[i];
-        QPushButton* button = created[i];
-        connect(button, &QPushButton::clicked, this, [exclusive, action] {
-            if (action.once) {
-                for (const QPointer<QPushButton>& other : exclusive)
-                    if (other) other->setEnabled(false); // replace, insert, retry: one of them
+}
+
+bool AssistantBall::clickCardAction(const QString& title)
+{
+    // 与 test.press 一样优先匹配最新的可用操作，包括收起的菜单项。
+    const auto buttons = findChildren<QPushButton*>();
+    for (auto it = buttons.crbegin(); it != buttons.crend(); ++it) {
+        auto* button = *it;
+        if (!button->isEnabled() || button->isHidden()) continue;
+        if (button->objectName() == "assistantCardMore") {
+            auto* menu = button->findChild<QMenu*>("assistantCardMenu");
+            for (auto* action : menu->actions()) {
+                if (action->text() != title || !action->isEnabled()) continue;
+                menu->close();
+                action->trigger();
+                return true;
             }
-            if (action.run) action.run();
-        });
+        }
+        if (button->text() == title) {
+            button->click();
+            return true;
+        }
+    }
+    return false;
+}
+
+QStringList AssistantBall::overflowActionLabels() const
+{
+    QStringList labels;
+    for (auto* menu : findChildren<QMenu*>("assistantCardMenu"))
+        for (auto* action : menu->actions())
+            if (action->isEnabled()) labels << action->text();
+    return labels;
+}
+
+void AssistantBall::setWelcomeExamples(const QStringList& examples)
+{
+    auto buttons = m_welcome->findChildren<QPushButton*>("assistantExample");
+    for (int i = 0; i < 3; ++i) {
+        if (i >= buttons.size()) {
+            auto* button = new QPushButton(m_welcome);
+            button->setObjectName("assistantExample");
+            button->setCursor(Qt::PointingHandCursor);
+            button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            connect(button, &QPushButton::clicked, this, [this, button] {
+                if (m_working) return;
+                if (!m_draftId.isEmpty()) setDraftMode({}, {}, {});
+                submitText(button->accessibleName());
+            });
+            m_welcome->layout()->addWidget(button);
+            buttons << button;
+        }
+        auto* button = buttons[i];
+        const QString example = examples.value(i);
+        button->setAccessibleName(example);
+        button->setText(example);
+        button->setVisible(!example.isEmpty());
     }
 }
 
 void AssistantBall::setStatus(const QString& text, bool ready)
 {
-    m_caption->setText(text + QLatin1Char('\n') + (ready ? QStringLiteral("选中文字后可以一键润色、纠错、翻译；也可以直接用中文提问。")
-                                                         : QStringLiteral("请在模型设置中完成配置；以 / 开头的指令随时可用。")));
+    m_caption->setText(ready ? "直接说出想法，或点下方示例试试" : "模型未就绪，仍可使用排版指令");
+    m_caption->setToolTip(text);
     m_idlePlaceholder = ready ? QStringLiteral("问点什么，或输入 / 使用指令") : QStringLiteral("输入指令，如 /插入 你好");
     if (m_draftId.isEmpty()) m_input->setPlaceholderText(m_idlePlaceholder);
 }
@@ -1651,7 +1695,7 @@ void AssistantBall::setStatus(const QString& text, bool ready)
 void AssistantBall::setQuickActions(const QString& context, const QList<QuickAction>& actions)
 {
     m_quickContext = context;
-    m_quickActions = actions;
+    m_quickActions = actions.mid(0, 3);
     rebuildQuickActions();
 }
 
@@ -1688,10 +1732,9 @@ void AssistantBall::rebuildQuickActions()
         delete item;
     }
     fitContext();
-    // Chips flow into rows as wide as the bar.
-    const int available = kWidth - kBox - 30;
-    QHBoxLayout* row = nullptr;
-    int used = 0;
+    auto* row = new QHBoxLayout;
+    row->setSpacing(6);
+    m_actionRows->addLayout(row);
     for (const QuickAction& action : m_quickActions) {
         auto* chip = new QPushButton(action.title, m_actionBar);
         chip->setObjectName(QStringLiteral("assistantChip"));
@@ -1700,21 +1743,13 @@ void AssistantBall::rebuildQuickActions()
         chip->setEnabled(!m_working);
         const QString id = action.id;
         connect(chip, &QPushButton::clicked, this, [this, id] { triggerQuickAction(id); });
-        chip->ensurePolished(); // measured with the style sheet's font and padding
-        const int width = chip->sizeHint().width();
-        if (!row || used + width > available) {
-            row = new QHBoxLayout;
-            row->setSpacing(6);
-            row->addStretch(1); // chips go before it, so they stay left-aligned
-            m_actionRows->addLayout(row);
-            used = 0;
-        }
-        row->insertWidget(row->count() - 1, chip);
+        chip->setMaximumHeight(28);
+        row->addWidget(chip);
         // A new child of a shown bar stays hidden until a queued show, and layouts skip hidden widgets:
         // the bar would be measured without its chips and squash them once they appear.
         chip->show();
-        used += width + 6;
     }
+    row->addStretch();
     // Lay the new chips out first, so the bar's height covers every row.
     m_actionBar->layout()->invalidate();
     m_actionBar->layout()->activate();
@@ -1747,39 +1782,16 @@ void AssistantBall::setModelChoices(const QList<ModelChoice>& choices, const QSt
 {
     m_modelChoices = choices;
     const QString label = currentLabel.isEmpty() ? QStringLiteral("选择模型") : currentLabel;
-    m_modelButton->setText(fontMetrics().elidedText(label, Qt::ElideRight, 150) + QStringLiteral(" ▾"));
+    m_modelButton->setText(fontMetrics().elidedText(label, Qt::ElideRight, 88) + QStringLiteral(" ▾"));
     m_modelButton->setToolTip(QStringLiteral("现在用：%1%2。点这里切换模型").arg(label, where.isEmpty() ? QString() : QStringLiteral("（%1）").arg(where)));
     fitContext(); // the button's width changed: the line beside it too
 }
 
 void AssistantBall::fitContext()
 {
-    // The context shares its row with the model button and the two links: whatever is left.
-    const QString context = m_draftId.isEmpty()
-        ? m_quickContext
-        : QStringLiteral("起草「%1」：在下面写几句要点，按回车生成（Esc 取消）").arg(m_draftTitle);
-    int beside = 8;
-    for (QWidget* widget : {static_cast<QWidget*>(m_newConversation), static_cast<QWidget*>(m_history), static_cast<QWidget*>(m_modelButton)}) {
-        if (!widget || widget->isHidden()) continue;
-        widget->ensurePolished();
-        beside += qMin(widget->sizeHint().width(), widget->maximumWidth()) + 6;
-    }
-    // Too long for the row: more lines rather than a cut (only past three lines is "…").
-    const int width = qMax(kWidth - kBox - 40 - beside, 80);
-    const QFontMetrics metrics = m_actionContext->fontMetrics();
-    QStringList lines;
-    QString rest = context;
-    while (!rest.isEmpty()) {
-        if (lines.size() == 2 || metrics.horizontalAdvance(rest) <= width) {
-            lines << metrics.elidedText(rest, Qt::ElideRight, width);
-            break;
-        }
-        int cut = int(rest.size());
-        while (cut > 1 && metrics.horizontalAdvance(rest.left(cut)) > width) --cut;
-        lines << rest.left(cut);
-        rest = rest.mid(cut);
-    }
-    m_actionContext->setText(lines.join(QLatin1Char('\n')));
+    const QString context = m_draftId.isEmpty() ? m_quickContext : QString("起草 · %1").arg(m_draftTitle);
+    m_actionContext->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_actionContext->setText(m_actionContext->fontMetrics().elidedText(context.simplified(), Qt::ElideRight, 100));
     m_actionContext->setToolTip(context);
 }
 
@@ -1869,7 +1881,7 @@ QWidget* AssistantBall::showModelMenu()
     rows->addSpacing(4);
     rows->addWidget(rule);
     rows->addSpacing(2);
-    auto* manage = new QPushButton(QStringLiteral("管理模型…  下载本机模型、添加云端模型"), card);
+    auto* manage = new QPushButton(QStringLiteral("本地 AI 与模型管理…"), card);
     manage->setObjectName(QStringLiteral("modelManage"));
     manage->setCursor(Qt::PointingHandCursor);
     connect(manage, &QPushButton::clicked, this, [this, popup] {
@@ -2203,13 +2215,20 @@ void AssistantBall::applyStyle()
         QLabel#assistantQuote { font-size: 12px; color: %1; background: transparent; }
         QPushButton#assistantChip:disabled { background: %3; color: %2; }
         QWidget#assistantWelcome { background: transparent; border: none; }
-        QPushButton#assistantChip { background: %5; color: %1; border: none; border-radius: 15px; padding: 7px 10px; font-size: 12px; min-height: 16px; }
+        QPushButton#assistantChip { background: %5; color: %1; border: none; border-radius: 13px; padding: 5px 10px; font-size: 12px; min-height: 16px; }
         QPushButton#assistantChip:hover { background: %6; }
         QPushButton#assistantChip:pressed { background: %4; }
-        QPushButton#assistantChip:focus { border: 2px solid %7; padding: 5px 8px; }
+        QPushButton#assistantChip:focus { border: 1px solid %7; padding: 4px 9px; }
+        QPushButton#assistantExample { text-align: left; background: %5; color: %1; border: none; border-radius: 9px; padding: 9px 8px; font-size: 12px; }
+        QPushButton#assistantCardMore { background: %5; color: %1; border: none; border-radius: 12px; padding: 5px 9px; font-size: 14px; min-height: 18px; }
+        QPushButton#assistantExample:hover, QPushButton#assistantCardMore:hover { background: %6; }
+        QMenu#assistantCardMenu { background: %5; color: %1; padding: 5px; border: none; border-radius: 9px; }
+        QMenu#assistantCardMenu::item { padding: 7px 16px; border-radius: 6px; }
+        QMenu#assistantCardMenu::item:selected { background: %6; }
+        QMenu#assistantCardMenu::item:disabled { color: %2; }
         QPushButton#assistantCopy { background: transparent; color: %7; border: none; padding: 2px 2px; font-size: 12px; min-height: 0; }
         QPushButton#assistantPrimary { background: %7; color: #FFFFFF; border: none; border-radius: 14px; padding: 6px 14px; font-size: 12px; min-height: 16px; }
-        QPushButton#assistantSecondary { background: %5; color: %1; border: 1px solid %4; border-radius: 14px; padding: 6px 14px; font-size: 12px; min-height: 16px; }
+        QPushButton#assistantSecondary { background: %5; color: %1; border: none; border-radius: 14px; padding: 6px 14px; font-size: 12px; min-height: 16px; }
         QPushButton#assistantPrimary:disabled, QPushButton#assistantSecondary:disabled { background: %4; color: %2; }
         QPushButton#assistantPrimary:focus, QPushButton#assistantSecondary:focus { border: 2px solid %7; padding: 4px 12px; }
         QLineEdit#assistantInput { background: transparent; border: none; color: %1; font-size: 14px; selection-background-color: %7; }

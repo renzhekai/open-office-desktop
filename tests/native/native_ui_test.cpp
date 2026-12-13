@@ -534,7 +534,7 @@ private slots:
             return found;
         };
         panel->expand();
-        QTRY_VERIFY(panel->modelButtonText().contains(QStringLiteral("1.7B")));
+        QTRY_VERIFY(panel->modelButtonText().startsWith("Qwen3"));
         // The list: grouped, the model in use ticked, a way to manage models.
         QWidget* menu = panel->showModelMenu();
         QVERIFY(menu && menu->isVisible());
@@ -545,7 +545,8 @@ private slots:
         QVERIFY(menu->findChild<QFrame*>(QStringLiteral("modelCard")));
         QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("Qwen3 1.7B")) && line.endsWith(QStringLiteral(" ✓")); }));
         QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("fake-model")); }));
-        QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("管理模型")); }));
+        auto* manage = menu->findChild<QPushButton*>("modelManage");
+        QVERIFY(manage && manage->isVisible() && manage->text().contains("本地 AI") && manage->text().contains("模型管理"));
         QVERIFY(!lines.contains(QStringLiteral("Ollama 模型"))); // the Ollama option is off
         menu->close();
 
@@ -555,7 +556,7 @@ private slots:
         QVERIFY(!window.localAssistant()->cloud()); // nothing switched before the person agrees
         button(QStringLiteral("切换"))->click();
         QTRY_VERIFY(window.localAssistant()->cloud());
-        QTRY_VERIFY(panel->modelButtonText().contains(QStringLiteral("fake-model")));
+        QTRY_VERIFY(panel->modelButtonText().startsWith("fake"));
         QVERIFY(panel->lastMessageText().contains(QStringLiteral("云端")));
         // It answers from the service.
         QTRY_VERIFY(!panel->working());
@@ -1479,7 +1480,7 @@ private slots:
         QCOMPARE(kSpringSlide.precision, 0.35);
     }
 
-    void narrowCardsWrapAndFollowOnlyAtBottom()
+    void narrowCardsUseOverflowAndFollowOnlyAtBottom()
     {
         for (bool dark : {false, true}) {
             QWidget anchor;
@@ -1489,23 +1490,44 @@ private slots:
             ball.setDarkTheme(dark);
             ball.setDocked(true);
             ball.show();
+            QStringList invoked;
             QList<openoffice::AssistantBall::ReplyAction> actions;
-            for (auto title : QStringLiteral("插入文档 换个风格 重写 复制 再扩写").split(' ')) actions.append({title, {}});
+            for (const auto& title : QStringLiteral("插入文档 换个风格 重写 复制 再扩写").split(' '))
+                actions.append({title, [&, title] { invoked << title; }, title != "复制"});
             ball.showRichReply(QStringLiteral("排版"), QStringLiteral("中职专业学习与未来职业发展。").repeated(100), actions);
             auto* scroll = ball.findChild<QScrollArea*>(QStringLiteral("assistantScroll"));
             auto* bar = scroll->verticalScrollBar();
             auto* area = ball.findChild<QWidget*>(QStringLiteral("assistantActions"));
             QVERIFY(area);
-            QTRY_VERIFY(area->height() >= 60 && bar->maximum() > 0);
+            QTRY_VERIFY(area->isVisible() && bar->maximum() > 0);
             QTest::qWait(480);
             QTRY_COMPARE(bar->value(), bar->maximum());
             const auto buttons = area->findChildren<QPushButton*>();
-            QCOMPARE(buttons.size(), 5);
+            QCOMPARE(buttons.size(), 3);
+            QCOMPARE(buttons[0]->text(), "插入文档");
+            QCOMPARE(buttons[1]->text(), "换个风格");
+            QCOMPARE(buttons[2]->text(), "···");
             for (auto* button : buttons) {
-                QVERIFY(button->width() >= button->fontMetrics().horizontalAdvance(button->text()) + 28);
+                QVERIFY(button->isVisible());
+                QCOMPARE(button->geometry().center().y(), buttons.first()->geometry().center().y());
+                QVERIFY(button->width() >= button->fontMetrics().horizontalAdvance(button->text()) + (button == buttons[2] ? 18 : 28));
                 QVERIFY(area->rect().contains(button->geometry()));
                 QVERIFY(scroll->viewport()->rect().contains(QRect(button->mapTo(scroll->viewport(), QPoint()), button->size())));
             }
+            QCOMPARE(ball.overflowActionLabels(), (QStringList{"重写", "复制", "再扩写"}));
+            auto* menu = buttons[2]->findChild<QMenu*>("assistantCardMenu");
+            QVERIFY(menu);
+            buttons[2]->click();
+            QTRY_VERIFY(menu->isVisible());
+            const auto items = menu->actions();
+            QCOMPARE(items.size(), 3);
+            QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(items[1]).center());
+            QTRY_COMPARE(invoked, QStringList{"复制"});
+            QVERIFY(ball.clickCardAction("再扩写"));
+            QCOMPARE(invoked, (QStringList{"复制", "再扩写"}));
+            QVERIFY(!buttons[0]->isEnabled() && !buttons[1]->isEnabled());
+            QVERIFY(!ball.clickCardAction("重写"));
+            QCOMPARE(ball.overflowActionLabels(), QStringList{"复制"});
             ball.beginReply(QStringLiteral("按要求改写"));
             ball.endReply(QStringLiteral("改写后的段落。").repeated(120), true, {{QStringLiteral("替换原文"), {}}});
             QTest::qWait(520);
@@ -1663,7 +1685,9 @@ private slots:
         };
         panel->submitText("帮我把把关");
         QTRY_VERIFY(panel->lastMessageText().contains("固定错字 1 处"));
-        QVERIFY(button("全文深度审阅") && button("一键排版美化") && button("润色语言更通顺"));
+        QVERIFY(button("全文深度审阅"));
+        QVERIFY(panel->overflowActionLabels().contains("一键排版美化"));
+        QVERIFY(panel->overflowActionLabels().contains("润色语言更通顺"));
         QVERIFY(button("修正查出"));
         button("修正查出")->click();
         QTRY_COMPARE(engine.lastCommandName, "document.replaceText");
@@ -1787,6 +1811,44 @@ private slots:
         QTRY_VERIFY(panel->lastMessageText().contains("rows"));
         QCOMPARE(engine.editorCommandCalls, calls);
         QCOMPARE(engine.readCalls, 0);
+    }
+
+    void compoundWordWishShowsOnePlanBeforeEditing_data()
+    {
+        QTest::addColumn<int>("tables");
+        QTest::newRow("with-table") << 1;
+        QTest::newRow("without-table") << 0;
+    }
+
+    void compoundWordWishShowsOnePlanBeforeEditing()
+    {
+        QFETCH(int, tables);
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.documentText = "年度报告";
+        engine.outlineValue = {{"tables", tables}, {"blocks", QJsonArray{QJsonObject{{"id", "P1"}, {"text", engine.documentText}}}}};
+        openoffice::MainWindow window(&engine);
+        openFixture(window, engine, "text-table.docx");
+        auto* panel = window.assistantBall();
+        const auto before = panel->messageCount();
+        panel->submitText("帮我把这篇文档弄好看点，加目录、页眉写‘年度报告’、加页码，再把表格做成三线表");
+        QStringList expected{"format.paragraphs", "document.headerFooter"};
+        if (tables) expected << "table.style";
+        expected << "document.insertToc";
+        QTRY_COMPARE(panel->correctionCount(), expected.size());
+        QCOMPARE(panel->messageCount(), before + 2); // 一条用户消息和一张计划卡
+        QCOMPARE(panel->lastMessageText().contains("当前文档无表格，已跳过三线表"), tables == 0);
+        QCOMPARE(engine.editorCommandCalls, 0);
+        QVERIFY(panel->clickCardAction("全部改正"));
+        int calls = 0;
+        for (const auto& command : expected) {
+            ++calls;
+            QTRY_COMPARE(engine.editorCommandCalls, calls);
+            QCOMPARE(engine.lastCommandName, command);
+            engine.completeCommand(engine.lastCommandId, true, "已完成");
+        }
+        QTRY_VERIFY(!panel->working());
+        QCOMPARE(engine.editorCommandCalls, calls);
     }
 
     void wordLayoutConfirmationAndEngineArguments()
@@ -2255,7 +2317,7 @@ private slots:
         // Opening the ball finds the local AI, reads the selection and offers rework.
         panel->expand();
         QTRY_VERIFY(panel->quickActionIds().contains(QStringLiteral("polish")));
-        QVERIFY2(panel->quickContext().contains(QStringLiteral("大家要准时来开会")), qPrintable(panel->quickContext()));
+        QCOMPARE(panel->quickContext(), QString("已选 %1 字").arg(engine.selectionText.size()));
         panel->triggerQuickAction(QStringLiteral("polish"));
         QTRY_VERIFY(button(QStringLiteral("替换原文")) != nullptr);
         QCOMPARE(panel->lastMessageText(), QStringLiteral("请大家准时参加会议。")); // the intro line is gone
@@ -2447,7 +2509,7 @@ private slots:
 
         // It says what it can do here.
         panel->expand();
-        QTRY_COMPARE(panel->quickContext(), QStringLiteral("公式、排序筛选、图表、美化")); // whole, beside the model button
+        QTRY_COMPARE(panel->quickActionIds(), (QStringList{"sheetBeautify", "sheetSummary", "sheetChart"}));
         // A question: the sheet is read first and goes along; the model gets the sheet commands only.
         panel->submitText(QStringLiteral("合计怎么算的？"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("SUM")));
@@ -2516,7 +2578,7 @@ private slots:
         engine.complete(engine.lastId, openoffice::EngineOperation::Open, true, engine.lastPath, openoffice::DocumentKind::Presentation);
         QTRY_COMPARE(window.localAssistant()->documentKind(), QStringLiteral("presentation"));
         panel->expand(); // another document collapses the ball; opened again it offers what fits
-        QTRY_COMPARE(panel->quickContext(), QStringLiteral("加一页、改标题和正文"));
+        QTRY_COMPARE(panel->quickActionIds(), (QStringList{"slideDeckPrompt", "slideBeautify", "slideAddPrompt"}));
         panel->submitText(QStringLiteral("加一页项目进度：需求已完成、开发进行中"));
         QTRY_VERIFY(button(QStringLiteral("执行")) != nullptr);
         QVERIFY(panel->lastMessageText().contains(QStringLiteral("<b>项目进度</b>")) && panel->lastMessageText().contains(QStringLiteral("<li>开发进行中</li>")));
@@ -2545,6 +2607,79 @@ private slots:
         QTRY_COMPARE(window.localAssistant()->documentKind(), QStringLiteral("text"));
         panel->expand();
         QTRY_VERIFY(panel->quickActionIds().contains(QStringLiteral("proofread")));
+    }
+
+    void quickActionsAndWelcomeExamples_data()
+    {
+        using openoffice::DocumentKind;
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<DocumentKind>("kind");
+        QTest::addColumn<QString>("selection");
+        QTest::addColumn<QStringList>("chips");
+        QTest::addColumn<QStringList>("topics");
+        const QStringList word{"季度复盘报告", "正式公文", "三线表"};
+        QTest::newRow("word") << QString("text-table.docx") << DocumentKind::Text << QString()
+            << QStringList{"起草", "美化排版", "全文校对"} << word;
+        QTest::newRow("word-selection") << QString("text-table.docx") << DocumentKind::Text << QString("年度报告")
+            << QStringList{"润色", "纠错", "翻译"} << word;
+        QTest::newRow("excel") << QString("values-formula.xlsx") << DocumentKind::Spreadsheet << QString()
+            << QStringList{"美化表格", "一键汇总", "生成图表"} << QStringList{"预算执行表", "柱状图", "冻结首行"};
+        QTest::newRow("ppt") << QString("text-shape.pptx") << DocumentKind::Presentation << QString()
+            << QStringList{"生成演示", "美化风格", "加一页"} << QStringList{"产品发布汇报", "PPT", "路线图"};
+    }
+
+    void quickActionsAndWelcomeExamples()
+    {
+        using openoffice::DocumentKind;
+        QFETCH(QString, file);
+        QFETCH(DocumentKind, kind);
+        QFETCH(QString, selection);
+        QFETCH(QStringList, chips);
+        QFETCH(QStringList, topics);
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.selectionText = selection;
+        openoffice::MainWindow window(&engine);
+        window.show();
+        window.selectDocument(QStringLiteral(PROJECT_FIXTURES_DIR "/") + file);
+        action(window, "openDocumentAction")->trigger();
+        engine.complete(engine.lastId, openoffice::EngineOperation::Open, true, engine.lastPath, kind);
+        QTRY_VERIFY(window.documentOpened());
+        auto* panel = window.assistantBall();
+        panel->expand();
+        const auto visibleChips = [panel] {
+            QStringList result;
+            for (auto* chip : panel->findChildren<QPushButton*>("assistantChip"))
+                if (chip->isVisible()) result << chip->text();
+            return result;
+        };
+        QTRY_COMPARE(visibleChips(), chips);
+        QVERIFY(visibleChips().size() <= 3);
+        for (auto* button : panel->findChildren<QPushButton*>())
+            QVERIFY(!button->isVisible() || button->text() != "本地 AI");
+
+        // 只检查点击后提交的原文，不让示例调用模型或修改文档。
+        QVERIFY(QObject::disconnect(panel, &openoffice::AssistantBall::freeTextSubmitted, &window, nullptr));
+        QSignalSpy sent(panel, &openoffice::AssistantBall::freeTextSubmitted);
+        auto* welcome = panel->findChild<QWidget*>("assistantWelcome");
+        QVERIFY(welcome);
+        const auto examples = welcome->findChildren<QPushButton*>("assistantExample");
+        QCOMPARE(examples.size(), 3);
+        for (int i = 0; i < examples.size(); ++i) {
+            QTRY_VERIFY(welcome->isVisible() && !panel->working());
+            for (auto* example : examples) QVERIFY(example->isVisible() && example->isEnabled());
+            const auto prompt = examples[i]->text();
+            QVERIFY(prompt.contains(topics[i]));
+            examples[i]->click();
+            QCOMPARE(sent.size(), i + 1);
+            QCOMPARE(sent.last().first().toString(), prompt);
+            QVERIFY(!welcome->isVisible());
+            for (auto* example : examples) QVERIFY(!example->isVisible());
+            panel->clearConversation();
+        }
     }
 
     void quickActionBarFitsChipsThatArriveWhileOpen()
@@ -2589,6 +2724,7 @@ private slots:
                               selection);
         QTest::qWait(300); // the new chips are shown and styled on the next turns of the event loop
         QCOMPARE(squashed(), QString());
+        QCOMPARE(ball->quickActionIds(), (QStringList{"polish", "proofread", "shorten"}));
         ball->setQuickActions(QStringLiteral("处理整篇文档"), {{QStringLiteral("draft"), QStringLiteral("起草…")}});
         QTest::qWait(300);
         QCOMPARE(squashed(), QString());
@@ -2848,9 +2984,7 @@ private slots:
         const auto message = fake.chatRequests()[1].value(QStringLiteral("messages")).toArray().last().toObject().value(QStringLiteral("content")).toString();
         QVERIFY(message.contains(QStringLiteral("还差约")) && message.contains(QStringLiteral("班级：【】")));
         QVERIFY(!window.conversation().modelHistory.isEmpty());
-        bool expand = false;
-        for (auto* button : panel->findChildren<QPushButton*>()) if (button->text() == QStringLiteral("再扩写")) expand = true;
-        QVERIFY(expand);
+        QVERIFY(panel->overflowActionLabels().contains("再扩写"));
         QCOMPARE(engine.editorCommandCalls, 0);
     }
 

@@ -2746,6 +2746,36 @@ bool wordLayoutRequest(const QString& text)
 }
 
 // 只在目标和参数明确时直通。未识别的修饰语交给带工具的对话，避免丢掉部分要求。
+static QJsonObject pageSettings(QString& s)
+{
+    s.remove(phrase(R"(\s+)"));
+    QJsonObject a;
+    const auto paper = phrase("A4|A3|B5|Letter");
+    const auto size = paper.match(s).captured();
+    if (!size.isEmpty()) a["paperSize"] = size.size() == 2 ? size.toUpper() : QString("Letter");
+    if (s.contains("横向")) a["orientation"] = "landscape";
+    else if (s.contains("纵向")) a["orientation"] = "portrait";
+    const auto columns = phrase("([单一两二双三123])栏(?!符)");
+    const auto count = columns.match(s).captured(1);
+    if (!count.isEmpty()) a["columns"] = QString("单一1").contains(count) ? 1 : QString("三3").contains(count) ? 3 : 2;
+    const auto margin = phrase(R"((?:页边距)?(上下左右|左右上下|上下|左右|上|下|左|右)?(?:页?边距)?(?:设为|为|统一为|都是|各)?([0-9]+(?:\.[0-9]+)?)(?:厘米|cm))");
+    if (s.contains("边距")) {
+        for (auto it = margin.globalMatch(s); it.hasNext();) {
+            const auto part = it.next();
+            const auto sides = part.captured(1).isEmpty() ? QString("上下左右") : part.captured(1);
+            const double value = part.captured(2).toDouble();
+            if (sides.contains("上")) a["marginTopCm"] = value;
+            if (sides.contains("下")) a["marginBottomCm"] = value;
+            if (sides.contains("左")) a["marginLeftCm"] = value;
+            if (sides.contains("右")) a["marginRightCm"] = value;
+        }
+        s.remove(margin);
+    }
+    s.remove(paper).remove(columns).remove(phrase(
+        "纸张大小|纸张方向|页面方向|纸张|页面|文档|全文|整篇|分成|分为|改成|改为|设成|设为|设置为?|调整为|横向|纵向|[的把将给和并，,、]"));
+    return a;
+}
+
 std::optional<AssistantCommand> directWordLayoutCommand(const QString& text)
 {
     if (isQuestion(text) || text.contains(phrase("如何|怎么|不要|别改|示例|举例|解释"))) return {};
@@ -2760,7 +2790,7 @@ std::optional<AssistantCommand> directWordLayoutCommand(const QString& text)
         const int table = match.captured(1).isEmpty() ? 1 : ordinal(match.captured(1));
         return command("table.style", {{"table", table}, {"preset", presets.value(match.captured(2))}});
     }
-    match = phrase(R"(^(?:在)?(?:文档)?(开头|文首|光标处?)?(?:插入|添加|加上|生成)?(?:一个)?([一二两三四五六1-6])?级?(?:自动)?目录$)").match(s);
+    match = phrase(R"(^(?:在)?(?:文档)?(开头|文首|光标处?)?(?:插入|添加|加上?|生成)?(?:一?个)?([一二两三四五六1-6])?级?(?:自动)?目录$)").match(s);
     if (match.hasMatch()) {
         QJsonObject a{{"position", match.captured(1).startsWith("光标") ? "cursor" : "start"}};
         if (!match.captured(2).isEmpty()) a["levels"] = match.captured(2) == "两" ? 2 : ordinal(match.captured(2));
@@ -2788,7 +2818,7 @@ std::optional<AssistantCommand> directWordLayoutCommand(const QString& text)
     if (s.contains(phrase("页眉|页脚|页码|首页不同"))) {
         QJsonObject a;
         auto rest = s;
-        const auto field = phrase(R"re((页眉|页脚)\s*(?:设为|为|是|[:：])?\s*[‘“'"「]([^’”'"」]+)[’”'"」])re");
+        const auto field = phrase(R"re((页眉|页脚)\s*(?:写上?|设置为|设为|为|是|[:：])?\s*[‘“'"「]([^’”'"」]+)[’”'"」])re");
         for (auto it = field.globalMatch(s); it.hasNext();) {
             const auto part = it.next();
             a[part.captured(1) == "页眉" ? "headerText" : "footerText"] = part.captured(2);
@@ -2822,31 +2852,7 @@ std::optional<AssistantCommand> directWordLayoutCommand(const QString& text)
         } else a["listType"] = clear ? "none" : item == "项目符号" ? "bullet" : "numbered";
         return command("format.paragraphs", a);
     }
-    s.remove(phrase(R"(\s+)"));
-    QJsonObject a;
-    const auto paper = phrase("A4|A3|B5|Letter");
-    const auto size = paper.match(s).captured();
-    if (!size.isEmpty()) a["paperSize"] = size.size() == 2 ? size.toUpper() : QString("Letter");
-    if (s.contains("横向")) a["orientation"] = "landscape";
-    else if (s.contains("纵向")) a["orientation"] = "portrait";
-    const auto columns = phrase("([单一两二双三123])栏(?!符)");
-    const auto count = columns.match(s).captured(1);
-    if (!count.isEmpty()) a["columns"] = QString("单一1").contains(count) ? 1 : QString("三3").contains(count) ? 3 : 2;
-    const auto margin = phrase(R"((?:页边距)?(上下左右|左右上下|上下|左右|上|下|左|右)?(?:页?边距)?(?:设为|为|统一为|都是|各)?([0-9]+(?:\.[0-9]+)?)(?:厘米|cm))");
-    if (s.contains("边距")) {
-        for (auto it = margin.globalMatch(s); it.hasNext();) {
-            const auto part = it.next();
-            const auto sides = part.captured(1).isEmpty() ? QString("上下左右") : part.captured(1);
-            const double value = part.captured(2).toDouble();
-            if (sides.contains("上")) a["marginTopCm"] = value;
-            if (sides.contains("下")) a["marginBottomCm"] = value;
-            if (sides.contains("左")) a["marginLeftCm"] = value;
-            if (sides.contains("右")) a["marginRightCm"] = value;
-        }
-        s.remove(margin);
-    }
-    s.remove(paper).remove(columns).remove(phrase(
-        "纸张大小|纸张方向|页面方向|纸张|页面|文档|全文|整篇|分成|分为|改成|改为|设成|设为|设置为?|调整为|横向|纵向|[的把将给和并，,、]"));
+    const auto a = pageSettings(s);
     if (!a.isEmpty() && s.isEmpty()) return command("page.setup", a);
     return {};
 }
@@ -2937,10 +2943,23 @@ bool documentFormatTarget(const QString& request)
 
 const StylePack* namedStylePack(const QString& text)
 {
-    if (isQuestion(text)) return nullptr;
+    if (isQuestion(text) || text.contains(phrase("怎么|如何|不要|别改"))) return nullptr;
+    static const QList<QPair<QRegularExpression, QString>> names{
+        {phrase("正式公文|红头公文|公文风|像公文"), "official-classic"},
+        {phrase("学术论文|论文风|期刊风|三线表风|academic-paper"), "academic-paper"},
+        {phrase("商务报告|高管风|专业稳重|稳重蓝"), "steady-blue"},
+        {phrase("咨询风|极简灰蓝|白皮书风"), "slate-minimal"},
+        {phrase("科技风|科技青"), "tech-teal"},
+        {phrase("暖棕|信笺风"), "warm-letter"},
+        {phrase("活力橙|明快"), "vivid-orange"},
+        {phrase("财税松绿|财务风"), "finance-pine"}
+    };
+    for (const auto& [pattern, id] : names)
+        if (pattern.match(text).hasMatch()) return findStylePack(id);
     for (const auto& pack : builtinStylePacks()) {
         QString rest = text.trimmed();
         if (!rest.contains(pack.name) && !rest.contains(pack.id)) continue;
+        if (rest.contains(phrase("套用|风格|排版|美化|换成|改成|排得像"))) return &pack;
         rest.remove(pack.name).remove(pack.id);
         rest.remove(phrase("请|帮我|把|这篇|全文|文档|改成|改为|换成|使用|套用|应用|用|设置为|排版|风格包?|样式|[“”《》。，！\\s]"));
         if (rest.isEmpty()) return &pack;
@@ -3283,6 +3302,156 @@ QList<PlannedEdit> documentStylePlan(const QList<OutlineParagraph>& paragraphs, 
     add(bodies, QStringLiteral("正文"), {{"color", style.palette.text}, {"spaceBefore", 0},
         {"spaceAfter", pack.spaceAfter}, {"align", QStringLiteral("justify")}});
     return result;
+}
+
+namespace {
+struct WordIntents {
+    const StylePack* named = nullptr;
+    bool style = false;
+    bool check = false;
+    QJsonObject format, page, header;
+    QString table;
+    QList<AssistantCommand> inserts;
+};
+
+std::optional<WordIntents> wordIntents(QString s)
+{
+    if (isQuestion(s) || s.contains(phrase("怎么|如何|不要|别改|不用|示例|举例|解释|无需|不加|不想|不需要|删除|移除|去掉|取消"))
+        || unsupportedDocumentLayout(s) || s.trimmed().startsWith('/') || s.trimmed().startsWith(QChar(0xff0f))) return {};
+    const auto kind = classifyRequest(s, false);
+    if (kind == RequestKind::Write || kind == RequestKind::UsePrevious) return {};
+    WordIntents w;
+    // 先摘出用户指定的原文，页眉或水印里的“目录”“横向”等不参与意图识别。
+    const auto field = phrase(R"re((页眉|页脚|水印)\s*(?:(?:写上?|设置为|设为|改为|为|是|[:：])\s*)?(?:[‘“'"「]([^’”'"」]+)[’”'"」]|(?<=写|为|是|:|：)([^，、,。；;]+?)(?=并|再加|和(?:页|自动)|[，、,。；;]|$)))re");
+    for (auto it = field.globalMatch(s); it.hasNext();) {
+        const auto m = it.next();
+        const QString value = m.hasCaptured(2) ? m.captured(2) : m.captured(3).trimmed();
+        if (m.captured(1) == "水印") w.page["watermark"] = value;
+        else w.header[m.captured(1) == "页眉" ? "headerText" : "footerText"] = value;
+    }
+    s.remove(field);
+    const auto mark = phrase(R"re((?:加上?|添加|插入|设置)?(?:一?个)?\s*(?:[‘“'"「]([^’”'"」]+)[’”'"」]|(?:加上?|添加|插入|设置)(?:一?个)?([^，、,。；;]{1,40}?))\s*水印)re");
+    const auto watermark = mark.match(s);
+    if (watermark.hasMatch()) {
+        w.page["watermark"] = watermark.hasCaptured(1) ? watermark.captured(1) : watermark.captured(2).trimmed();
+        s.remove(mark);
+    }
+    if (s.contains("页码")) w.header["pageNumbers"] = true;
+    if (s.contains("首页不同")) w.header["differentFirstPage"] = true;
+    if (!w.header.isEmpty()) {
+        if (s.contains("居中")) w.header["alignment"] = "center";
+        else if (s.contains("左对齐")) w.header["alignment"] = "left";
+        else if (s.contains("右对齐")) w.header["alignment"] = "right";
+    }
+    QString pageText = s;
+    const auto settings = pageSettings(pageText);
+    for (auto it = settings.begin(); it != settings.end(); ++it) w.page[it.key()] = it.value();
+    w.table = phrase("三线表(?!风)|斑马纹|网格表|极简表").match(s).captured();
+    w.check = s.contains(phrase("校对|查(?:一?下)?错(?:别)?字|检查.{0,6}错(?:别)?字|纠错"));
+    w.named = namedStylePack(s);
+    w.style = w.named || s.contains(phrase("弄好看|美化|排版|排得像|排成|好看点|换个风格"));
+    w.format = explicitBodyFormat(s);
+    const auto insert = phrase(R"((?:文末|末尾|最后|光标处?|第\s*[一二三四五六七八九十0-9]+\s*段(?:之)?后)?(?:插入|添加|加上?)?(?:一?[个条])?(?:[一二两三四五六1-6]级)?(?:自动)?(?:目录|分页符|分节符|分栏符|水平分割线|分割线))");
+    for (auto it = insert.globalMatch(s); it.hasNext();) {
+        const auto match = it.next().captured();
+        if (const auto cmd = directWordLayoutCommand(match)) w.inserts << *cmd;
+    }
+    const auto count = int(w.style) + int(!w.format.isEmpty()) + int(!w.page.isEmpty()) + int(!w.header.isEmpty())
+        + int(!w.table.isEmpty()) + int(w.check) + w.inserts.size();
+    if (count < 2) return {};
+    return w;
+}
+} // namespace
+
+bool compoundWordWish(const QString& request)
+{
+    return wordIntents(request).has_value();
+}
+
+std::optional<WordWishPlan> planWordWish(const QString& request, const QString& text, const QJsonObject& outline,
+                                        bool truncated, const StylePack* choice)
+{
+    if (text.trimmed().isEmpty()) return {};
+    const auto parsed = wordIntents(request);
+    if (!parsed) return {};
+    const auto& w = *parsed;
+    WordWishPlan plan;
+    const auto add = [&](const AssistantCommand& command) {
+        const auto valid = validateCommand(command);
+        if (!valid.ok) {
+            plan.notes << "已跳过" + findCommand(command.name)->title + "，" + valid.message;
+            return;
+        }
+        plan.edits.append({findCommand(command.name)->title, {}, describeCommand(command), {}, command});
+    };
+    if (w.style) {
+        const auto* pack = choice ? choice : w.named ? w.named : findStylePack("steady-blue");
+        if (pack) {
+            const auto paragraphs = outlineParagraphs(outline["blocks"].toArray());
+            plan.edits = documentStylePlan(paragraphs, documentStyle(*pack));
+            if (plan.edits.isEmpty()) plan.notes << "未读到可排版的段落，已跳过美化";
+            else {
+                plan.styleId = pack->id;
+                plan.notes << "排版风格为“" + pack->name + "”";
+                if (outline["truncated"].toBool()) plan.notes << "仅调整大纲已读段落";
+            }
+        }
+    }
+    if (!w.format.isEmpty()) {
+        bool applied = false;
+        for (auto& edit : plan.edits) {
+            if (edit.place != "正文") continue;
+            for (auto it = w.format.begin(); it != w.format.end(); ++it) edit.command.arguments[it.key()] = it.value();
+            edit.after = describeCommand(edit.command);
+            applied = true;
+        }
+        if (!applied) {
+            auto args = w.format;
+            args["paragraphs"] = "all";
+            add({"format.paragraphs", args, CommandSource::User});
+        }
+    }
+    if (!w.page.isEmpty()) add({"page.setup", w.page, CommandSource::User});
+    if (!w.header.isEmpty()) add({"document.headerFooter", w.header, CommandSource::User});
+    if (!w.table.isEmpty()) {
+        const int tables = outline["tables"].toInt(-1);
+        const int specified = tableNumberIn(request);
+        const int cursor = outline["cursor"].toObject()["table"].toInt();
+        const int table = specified > 0 ? specified : qMax(1, cursor);
+        if (tables == 0 && !outline["truncated"].toBool()) plan.notes << "当前文档无表格，已跳过" + w.table;
+        else if (table > tables) plan.notes << "未能确认目标表格，已跳过" + w.table;
+        else if (auto cmd = directWordLayoutCommand(w.table)) {
+            const bool all = request.contains(phrase("全部表格|所有表格|每张表"));
+            for (int i = all ? 1 : table; i <= (all ? tables : table); ++i) {
+                cmd->arguments["table"] = i;
+                add(*cmd);
+            }
+        }
+    }
+    if (w.check) {
+        QMap<QString, int> counts;
+        QMap<QString, QString> fixes;
+        int total = 0;
+        for (const auto& hit : chineseGuard(text)) {
+            if (hit.fix.reason != "固定词误写") continue;
+            ++total;
+            ++counts[hit.fix.original];
+            fixes[hit.fix.original] = hit.fix.corrected;
+        }
+        plan.notes << (truncated ? QString("已读部分") : QString()) + QString("规则实查 %1 处固定错字").arg(total);
+        for (auto it = fixes.cbegin(); it != fixes.cend(); ++it) {
+            // 全文替换会同时命中受保护的同形词，无法核对全篇时也只提示。
+            if (truncated || text.count(it.key()) != counts[it.key()]) {
+                plan.notes << "请人工核对“" + it.key() + "”，已跳过全文替换";
+                continue;
+            }
+            add({"document.replaceText", {{"find", it.key()}, {"replace", it.value()}}, CommandSource::User});
+        }
+    }
+    // 插入可能改变段落编号，目录最后生成，以免影响按原大纲定位的操作。
+    for (const auto& command : w.inserts) if (command.name != "document.insertToc") add(command);
+    for (const auto& command : w.inserts) if (command.name == "document.insertToc") add(command);
+    return plan;
 }
 
 QList<PlannedEdit> defaultDocumentStyle(const QList<OutlineParagraph>& paragraphs)

@@ -234,6 +234,8 @@ const QList<StylePack>& builtinStylePacks()
 
 const StylePack* findStylePack(const QString& id)
 {
+    // 许愿使用的名称与既有风格档案共享同一份配置和权重。
+    if (id == "academic-paper") return findStylePack("academic-three-line");
     for (const StylePack& pack : builtinStylePacks())
         if (pack.id == id) return &pack;
     return nullptr;
