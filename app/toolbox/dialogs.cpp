@@ -66,12 +66,12 @@ void report(QWidget* parent,bool dark,const Report& r){
  d.exec();
 }
 }
-QString templateCenter(QWidget* parent,bool dark){
+QString templateCenter(QWidget* parent,bool dark,const QString& outputRoot){
  Dialog d(parent,dark,"免费模板中心");
  auto* v=new QVBoxLayout(&d);v->setContentsMargins(26,22,26,26);v->setSpacing(16);
  auto* h=new QHBoxLayout;v->addLayout(h);h->addWidget(label("免费模板中心","title"));h->addStretch();
  auto* grid=new QGridLayout;grid->setSpacing(12);v->addLayout(grid);v->addStretch();
- auto dir=QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)+"/Open Office";
+ auto dir=(outputRoot.isEmpty()?QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation):outputRoot)+"/Open Office";
  v->addWidget(label("点击模板创建可编辑文档　·　保存位置  "+QDir::toNativeSeparators(dir)));
  QString result;QList<QPushButton*> cards,filters;
  const QStringList desc={"成果  /  差距  /  行动","红色标题  /  通知正文","观点  /  依据  /  建议","摘要  /  研究方法  /  三线表","剩余额度  /  执行率","营收  /  成本  /  净利润","任务量  /  完成率","数量  ×  单价  /  汇总","fluent-light","mckinsey-exec","dark-keynote"};

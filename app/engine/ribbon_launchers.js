@@ -164,6 +164,7 @@
         }
         let action = null;
         if (e.key === 'F1') action='shortcuts';
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyA') action='toggleAssistant';
         if (e.altKey && !e.ctrlKey && e.code === 'KeyT') { e.preventDefault();e.stopImmediatePropagation();byId('toolbox')?.click();return; }
         if (e.ctrlKey && e.shiftKey && e.code === 'KeyE') action='long';
         if (action) { e.preventDefault(); e.stopImmediatePropagation();window.AscDesktopEditor.execCommand('openoffice:toolbox',JSON.stringify({action})); }
@@ -185,7 +186,6 @@
         bar.querySelector('.box-panels').append(panel);
         ribbon.$tabs = ribbon.$tabs.add(tab);
         ribbon.$panels = ribbon.$panels.add(panel);
-        ribbon.on('tab:active', active => bar.classList.toggle('oo-toolbox-active', active === 'toolbox'));
         const groups = [
             ['PDF 工具','#d85a50',[
                 ['convert','PDF 转 Office','M5 4h13l-3-3m3 3-3 3M19 20H6l3 3m-3-3 3-3M4 9v6h2a3 3 0 0 0 0-6H4m8 0v6m4 0V9h5m-5 3h4'],
@@ -244,9 +244,12 @@
             .oo-tools .group button.btn { flex-direction:row; justify-content:flex-start;
                 padding:2px 8px; gap:5px; height:25px; font-size:12px; }
             .oo-tools .group button svg { width:18px; height:18px; flex-shrink:0; }
-            .box-panels:has(>.oo-tools.active)~.panel.static,
-#toolbar .toolbar.oo-toolbox-active .panel.static { display:none!important; }
-            .oo-tools.active { max-width:calc(100vw - 120px); overflow-x:auto; overflow-y:hidden; }
+            #toolbar .toolbar.oo-toolbox-active .panel.static { display:none!important; }
+            #toolbar .toolbar .panel.oo-tools.active {
+                display:flex!important; flex-wrap:nowrap; max-width:calc(100vw - 32px);
+                overflow-x:auto; overflow-y:hidden; align-items:center;
+            }
+            #toolbar .oo-tools.active > * { flex-shrink:0; }
             .oo-tools::-webkit-scrollbar { height:4px; }
             .oo-tools::-webkit-scrollbar-thumb { background:#8995a8; }
         `;
@@ -339,6 +342,7 @@
 
     // 原生纵向布局同时管理工具栏、编辑区和状态栏，不能只改工具栏的 CSS 高度。
     function refresh() {
+        bar.classList.toggle('oo-toolbox-active', !!bar.querySelector('.oo-tools.active'));
         decorate();
         launchers();
         const layout = viewport.viewport?.vlayout;

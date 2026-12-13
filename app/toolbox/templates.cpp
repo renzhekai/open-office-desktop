@@ -26,6 +26,9 @@ void save(const Parts& parts,QString dest,const QStringList& images={}){
  zip.close();require(zip.status()==QZipWriter::NoError&&publishFile(path,dest,false),"无法写入或已存在 "+dest);
 }
 void word(Parts& parts,int id){
+ // 中文空白母版声明了 webSettings 关系，部分发行版未附对应部件。
+ if(!parts.contains("word/webSettings.xml") && parts.value("word/_rels/document.xml.rels").contains("webSettings.xml"))
+     parts["word/webSettings.xml"]=R"(<w:webSettings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>)";
  const QStringList sections={"核心成果|目标与差距|关键复盘|下季度行动","主送单位|通知事项|工作要求|发文单位及日期","核心观点|背景与证据|方案评估|决策建议","摘要与关键词|研究问题|方法与结果|讨论与参考文献"};
  auto accent=QStringList{"215AC0","AA292D","09766C","253955"}[id];
  auto para=[&](QString text,int size,QString color,bool bold,bool center=false){

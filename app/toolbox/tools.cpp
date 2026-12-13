@@ -4,6 +4,7 @@
 #include "assistant/publish_file.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QLibrary>
 #include <QMutex>
@@ -191,7 +192,12 @@ QStringList run(const Job& j,Progress progress){
  }
  QTemporaryDir temp;
  if((j.action=="pages"||j.action=="long")&&f.suffix().toLower()!="pdf"){
- require(temp.isValid(),temp.errorString());progress("正在转换为 PDF");src=temp.filePath("source.pdf");convert(j,f.filePath(),src,progress);
+ require(temp.isValid(),temp.errorString());
+ // 编辑器持有原件时，转换器可能无法识别 OOXML 包并按纯文本读取。
+ // 在独立路径转换已保存的副本，保留扩展名供转换器识别。
+ const auto snapshot=temp.filePath("input."+f.suffix());
+ require(QFile::copy(f.filePath(),snapshot),"无法读取已保存的文档副本");
+ progress("正在转换为 PDF");src=temp.filePath("source.pdf");convert(j,snapshot,src,progress);
  }
  return pdf(j,src,prefix,progress);
 }

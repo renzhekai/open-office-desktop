@@ -1800,6 +1800,10 @@ void MainWindow::applyWritingFeel()
 // The selection stays in the document: the assistant opens with the actions for it.
 void MainWindow::openToolbox(QString action)
 {
+    if (action == "toggleAssistant") {
+        m_assistantAction->trigger();
+        return;
+    }
     if (action == "shortcuts") {
         QDialog dialog(this);dialog.setObjectName("shortcutHelpDialog");dialog.setWindowTitle("快捷键速查表");dialog.resize(640,600);
         auto* layout = new QVBoxLayout(&dialog);auto* text = new QTextBrowser(&dialog);
@@ -1812,7 +1816,8 @@ void MainWindow::openToolbox(QString action)
     }
     if (documentBusy()) return;
     if (action == "templates") {
-        const auto path = tools::templateCenter(this, m_darkTheme);
+        const auto path = tools::templateCenter(this, m_darkTheme,
+            m_mcpTest ? QFileInfo(m_endpoint).absolutePath() : QString());
         if (!path.isEmpty()) {
             selectDocument(path);
             if (selectedDocumentPath() == path) openSelectedDocument();
@@ -2761,6 +2766,16 @@ void MainWindow::askLocalAi(const QString& text)
                         const int number = tableNumberIn(text);
                         offerDefaultStyle(outline.value, number ? number : inTable ? cursor.value("table").toInt() : 0,
                                           !number && !inTable);
+                        return;
+                    }
+                    // 全文表格操作不能缩小为光标所在的单张表。
+                    static const QRegularExpression allTables("(?:所有|全部|每一?)(?:张|个)?表格|每一?张表");
+                    if (outline.ok && tables > 1 && m_localAi->cloud() && !writing && !isQuestion(text)
+                        && text.contains(allTables) && tableRequest(text, inTable)) {
+                        whenLocalAiReady([this, text, documentText, selection] {
+                            if (!m_localAi->ask(text, assistantContext(documentText, selection))) showLocalAiCard();
+                            updateAssistantWorking();
+                        });
                         return;
                     }
                     // Naming a column ("总分有没有算错") points at its table too.

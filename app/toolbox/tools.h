@@ -20,5 +20,5 @@ QStringList templates();
 void createTemplate(int,const QString& root,const QString& path);
 void slidesFromImages(const QString&,const QStringList&,const QString&);
 void showTools(QWidget*,QString action,QString current,bool dark);
-QString templateCenter(QWidget*,bool dark);
+QString templateCenter(QWidget*,bool dark,const QString& outputRoot);
 }
