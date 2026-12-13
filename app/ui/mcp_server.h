@@ -27,7 +27,7 @@ struct ConversationMessage;
 // Only on this computer: it listens on 127.0.0.1, every request must carry the
 // bearer token written next to the profile, and requests from web pages (an
 // Origin or Host that is not this computer) are refused. Off unless the program
-// is started with --mcp-port.
+// is started with --mcp-port or the user enables local connections.
 //
 // With test tools (--mcp-test) it also drives the assistant ball the way a
 // person does (open a document, type to the assistant, press a reply button, a
@@ -39,11 +39,12 @@ class McpServer final : public QObject {
 public:
     McpServer(MainWindow* window, bool testTools, QObject* parent = nullptr);
 
+    ~McpServer() override;
     bool listen(quint16 port, QString* error); // 0: any free port
     quint16 port() const;
     QString token() const { return m_token; }
     // {url, token, testTools, pid} for clients; written new each start.
-    bool writeEndpoint(const QString& path, QString* error) const;
+    bool writeEndpoint(const QString& path, QString* error);
 
     // One JSON-RPC message. Requests get exactly one reply; notifications none.
     void handleMessage(const QJsonObject& message, const std::function<void(const QJsonObject&)>& reply);
@@ -70,7 +71,7 @@ private:
     QPointer<MainWindow> m_window;
     bool m_testTools = false;
     QTcpServer* m_server = nullptr;
-    QString m_token;
+    QString m_token, m_endpoint;
     QHash<QTcpSocket*, Client> m_clients;
     QList<QJsonObject> m_said; // every bubble the assistant ball recorded, in order
 };

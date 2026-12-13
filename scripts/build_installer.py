@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from gold_runtime import gold_files
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "build" / "full-source-run-phase3-ux"  # --source overrides
+SOURCE = ROOT / "build" / "full-source-run-phase4-cli"  # --source overrides
 MANIFESTS = ROOT / "build" / "installer-manifests"
 CRT = Path(r"D:\Microsoft Visual Studio\18\Community\VC\Redist\MSVC\14.51.36231\x64\Microsoft.VC145.CRT")
 CRT_FILES = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
@@ -44,6 +44,7 @@ DIST = ROOT / "dist"
 EVIDENCE = ROOT / "evidence" / "installer"
 CHECK = ROOT / "build" / "installer-check"
 APP_ID = "{ABE6780B-54BF-4D7B-B666-31FA29478AAA}"
+CHECK_ID = "{1B556D2B-E56A-44A2-9658-DC1A1B5BEED4}"
 CHECK_NAME = None  # folder name under build/installer-check; the setup name unless retesting
 UNINSTALL_KEY = rf"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}_is1"
 
@@ -202,27 +203,40 @@ def verify_installed(app):
             "links": links[:20], "files_ok": not mismatches and not links and extra == expected_extra}
 
 
+def user_path():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            return winreg.QueryValueEx(key, "Path")
+    except FileNotFoundError:
+        return None
+
+
 def test_installer(setup, report, cn_space=False):
     name = CHECK_NAME or setup.stem
-    target = ROOT / "build/assistant-live/phase1-pack" / name / "测试 安装" if cn_space else CHECK / name
+    live = ROOT / "build/assistant-live" / ("phase4-cli" if report.get("cli") else "phase1-pack")
+    target = live / name / "测试 安装" if cn_space else CHECK / name
     if target.exists():
         sys.exit(f"{target} exists; refusing to reuse a test folder")
-    if registry(UNINSTALL_KEY) is not None:
+    previous = registry(UNINSTALL_KEY)
+    isolated = previous is not None and "cli" in report and report["cli"] and report.get("isolated_test_supported")
+    test_key = UNINSTALL_KEY.replace(APP_ID, CHECK_ID) if isolated else UNINSTALL_KEY
+    if registry(test_key) is not None:
         sys.exit("Open Office is already registered as installed for this user; not testing over it")
     target.mkdir(parents=True)
     app = target / ("Open Office" if cn_space else "app")
     log = target / "setup.log"
     started = time.time()
+    original_path = user_path()
     install = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOICONS",
-                              "/TASKS=", f"/DIR={app}", f"/LOG={log}"], timeout=1800)
+                              *(["/OfficeInstallCheck=1"] if isolated else []), "/TASKS=", f"/DIR={app}", f"/LOG={log}"], timeout=1800)
     installed_after = round(time.time() - started)
-    entry = registry(UNINSTALL_KEY)
+    entry = registry(test_key)
     deadline = time.time() + 60
     while entry is None and time.time() < deadline and install.returncode == 0:
         time.sleep(1)
-        entry = registry(UNINSTALL_KEY)
+        entry = registry(test_key)
     test = {"folder": str(target), "install_exit_code": install.returncode, "ok": False,
-            "install_seconds": installed_after,
+            "install_seconds": installed_after, "test_key": test_key, "user_path_unchanged": user_path() == original_path,
             "uninstall_entry_seen_after_seconds": round(time.time() - started) if entry else None,
             "uninstall_entry_after_install": entry}
     report["install_test"] = test
@@ -244,13 +258,15 @@ def test_installer(setup, report, cn_space=False):
         removal = subprocess.run([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
                                   f"/LOG={target / 'uninstall.log'}"], timeout=600)
         deadline = time.time() + 300
-        while time.time() < deadline and (registry(UNINSTALL_KEY) is not None or app.exists()):
+        while time.time() < deadline and (registry(test_key) is not None or app.exists()):
             time.sleep(1)
         remaining = sorted(p.relative_to(app).as_posix() for p in app.rglob("*") if p.is_file())
-        test["uninstall"] = {"exit_code": removal.returncode, "entry_removed": registry(UNINSTALL_KEY) is None,
+        test["uninstall"] = {"exit_code": removal.returncode, "entry_removed": registry(test_key) is None,
                              "folder_removed": not app.exists(), "remaining_files": len(remaining),
                              "remaining_outside_profile": [p for p in remaining if not p.startswith("openoffice-profile/")][:20]}
-    test["ok"] = (install.returncode == 0 and test["launch"]["ok"] and (not cn_space or test["software_launch"]["ok"])
+    test["uninstall"]["user_path_restored"] = user_path() == original_path
+    test["prior_install_unchanged"] = previous == registry(UNINSTALL_KEY)
+    test["ok"] = (test["prior_install_unchanged"] and test["user_path_unchanged"] and test["uninstall"]["user_path_restored"] and install.returncode == 0 and test["launch"]["ok"] and (not cn_space or test["software_launch"]["ok"])
                   and removal.returncode == 0 and test["uninstall"]["entry_removed"] and test["uninstall"]["folder_removed"])
 
 
@@ -265,6 +281,7 @@ def retest(setup, cn_space):
     name = f"{setup.stem}-retest-{number}"
     report = {"kind": "open-office-installer-retest", "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "setup": str(setup), "setup_sha256": built["setup_sha256"], "build_record": str(build_report)}
+    report.update(cli=built.get("cli"), isolated_test_supported=built.get("isolated_test_supported", False))
     global CHECK_NAME
     CHECK_NAME = name
     test_installer(setup, report, cn_space)
@@ -294,6 +311,10 @@ def main():
     marker = json.loads((SOURCE / "openoffice-host-candidate.json").read_text(encoding="utf-8"))
     if sha256(SOURCE / "OpenOffice.exe") != marker["host"]["sha256"]:
         sys.exit("the source runtime host is not the recorded one")
+    cli = SOURCE / "openoffice-cli.exe"
+    if cli.exists() or "cli" in marker or SOURCE.name == "full-source-run-phase4-cli":
+        if not cli.is_file() or sha256(cli) != marker.get("cli", {}).get("sha256"):
+            sys.exit("CLI differs from candidate marker")
     plugin = SOURCE / "openoffice_native_engine.dll"
     plugin_record = marker.get("native_engine")
     plugin_signature = None
@@ -348,7 +369,7 @@ def main():
         sys.exit(f"ISCC failed with {compile_result.returncode}; see {log_path}")
 
     report = {
-        "kind": "open-office-installer",
+        "kind": "open-office-installer", "isolated_test_supported": True,
         "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "setup": str(setup), "setup_bytes": setup.stat().st_size, "setup_sha256": sha256(setup),
         "setup_signed": False,
@@ -356,7 +377,7 @@ def main():
         "compiler": {"path": str(ISCC), "version": file_version(ISCC), "signature": compiler_signature},
         "source_runtime": str(SOURCE),
         "source_host_candidate_marker_sha256": sha256(SOURCE / "openoffice-host-candidate.json"),
-        "host_sha256": marker["host"]["sha256"],
+        "host_sha256": marker["host"]["sha256"], "cli": marker.get("cli"),
         "native_engine": plugin_record, "native_engine_signature": plugin_signature,
         **stats,
         "crt_dir": str(CRT), "crt_files": crt, "crt_destinations": ["{app}", "{app}\\converter"],

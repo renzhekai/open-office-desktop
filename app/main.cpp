@@ -142,14 +142,13 @@ int main(int argc, char* argv[])
 #ifdef OPEN_OFFICE_WITH_ONLYOFFICE
     window.setAssistantJournalPath(QDir(profileRoot).filePath(QStringLiteral("assistant-commands.jsonl")));
     window.setConversationFolder(QDir(profileRoot).filePath(QStringLiteral("conversations")));
-    if (parser.isSet(QStringLiteral("mcp-port"))) {
-        auto* mcp = new openoffice::McpServer(&window, parser.isSet(QStringLiteral("mcp-test")), &window);
-        QString error;
-        const QString endpoint = QDir(profileRoot).filePath(QStringLiteral("mcp-endpoint.json"));
-        if (!mcp->listen(static_cast<quint16>(parser.value(QStringLiteral("mcp-port")).toUInt()), &error)
-            || !mcp->writeEndpoint(endpoint, &error))
-            qWarning().noquote() << "MCP server not started:" << error;
+    int port = -1;
+    if (parser.isSet("mcp-port")) {
+        bool ok;
+        port = parser.value("mcp-port").toInt(&ok);
+        if (!ok || port < 0 || port > 65535) return 2;
     }
+    window.configureMcp(profileRoot, port, parser.isSet("mcp-test"));
 #endif
     if (parser.isSet(QStringLiteral("select")))
         window.selectDocument(parser.value(QStringLiteral("select")));

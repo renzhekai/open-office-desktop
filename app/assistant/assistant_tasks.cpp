@@ -1,4 +1,5 @@
 #include "assistant_tasks.h"
+#include "chinese_guard.h"
 
 #include "document_style.h"
 
@@ -3008,6 +3009,29 @@ QString tableTexts(const TableGrid& grid)
             lines << line;
         }
     return lines.join(QLatin1Char('\n'));
+}
+
+QList<PlannedEdit> guardTable(QList<PlannedEdit> plan, const QList<Correction>& model, const TableGrid& grid, int table)
+{
+    plan = withTypoFixes(plan, model, grid, table);
+    QSet<QPair<int,int>> edited;
+    for (auto& edit : plan) {
+        auto& args = edit.command.arguments;
+        if (edit.command.name != "table.setCell") continue;
+        edited.insert({args["row"].toInt(), args["column"].toInt()});
+        edit.after = cleanChinese(edit.after, true);
+        args["text"] = edit.after;
+    }
+    for (int r = 1; r <= grid.size(); ++r)
+        for (int c = 1; c <= grid[r-1].size(); ++c) {
+            if (edited.contains({r,c})) continue;
+            const QString before = grid[r-1][c-1].text;
+            const QString after = cleanChinese(before, true);
+            if (after != before)
+                plan.append({tablePlace(r,c,r,c), before, after, "错字或标点",
+                    {"table.setCell", {{"table",table},{"row",r},{"column",c},{"text",after}}, CommandSource::Assistant}});
+        }
+    return plan;
 }
 
 QList<PlannedEdit> withTypoFixes(const QList<PlannedEdit>& plan, const QList<Correction>& corrections, const TableGrid& grid, int table)

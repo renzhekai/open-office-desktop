@@ -97,7 +97,8 @@ QString describeCommand(const AssistantCommand& command);
 
 // The catalog as tool descriptions (name, title, description, inputSchema),
 // the shape an MCP tools/list response uses. Not an MCP server by itself.
-QJsonArray commandCatalogJson();
+QJsonArray commandCatalogJson(bool external = false);
+const CommandSpec* externalCommand(const QString& name);
 
 // Parses the panel's slash syntax, e.g. "/插入 你好" or "/undo". Returns
 // nullopt for text that is not a slash command; *error is set when the text

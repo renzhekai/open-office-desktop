@@ -7,6 +7,7 @@
 //   set OPEN_OFFICE_MODEL_DIR=D:\open office\dependencies\local-models\download
 //   local_ai_smoke proofread document.txt
 #include "assistant/assistant_tasks.h"
+#include "assistant/chinese_guard.h"
 #include "assistant/local_assistant.h"
 #include "assistant/markdown_html.h"
 
@@ -57,18 +58,22 @@ int main(int argc, char* argv[])
         out << "finished after " << clock.elapsed() << " ms, ok " << ok << " error " << error << "\n";
         out << "speed " << assistant.lastSpeed() << " tokens/s\n--- raw answer ---\n" << answer << "\n--- program view ---\n";
         if (spec->output == TaskOutput::Corrections) {
-            for (const Correction& fix : parseCorrections(answer, text))
+            for (const Correction& fix : mergedCorrections(text, parseCorrections(answer, text)))
                 out << fix.original << " -> " << fix.corrected << " (" << fix.reason << ")\n";
         } else if (spec->output == TaskOutput::Rewrite) {
             out << cleanRewrite(answer) << "\n";
             const QString preset = spec->id == QStringLiteral("rework") ? presetForInstruction(input.detail) : spec->id;
             out << "unchanged " << rewriteUnchanged(text, cleanRewrite(answer), preset) << " (preset " << preset << ")\n";
         } else {
-            out << markdownToHtml(answer) << "\n";
+            out << markdownToHtml(cleanChinese(answer)) << "\n";
         }
         out.flush();
         QTimer::singleShot(0, &app, &QCoreApplication::quit);
     });
+    ChatOptions tuning;
+    tuneTask(tuning,spec->output,AiBackend::Builtin,assistant.model());
+    out << "task override think=" << tuning.think << " temperature=" << tuning.temperature
+        << " repeat_penalty=" << tuning.repeatPenalty << "\n";
     if (!assistant.runTask(*spec, input)) return 1;
     QTimer::singleShot(300000, &app, [&] {
         out << "no answer within 5 minutes\n";

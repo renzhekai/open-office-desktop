@@ -24,6 +24,7 @@ struct ChatOptions {
     QJsonObject format;    // a JSON schema for structured output; empty: free text
     int contextLength = 0; // Ollama num_ctx; the built-in engine sets its context when it starts
     double temperature = 0.3;
+    double repeatPenalty = 0; // 0 省略，使用引擎默认值
 };
 
 // What the assistant needs from an engine: one streamed chat turn at a time.

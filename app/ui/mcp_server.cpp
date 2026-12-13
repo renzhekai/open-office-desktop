@@ -21,6 +21,8 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QLockFile>
+#include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -135,8 +137,9 @@ McpServer::McpServer(MainWindow* window, bool testTools, QObject* parent)
     for (char& byte : random) byte = static_cast<char>(QRandomGenerator::system()->bounded(256));
     m_token = QString::fromLatin1(random.toHex());
     m_server = new QTcpServer(this);
+    m_server->setProxy(QNetworkProxy::NoProxy);
     connect(m_server, &QTcpServer::newConnection, this, &McpServer::accept);
-    if (window && window->assistantBall()) {
+    if (testTools && window && window->assistantBall()) {
         connect(window->assistantBall(), &AssistantBall::messageRecorded, this, [this](const ConversationMessage& message) {
             m_said.append({{QStringLiteral("role"), message.role}, {QStringLiteral("title"), message.title},
                            {QStringLiteral("text"), message.text}, {QStringLiteral("ok"), message.ok}});
@@ -160,8 +163,27 @@ quint16 McpServer::port() const
     return m_server->serverPort();
 }
 
-bool McpServer::writeEndpoint(const QString& path, QString* error) const
+McpServer::~McpServer()
 {
+    m_server->close();
+    if (m_endpoint.isEmpty()) return;
+    QLockFile lock(m_endpoint+".lock");
+    if (!lock.tryLock(1000)) return;
+    QFile file(m_endpoint);
+    if (!file.open(QIODevice::ReadOnly)) return;
+    const auto saved = QJsonDocument::fromJson(file.read(65536)).object();
+    file.close();
+    if (saved["pid"].toInteger() == QCoreApplication::applicationPid() && saved["token"].toString() == m_token)
+        file.remove();
+}
+
+bool McpServer::writeEndpoint(const QString& path, QString* error)
+{
+    QLockFile lock(path+".lock");
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !lock.tryLock(1000)) {
+        if (error) *error = "无法写入本机连接配置";
+        return false;
+    }
     const QJsonObject endpoint{{QStringLiteral("url"), QStringLiteral("http://127.0.0.1:%1/mcp").arg(port())},
                                {QStringLiteral("token"), m_token},
                                {QStringLiteral("testTools"), m_testTools},
@@ -173,7 +195,7 @@ bool McpServer::writeEndpoint(const QString& path, QString* error) const
         return false;
     }
     file.write(QJsonDocument(endpoint).toJson(QJsonDocument::Indented));
-    if (file.commit()) return true;
+    if (file.commit()) { m_endpoint = path; return true; }
     if (error) *error = file.errorString();
     return false;
 }
@@ -271,8 +293,8 @@ void McpServer::readClient(QTcpSocket* socket)
         return;
     }
     const QPointer<QTcpSocket> client(socket);
-    handleMessage(message, [this, client](const QJsonObject& reply) {
-        if (client) respond(client, 200, QJsonDocument(reply).toJson(QJsonDocument::Compact));
+    handleMessage(message, [self = QPointer<McpServer>(this), client](const QJsonObject& reply) {
+        if (self && client) self->respond(client, 200, QJsonDocument(reply).toJson(QJsonDocument::Compact));
     });
 }
 
@@ -317,7 +339,7 @@ void McpServer::handleMessage(const QJsonObject& message, const std::function<vo
 
 QJsonArray McpServer::tools() const
 {
-    QJsonArray list = commandCatalogJson();
+    QJsonArray list = commandCatalogJson(true);
     if (!m_testTools) return list;
     const QJsonObject timeout = timeoutProperty();
     list.append(testTool(QStringLiteral("test.state"), QStringLiteral("测试用：当前文档、助手是否在忙、本地 AI 状态、快捷操作、最后一条消息。"), {}));
@@ -387,7 +409,7 @@ void McpServer::callTool(const QString& name, const QJsonObject& arguments, cons
         else done(toolResult(failureJson(QStringLiteral("unknown_tool"), QStringLiteral("没有这个工具。")), true));
         return;
     }
-    if (!findCommand(name)) {
+    if (!externalCommand(name)) {
         done(toolResult(failureJson(QStringLiteral("unknown_tool"), QStringLiteral("没有这个工具：") + name), true));
         return;
     }

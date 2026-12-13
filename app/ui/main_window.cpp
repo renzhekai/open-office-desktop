@@ -1,4 +1,9 @@
 #include "main_window.h"
+#include "assistant/chinese_guard.h"
+#include "assistant/publish_file.h"
+#include "ui/mcp_server.h"
+#include <QCheckBox>
+#include <QSignalBlocker>
 
 #include "assistant/local_assistant.h"
 
@@ -1091,7 +1096,7 @@ void MainWindow::buildInterface()
         if (m_whenReady) {
             const std::function<void()> action = std::move(m_whenReady);
             m_whenReady = {};
-            if (state == LocalAiState::Ready) {
+            if (state == LocalAiState::Ready || m_allowRules) {
                 action();
                 return;
             }
@@ -1495,7 +1500,9 @@ void MainWindow::answerExportDestination(const QString& suggestedPath, const QSt
 {
     // The editor waits for this answer (导出为 PDF, or its own 下载为).
     QString destination;
-    if (m_documentOpened && m_exportDestinationChooser) {
+    if (m_pdfTemp) {
+        if (format.compare("pdf", Qt::CaseInsensitive)==0) destination = m_pdfTemp->filePath("export.pdf");
+    } else if (m_documentOpened && m_exportDestinationChooser) {
         destination = m_exportDestinationChooser(suggestedPath, format);
     } else if (m_documentOpened) {
         QString start = QDir::fromNativeSeparators(suggestedPath);
@@ -1521,6 +1528,21 @@ void MainWindow::handleExportFinished(const EngineResult& result, const QString&
 {
     logEditorRequest({{QStringLiteral("event"), QStringLiteral("export.finished")}, {QStringLiteral("ok"), result.ok},
                       {QStringLiteral("code"), result.code}, {QStringLiteral("path"), path}});
+    if (m_pdfTemp) {
+        auto temp = std::move(m_pdfTemp);
+        const auto file = temp->filePath("export.pdf");
+        QFile pdf(file);
+        bool written = result.ok && sameFile(path,file) && pdf.open(QIODevice::ReadOnly)
+            && pdf.read(5) == "%PDF-" && pdf.seek(qMax<qint64>(0,pdf.size()-1024)) && pdf.readAll().contains("%%EOF");
+        pdf.close();
+        written = written && publishFile(file,m_pdfTarget,m_pdfOverwrite);
+        auto done = std::move(m_pdfDone);
+        m_pdfDone = {};
+        showFeedback(written ? "已导出 "+m_pdfTarget : "PDF 导出失败", !written);
+        if (done) done({written, written ? "exported" : "export_failed", written ? "已导出 PDF" : "PDF 导出失败",
+                        {{"path",m_pdfTarget}}});
+        return;
+    }
     showFeedback(result.ok ? QStringLiteral("已导出：%1").arg(QDir::toNativeSeparators(path))
                            : QStringLiteral("导出失败：%1").arg(result.message), !result.ok);
 }
@@ -1740,7 +1762,8 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
         finishNow(valid);
         return;
     }
-    const CommandSpec* spec = findCommand(command.name);
+    const CommandSpec* spec = command.source == CommandSource::External ? externalCommand(command.name) : findCommand(command.name);
+    if (m_pdfTemp) return finishNow({false,"busy","正在导出 PDF",{}});
     if (spec->needsDocument && !m_documentOpened) {
         finishNow({false, QStringLiteral("no_document"), QStringLiteral("请先打开或新建文档。"), {}});
         return;
@@ -1776,6 +1799,51 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
         m_assistantDone = std::move(done);
         m_assistantQuiet = quiet;
         m_assistantBall->setWorking(true);
+        return;
+    }
+    if (command.name == "document.open" || command.name == "document.close" || command.name == "document.exportPdf") {
+        if (!m_engine || documentBusy()) return finishNow({false,"busy","文档正忙",{}});
+        const auto flag = [&](const QString& key) {
+            const auto v = command.arguments.value(key);
+            return v.toBool() || v.toString()=="true";
+        };
+        const QString path = command.arguments.value("path").toString();
+        if (command.name != "document.close" && !QFileInfo(path).isAbsolute())
+            return finishNow({false,"invalid_path","请使用完整路径",{}});
+        if (command.name == "document.exportPdf") {
+            if (QFileInfo(path).suffix().compare("pdf",Qt::CaseInsensitive)!=0 || sameFile(path,m_openedPath))
+                return finishNow({false,"invalid_path","请选择另一个 PDF 文件",{}});
+            if (QFileInfo::exists(path) && !flag("overwrite"))
+                return finishNow({false,"exists","目标已存在",{}});
+            m_pdfTarget = path;
+            m_pdfOverwrite = flag("overwrite");
+            m_pdfTemp = std::make_unique<QTemporaryDir>();
+            m_pdfDone = done;
+            if (!m_pdfTemp->isValid() || !m_engine->supportsEditorAction(EditorAction::ExportPdf)
+                || !m_engine->triggerEditorAction(EditorAction::ExportPdf)) {
+                m_pdfTemp.reset();
+                m_pdfDone = {};
+                finishNow({false,"export_failed","无法启动导出",{}});
+            }
+            return;
+        }
+        const bool discard = flag("discardChanges");
+        if (!discard && m_documentOpened && (m_documentModified || m_engine->documentModified()))
+            return finishNow({false,"unsaved_changes","当前文档有未保存的修改，请先保存。",{}});
+        if (command.name == "document.close") {
+            startHostCommand(command, EngineOperation::Close, [this, discard] {
+                m_returningHome = true;
+                handleRequestAccepted(m_engine->requestClose(beginRequest(EngineOperation::Close),discard));
+            }, std::move(done), quiet);
+            return;
+        }
+        if (classifyDocument(path)==DocumentKind::Unknown || !m_engine->capabilities().open)
+            return finishNow({false,"cannot_open","无法打开该文件",{}});
+        if (m_documentOpened && sameFile(path,m_openedPath)) return finishNow({true,"opened","已打开",{}});
+        selectDocument(path);
+        startHostCommand(command, EngineOperation::Open, [this, path, discard] {
+            if (attachEditorView()) handleRequestAccepted(m_engine->requestOpen(beginRequest(EngineOperation::Open),path,discard));
+        }, std::move(done), quiet);
         return;
     }
     if (command.name == QStringLiteral("assistant.listCommands")) {
@@ -1974,7 +2042,7 @@ QString MainWindow::assistantContext(const QString& documentText, const QString&
     return context;
 }
 
-void MainWindow::whenLocalAiReady(std::function<void()> action)
+void MainWindow::whenLocalAiReady(std::function<void()> action, bool allowRules)
 {
     switch (m_localAi->state()) {
     case LocalAiState::Ready:
@@ -1982,6 +2050,7 @@ void MainWindow::whenLocalAiReady(std::function<void()> action)
         return;
     case LocalAiState::Unknown:
     case LocalAiState::Checking:
+        m_allowRules = allowRules;
         m_whenReady = std::move(action); // done as soon as detection finishes
         if (m_localAi->state() == LocalAiState::Unknown) m_localAi->refresh();
         return;
@@ -1989,7 +2058,8 @@ void MainWindow::whenLocalAiReady(std::function<void()> action)
         m_assistantBall->showCard(QStringLiteral("请稍等"), QStringLiteral("本地 AI 还在处理上一个请求。"), {}, false);
         return;
     default:
-        showLocalAiCard();
+        if (allowRules) action();
+        else showLocalAiCard();
     }
 }
 
@@ -2057,6 +2127,12 @@ void MainWindow::askLocalAi(const QString& text)
     {
         readForAssistant(QStringLiteral("document.getText"), [this, text](const CommandOutcome& document) {
             const QString documentText = document.ok ? document.value.value(QStringLiteral("text")).toString() : QString();
+            if (!documentText.trimmed().isEmpty() && (text=="全文校对" || text=="校对全文" || text=="帮我校对全文")) {
+                whenLocalAiReady([this,documentText] {
+                    startTask(*findTask("proofread"), {documentText,{},currentDocumentName()});
+                },true);
+                return;
+            }
             readForAssistant(QStringLiteral("selection.getText"), [this, text, documentText](const CommandOutcome& read) {
                 const QString selection = read.ok ? read.value.value(QStringLiteral("text")).toString() : QString();
                 // A request about a table is planned on the table itself (it needs the
@@ -2092,7 +2168,7 @@ void MainWindow::askLocalAi(const QString& text)
                             updateAssistantWorking();
                             return;
                         }
-                        whenLocalAiReady([this, text, table] { planTableChanges(text, table); });
+                        whenLocalAiReady([this, text, table] { planTableChanges(text, table); }, checkRequest(text));
                         return;
                     }
                     // A format request the program can read itself ("把标题加粗居中", "文中所有“截止日期”
@@ -2246,7 +2322,7 @@ void MainWindow::runQuickAction(const QString& id)
         m_assistantBall->setDraftMode(spec->id, spec->title, spec->placeholder);
         return;
     }
-    whenLocalAiReady([this, spec] {
+    const auto beginTask = [this, spec] {
         if (spec->scope == TaskScope::Selection) {
             // Read the selection now: it may have changed since the bar was set.
             readForAssistant(QStringLiteral("selection.getText"), [this, spec](const CommandOutcome& outcome) {
@@ -2273,7 +2349,8 @@ void MainWindow::runQuickAction(const QString& id)
             m_assistantBall->addRequest(spec->title);
             startTask(*spec, {text, QString(), currentDocumentName()});
         });
-    });
+    };
+    whenLocalAiReady(beginTask, spec->output == TaskOutput::Corrections);
 }
 
 QString MainWindow::documentKey() const
@@ -2419,7 +2496,12 @@ void MainWindow::startTask(const TaskSpec& spec, const TaskInput& input)
 {
     m_lastTaskId = spec.id;
     m_lastTaskInput = input;
-    if (!m_localAi->runTask(spec, input)) showLocalAiCard();
+    if (!m_localAi->runTask(spec, input)) {
+        if (spec.output == TaskOutput::Corrections || (spec.output == TaskOutput::TablePlan && checkRequest(input.detail))) {
+            m_assistantBall->beginReply(spec.title);
+            finishTask(spec.id, {}, false, {});
+        } else showLocalAiCard();
+    }
     updateAssistantWorking();
 }
 
@@ -2453,12 +2535,9 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
         }
         return;
     }
-    if (!ok && id == QStringLiteral("tableProofread")) {
-        m_assistantBall->endReply(QString(), true); // the plan stands without the typo check
-        showTablePlan(m_pendingPlan);
-        return;
-    }
-    if (!ok) {
+    const bool rulesOnly = !ok && (spec->output == TaskOutput::Corrections
+        || (spec->output == TaskOutput::TablePlan && checkRequest(m_planRequest)));
+    if (!ok && !rulesOnly) {
         m_assistantBall->endReply(error, false, {Action{QStringLiteral("重试"), retry}});
         return;
     }
@@ -2490,7 +2569,7 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
         return;
     }
     if (spec->output == TaskOutput::Rewrite) {
-        const QString result = cleanRewrite(text);
+        const QString result = cleanChinese(cleanRewrite(text));
         if (result.isEmpty()) {
             m_assistantBall->endReply(QStringLiteral("模型没有给出结果。"), false, {Action{QStringLiteral("重试"), retry}});
             return;
@@ -2535,7 +2614,7 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
         return;
     }
     if (spec->output == TaskOutput::Markdown) {
-        const QString result = stripThinking(text).trimmed();
+        const QString result = cleanChinese(stripThinking(text).trimmed());
         if (result.isEmpty()) {
             m_assistantBall->endReply(QStringLiteral("模型没有给出结果。"), false, {Action{QStringLiteral("重试"), retry}});
             return;
@@ -2579,7 +2658,7 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
         return;
     }
     // Corrections: only fixes that can really be found in the document are offered.
-    m_assistantBall->endReply(QString(), true); // the "thinking" bubble gives way to the list
+    m_assistantBall->endReply(rulesOnly ? QStringLiteral("本次使用本机规则检查。") : QString(), true);
     if (spec->output == TaskOutput::TablePlan) {
         // A table plan: checked against the table as it was read, then offered change by change.
         // What the program can do itself, it does: the arithmetic (held to, and completed
@@ -2613,11 +2692,12 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
         showTablePlan(plan);
         return;
     }
+    const auto model = parseCorrections(ok ? text : QString(), m_lastTaskInput.text);
     if (id == QStringLiteral("tableProofread")) {
-        showTablePlan(withTypoFixes(m_pendingPlan, parseCorrections(text, m_lastTaskInput.text), m_planGrid, m_planTable));
+        showTablePlan(guardTable(m_pendingPlan, model, m_planGrid, m_planTable));
         return;
     }
-    const QList<Correction> corrections = parseCorrections(text, m_lastTaskInput.text);
+    const QList<Correction> corrections = mergedCorrections(m_lastTaskInput.text, model);
     m_edits.clear();
     m_editsTitle = spec->title;
     for (const Correction& correction : corrections)
@@ -2626,7 +2706,7 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
                         CommandSource::Assistant});
     m_correctionState = QList<int>(m_edits.size(), 0);
     if (m_edits.isEmpty()) {
-        m_assistantBall->showCard(spec->title, QStringLiteral("没有发现明显的错别字、标点错误或语病。"), {}, true);
+        m_assistantBall->showCard(spec->title, rulesOnly ? QStringLiteral("本机规则未发现明显错字或标点问题。") : QStringLiteral("没有发现明显的错别字、标点错误或语病。"), {}, true);
         return;
     }
     QList<AssistantBall::CorrectionItem> items;
@@ -2861,11 +2941,45 @@ void MainWindow::applyRemainingCorrections(int fixed)
              : QStringLiteral("已改好 ") + QString::number(fixed) + QStringLiteral(" 处，每处都可以用撤销恢复。")));
 }
 
+void MainWindow::configureMcp(const QString& profile, int port, bool test)
+{
+    m_endpoint = QDir(profile).filePath("mcp-endpoint.json");
+    m_mcpPort = port;
+    m_mcpTest = test && port >= 0;
+    setMcpEnabled(port >= 0 || aiSettings().value("external/localCliMcpEnabled",false).toBool());
+}
+
+bool MainWindow::setMcpEnabled(bool enabled)
+{
+    if (!enabled && m_mcpPort < 0) {
+        delete m_mcp;
+        m_mcp = nullptr;
+    } else if (!m_mcp && !m_endpoint.isEmpty()) {
+        auto* server = new McpServer(this,m_mcpTest,this);
+        QString error;
+        if (!server->listen(quint16(qMax(0,m_mcpPort)),&error) || !server->writeEndpoint(m_endpoint,&error)) {
+            delete server;
+            showFeedback("无法开启本机连接 "+error,true);
+            return false;
+        }
+        m_mcp = server;
+    }
+    return true;
+}
+
 AiSettingsDialog* MainWindow::openAiSettings()
 {
     if (!m_aiSettings) {
         m_aiSettings = new AiSettingsDialog(m_localAi, this);
         m_aiSettings->setAttribute(Qt::WA_DeleteOnClose);
+        connect(m_aiSettings, &AiSettingsDialog::localConnectionChanged, this, [this](bool enabled) {
+            if (setMcpEnabled(enabled)) aiSettings().setValue("external/localCliMcpEnabled", enabled);
+            else {
+                auto* box = m_aiSettings->findChild<QCheckBox*>("settingsLocalCli");
+                const QSignalBlocker blocker(box);
+                box->setChecked(false);
+            }
+        });
         connect(m_aiSettings, &AiSettingsDialog::relocateRequested, this, &MainWindow::relocateApplication);
         connect(m_aiSettings, &AiSettingsDialog::reducedMotionChanged, m_assistantBall, &AssistantBall::refreshMotion);
         connect(m_aiSettings, &AiSettingsDialog::reducedMotionChanged, this, &MainWindow::applyWritingFeel);

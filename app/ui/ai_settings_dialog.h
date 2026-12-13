@@ -43,6 +43,7 @@ public:
     int currentPage() const;
 
 signals:
+    void localConnectionChanged(bool enabled);
     void relocateRequested(); // 迁移到其他位置…: the main window closes and moves the program
     void reducedMotionChanged(bool reduced);
     void darkRequested(bool dark); // the 深色外观 switch

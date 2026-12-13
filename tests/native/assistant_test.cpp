@@ -1,4 +1,5 @@
 #include "assistant/conversation_store.h"
+#include "assistant/chinese_guard.h"
 #include "assistant/document_style.h"
 #include "assistant/style_profile.h"
 #include "assistant/assistant_commands.h"
@@ -32,6 +33,45 @@ class AssistantTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void guardAndSampling()
+    {
+        const QString wrong = "请再接再励,一如继往支持按装。";
+        QElapsedTimer timer;
+        timer.start();
+        QCOMPARE(chineseGuard(wrong).size(),4);
+        qInfo() << "guard cold ns" << timer.nsecsElapsed();
+        timer.restart();
+        for (int i=0;i<1000;++i) chineseGuard(wrong);
+        qInfo() << "guard mean ns" << timer.nsecsElapsed()/1000;
+        QCOMPARE(cleanChinese(wrong),"请再接再厉，一如既往支持安装。");
+        QCOMPARE(mergedCorrections(wrong, {{"再接再励","再接再厉",""},{"支持按装","支持安装",""},{"再励","再厉",""}}).size(),4);
+        for (QString word : QString("按装 再接再励 一如继往 迫不急待 办公用平 报消 部暑 因该 以经 园满 确任 完膳 准却 磨擦 安徘 进行的了 设配 支特 宣专").split(' '))
+            QVERIFY2(cleanChinese(word)!=word,qPrintable(word));
+        QCOMPARE(chineseGuard("提交了了材料和新的的文件").size(),2);
+        for (auto s : {"张三、李四和王小明。姓名：李园满","AB-按装-3 Qwen3-4B-Q4_K_M",
+            "https://example.com/再接再励?a=中,文  按装@example.cn","请核对截止日期、截至今日的进度。做得好。",
+            "明确任务，以经济发展为目标。因该公司未完成建设配套工作，按装订顺序调整。",
+            "为了了解任务目的的变化，听了说明。不了了之。","程序代码 `按装`"})
+            QVERIFY2(chineseGuard(QString::fromUtf8(s)).isEmpty(),s);
+        ChatOptions opts;
+        tuneTask(opts,TaskOutput::Corrections,AiBackend::Builtin,"qwen3-4b");
+        QCOMPARE(opts.think,"false");
+        QCOMPARE(opts.temperature,0.0);
+        QVERIFY(!EngineClient::requestBody({},opts)["chat_template_kwargs"].toObject()["enable_thinking"].toBool(true));
+        opts = {};
+        tuneTask(opts,TaskOutput::Corrections,AiBackend::Builtin,"qwen3-1.7b");
+        QVERIFY(opts.think.isEmpty());
+        tuneTask(opts,TaskOutput::Markdown,AiBackend::Builtin,"qwen3-1.7b");
+        QCOMPARE(opts.temperature,0.20);
+        QCOMPARE(EngineClient::requestBody({},opts)["repeat_penalty"].toDouble(),1.06);
+        tuneTask(opts,TaskOutput::Rewrite,AiBackend::Builtin,"qwen3-4b");
+        QCOMPARE(opts.temperature,0.25);
+        tuneTask(opts,TaskOutput::Choice,AiBackend::Builtin,"qwen3-1.7b");
+        QCOMPARE(opts.think,"false");
+        const auto cloud = EngineClient::cloudRequestBody("qwen",{},opts);
+        QVERIFY(!cloud.contains("repeat_penalty") && !cloud.contains("chat_template_kwargs"));
+    }
+
     void slideDeckPlanning()
     {
         QVERIFY(slideDeckRequest(QStringLiteral("帮我做一份季度复盘PPT")));

@@ -2773,6 +2773,38 @@ private slots:
                        server.token().toLatin1()).second.value(QStringLiteral("result")).toObject();
     }
 
+    void localCliLifecycle()
+    {
+        openoffice::aiSettings().remove("external/localCliMcpEnabled");
+        QTemporaryDir dir;
+        const auto file = dir.filePath("mcp-endpoint.json");
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        window.configureMcp(dir.path());
+        auto* box = window.openAiSettings()->findChild<QCheckBox*>("settingsLocalCli");
+        QVERIFY(box && !box->isChecked() && !QFileInfo::exists(file));
+        box->click();
+        QVERIFY(QFileInfo::exists(file) && openoffice::aiSettings().value("external/localCliMcpEnabled").toBool());
+        box->click();
+        QVERIFY(!QFileInfo::exists(file));
+        openoffice::McpServer other(&window,false);
+        QString error;
+        QVERIFY(other.listen(0,&error));
+        box->click();
+        QVERIFY(other.writeEndpoint(file,&error));
+        box->click();
+        QVERIFY(QFileInfo::exists(file));
+        openFixture(window,engine,"text-table.docx");
+        engine.changeModified(true);
+        for (QString tool : {"document.close","document.open"}) {
+            QJsonObject args;
+            if (tool=="document.open") args["path"]=window.openedDocumentPath();
+            const auto result=mcpCall(other,1,tool,args);
+            QCOMPARE(result["structuredContent"].toObject()["code"].toString(),"unsaved_changes");
+            QVERIFY(window.documentOpened());
+        }
+    }
+
     void mcpServerServesTheCommandsOnlyToThisComputer()
     {
         ControlledEngine engine;
@@ -2806,6 +2838,7 @@ private slots:
             names << tool.toObject().value(QStringLiteral("name")).toString();
         QVERIFY(names.contains(QStringLiteral("table.setCell")) && names.contains(QStringLiteral("format.cells"))
                 && names.contains(QStringLiteral("document.outline")));
+        QVERIFY(names.contains("document.open") && names.contains("document.close") && names.contains("document.exportPdf"));
         QVERIFY(!names.contains(QStringLiteral("test.ask"))); // test tools only when asked for
 
         // A host command, then an editor command the editor answers a moment later.

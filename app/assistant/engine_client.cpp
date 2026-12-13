@@ -218,6 +218,7 @@ QJsonObject EngineClient::requestBody(const QJsonArray& messages, const ChatOpti
                     QJsonObject{{QStringLiteral("type"), QStringLiteral("json_schema")},
                                 {QStringLiteral("json_schema"), QJsonObject{{QStringLiteral("name"), QStringLiteral("answer")},
                                                                             {QStringLiteral("schema"), options.format}}}});
+    if (options.repeatPenalty > 0) body.insert("repeat_penalty", options.repeatPenalty);
     // Qwen3 reasons first unless told not to; office jobs are short and need speed.
     if (options.think == QStringLiteral("false"))
         body.insert(QStringLiteral("chat_template_kwargs"), QJsonObject{{QStringLiteral("enable_thinking"), false}});

@@ -21,6 +21,8 @@ enum class LocalAiState { Unknown, Checking, NotInstalled, NotRunning, NoModel, 
 // that option is on in the settings), or a cloud service they added (API key).
 enum class AiBackend { Builtin, Ollama, Cloud };
 
+void tuneTask(ChatOptions& options, TaskOutput output, AiBackend backend, const QString& model);
+
 // One line of the model list next to the input box.
 struct ModelChoice {
     QString key;   // "builtin:qwen3-4b", "ollama:qwen3:8b", "cloud:<provider>/<model>"; "setup": open the settings

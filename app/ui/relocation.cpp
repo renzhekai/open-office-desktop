@@ -87,7 +87,6 @@ try {
         }
         Say 'MOVED copy'
         try { Remove-Item -LiteralPath $Source -Recurse -Force } catch { Say ('WARN ' + $_.Exception.Message) }
-        if (Test-Path -LiteralPath $Source) { & cmd.exe /c rd /s /q "$Source" 2>$null }
         if (Test-Path -LiteralPath $Source) { $leftover = $true; Say 'WARN old folder left' }
     }
 
@@ -124,6 +123,29 @@ try {
             }
             Say ('UNINSTALL ' + $key.PSChildName)
         }
+    }
+    $environment = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    if ($environment) {
+        try {
+            $raw = $environment.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($raw -is [string]) {
+                $parts = $raw.Split(';')
+                $changed = $false
+                for ($i=0; $i -lt $parts.Length; $i++) {
+                    if ($parts[$i].Trim().Trim('"').TrimEnd('\') -ieq $Source) {
+                        $parts[$i] = $Target
+                        $changed = $true
+                    }
+                }
+                if ($changed) {
+                    $environment.SetValue('Path', ($parts -join ';'), $environment.GetValueKind('Path'))
+                    Add-Type -Namespace Office -Name EnvironmentChange -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint msg,UIntPtr wp,string lp,uint flags,uint timeout,out UIntPtr result);'
+                    $reply = [UIntPtr]::Zero
+                    [void][Office.EnvironmentChange]::SendMessageTimeout([IntPtr]65535,26,[UIntPtr]::Zero,'Environment',2,2000,[ref]$reply)
+                    Say 'PATH moved'
+                }
+            }
+        } finally { $environment.Dispose() }
     }
     if ($leftover) { Finish 'moved-leftover' } else { Finish 'moved' }
 } catch {

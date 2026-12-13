@@ -635,6 +635,24 @@ QString LocalAssistant::thinkSetting() const
         ? QStringLiteral("low") : QStringLiteral("false");
 }
 
+void tuneTask(ChatOptions& options, TaskOutput output, AiBackend backend, const QString& model)
+{
+    options.repeatPenalty = 0;
+    options.temperature = output == TaskOutput::Corrections ? 0.0 : output == TaskOutput::Choice ? 0.3 : 0.4;
+    if (backend == AiBackend::Cloud) {
+        options.think.clear();
+        return;
+    }
+    if (output == TaskOutput::Choice) options.think = "false";
+    if (backend != AiBackend::Builtin) return;
+    const bool small = model == "qwen3-1.7b";
+    if (output == TaskOutput::Corrections && !small) options.think = "false";
+    if (output == TaskOutput::Rewrite || output == TaskOutput::Markdown) {
+        options.temperature = small ? 0.20 : 0.25;
+        options.repeatPenalty = 1.06;
+    }
+}
+
 bool LocalAssistant::runTask(const TaskSpec& spec, const TaskInput& input)
 {
     if (m_state != LocalAiState::Ready) return false;
@@ -644,10 +662,8 @@ bool LocalAssistant::runTask(const TaskSpec& spec, const TaskInput& input)
     // A reasoning model that cannot stop reasoning (gpt-oss) stalls on a
     // schema-constrained answer; it gets the plain instruction instead.
     if (options.think != QStringLiteral("low")) options.format = taskFormat(spec, input);
-    // Choosing among a few looks needs no reasoning phase: the answer comes at once.
-    if (spec.output == TaskOutput::Choice && !cloud()) options.think = QStringLiteral("false");
+    tuneTask(options, spec.output, cloud() ? AiBackend::Cloud : builtin() ? AiBackend::Builtin : AiBackend::Ollama, m_model);
     options.contextLength = contextLengthFor(messages, false);
-    options.temperature = spec.output == TaskOutput::Corrections ? 0.0 : spec.output == TaskOutput::Choice ? 0.3 : 0.4;
     m_taskRequest = spec.scope == TaskScope::Writing ? input.detail : QString();
     m_task = spec.id;
     emit taskStarted(spec.id);

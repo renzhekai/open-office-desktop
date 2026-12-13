@@ -444,6 +444,28 @@ const QList<CommandSpec>& commandCatalog()
     return catalog;
 }
 
+// 只对带凭据的本机客户端开放，不把任意路径读写能力交给模型。
+static const QList<CommandSpec>& externalCatalog()
+{
+    static const auto catalog = [] {
+        auto all = commandCatalog();
+        const CommandArgument path{"path",ArgumentType::String,true,32767,"本机文件的完整路径"};
+        const CommandArgument discard{"discardChanges",ArgumentType::Boolean,false,0,"允许放弃未保存修改，默认 false"};
+        all.append({"document.open","打开文档","打开本机文件并等待编辑器就绪",{path,discard},CommandTarget::Host,false,false,"any"});
+        all.append({"document.exportPdf","导出 PDF","将当前文档导出到本机 PDF 文件",
+                    {path,{"overwrite",ArgumentType::Boolean,false,0,"允许覆盖，默认 false"}},CommandTarget::Host,true,false,"any"});
+        all.append({"document.close","关闭文档","关闭当前文档，返回首页",{discard},CommandTarget::Host,true,false,"any"});
+        return all;
+    }();
+    return catalog;
+}
+
+const CommandSpec* externalCommand(const QString& name)
+{
+    for (const auto& spec : externalCatalog()) if (spec.name == name) return &spec;
+    return nullptr;
+}
+
 const CommandSpec* findCommand(const QString& name)
 {
     for (const CommandSpec& spec : commandCatalog())
@@ -484,7 +506,7 @@ bool commandFitsDocument(const CommandSpec& spec, const QString& kind)
 
 CommandOutcome validateCommand(const AssistantCommand& command)
 {
-    const CommandSpec* spec = findCommand(command.name);
+    const CommandSpec* spec = command.source == CommandSource::External ? externalCommand(command.name) : findCommand(command.name);
     if (!spec) return failure("unknown_command", QStringLiteral("没有名为 %1 的命令。").arg(command.name));
     for (auto it = command.arguments.begin(); it != command.arguments.end(); ++it) {
         const bool known = std::any_of(spec->arguments.begin(), spec->arguments.end(),
@@ -824,10 +846,10 @@ QString describeCommand(const AssistantCommand& command)
     return {};
 }
 
-QJsonArray commandCatalogJson()
+QJsonArray commandCatalogJson(bool external)
 {
     QJsonArray tools;
-    for (const CommandSpec& spec : commandCatalog()) {
+    for (const CommandSpec& spec : external ? externalCatalog() : commandCatalog()) {
         QJsonObject properties;
         QJsonArray required;
         for (const CommandArgument& argument : spec.arguments) {

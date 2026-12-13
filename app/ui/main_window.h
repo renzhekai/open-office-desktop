@@ -7,6 +7,8 @@
 #include "ui/relocation.h"
 
 #include <QPointer>
+#include <QTemporaryDir>
+#include <memory>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
@@ -38,6 +40,7 @@ namespace openoffice {
 class AssistantBall;
 class CreateCard;
 class AiSettingsDialog;
+class McpServer;
 class LocalAssistant;
 class OfficeEngine;
 enum class DocumentKind;
@@ -98,6 +101,7 @@ public:
     // inserted or selected text. Empty disables the file log.
     void setAssistantJournalPath(const QString& path) { m_assistantJournalPath = path; }
     // "本地 AI 设置": engine, program location (迁移), models (download, use, delete), Ollama option.
+    void configureMcp(const QString& profile, int port = -1, bool test = false);
     AiSettingsDialog* openAiSettings();
     // 迁移: asks where to, checks it, then closes normally; main() starts the move
     // once the program has exited (relocationPlan()). The chooser is a test seam.
@@ -188,7 +192,7 @@ private:
     // done receives the outcome instead of the model; quiet commands show no bubble.
     void runAssistantCommand(const AssistantCommand& command, CommandDone done, bool quiet, const QJsonObject& bodyFormat = {});
     void readForAssistant(const QString& name, CommandDone done, const QJsonObject& arguments = {}); // a quiet read for the AI
-    void whenLocalAiReady(std::function<void()> action);
+    void whenLocalAiReady(std::function<void()> action, bool allowRules = false);
     void refreshQuickActions(); // reads the selection, then offers the matching actions
     void showQuickActionsFor(const QString& selection);
     void runQuickAction(const QString& id);
@@ -262,6 +266,7 @@ private:
     QAction* m_assistantAction = nullptr;
     AssistantBall* m_assistantBall = nullptr;
     LocalAssistant* m_localAi = nullptr;
+    bool m_allowRules = false;
     std::function<void()> m_whenReady; // asked while the local AI was still being detected
     bool m_cardOnNextState = false; // show the local AI card once detection settles
     bool m_downloadShown = false;
@@ -318,6 +323,15 @@ private:
     QString documentKey() const;
     void routeTypedRequest(const QString& text, const QString& documentText, const QString& selection);
     bool m_speedAdviceShown = false;  // the "slow model" card appears once per session
+    bool setMcpEnabled(bool enabled);
+    McpServer* m_mcp = nullptr;
+    QString m_endpoint;
+    int m_mcpPort = -1;
+    bool m_mcpTest = false;
+    std::unique_ptr<QTemporaryDir> m_pdfTemp;
+    QString m_pdfTarget;
+    bool m_pdfOverwrite = false;
+    CommandDone m_pdfDone;
     QPointer<AiSettingsDialog> m_aiSettings;
     QString waitHint() const;
     void adviseIfSlow();

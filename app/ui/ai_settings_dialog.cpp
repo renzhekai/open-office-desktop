@@ -150,6 +150,13 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
         emit reducedMotionChanged(checked);
     });
     general->addWidget(reduced);
+    auto* localBox = new QCheckBox(QStringLiteral("允许本机 CLI / MCP 连接"), this);
+    localBox->setObjectName("settingsLocalCli");
+    localBox->setChecked(aiSettings().value("external/localCliMcpEnabled", false).toBool());
+    connect(localBox, &QCheckBox::toggled, this, &AiSettingsDialog::localConnectionChanged);
+    general->addWidget(localBox);
+    general->addWidget(text(QStringLiteral("开启后，本机命令行工具（openoffice-cli）和其他本地 AI 客户端可连接当前窗口读写文档，仅限本机访问。"),
+                            "aiSettingsNote", this));
     // 创作手感 in the editors; MainWindow::writingFeel reads the same keys and defaults.
     general->addWidget(text(QStringLiteral("写作手感"), "aiSettingsHeading", this));
     const auto feelSwitch = [this, general](const QString& label, const char* name, const QString& key, bool byDefault) {

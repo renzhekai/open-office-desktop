@@ -1,0 +1,101 @@
+#include "cli/cli.h"
+#include "assistant/assistant_commands.h"
+#include "assistant/chinese_guard.h"
+#include <QtTest>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QNetworkProxy>
+
+using namespace openoffice;
+using namespace openoffice::cli;
+class CliTest final : public QObject {
+    Q_OBJECT
+    QTemporaryDir temp;
+    QJsonObject invoke(QStringList a) { return run(a,RUNTIME).toObject(); }
+    int status(QStringList a) {
+        try { run(a,RUNTIME); return 0; } catch (const Error& e) { return e.status; }
+    }
+private slots:
+    void usage()
+    {
+        QCOMPARE(status({"read"}),2);
+        QCOMPARE(status({"new","x.docx","--jobs","3"}),2);
+        QCOMPARE(status({"call","table.read","--arg","table=0"}),2);
+        QCOMPARE(status({"read","missing.docx"}),3);
+        QCOMPARE(status({"tools","--help"}),0);
+        QCOMPARE(chineseGuard("再接再励,一如继往").size(),3);
+    }
+    void files()
+    {
+        for (QString ext : {"docx","xlsx","pptx"}) {
+            auto path=temp.filePath("新 文档."+ext);
+            QCOMPARE(status({"new",path}),0);
+            QCOMPARE(status({"new",path}),3);
+            QCOMPARE(invoke({"check",path})["count"].toInt(-1),0);
+        }
+        for (QString name : {"text-table.docx","values-formula.xlsx","text-shape.pptx"}) {
+            const QString path=QString(FIXTURES)+"/"+name;
+            QVERIFY(!invoke({"inspect",path})["kind"].toString().isEmpty());
+            const auto doc=invoke({"read",path});
+            QVERIFY(!doc["text"].toString().isEmpty());
+            if (name.endsWith("docx")) QCOMPARE(doc["tables"].toArray().first().toArray().last().toArray().first().toString(),"办公套件");
+            if (name.endsWith("xlsx")) QCOMPARE(doc["sheets"].toArray().first().toObject()["cells"].toObject()["C2"].toString(),"5");
+            if (name.endsWith("pptx")) QCOMPARE(doc["slides"].toArray().first().toObject()["title"].toString(),"Open Office 演示样本");
+            QVERIFY(invoke({"read",path,"--max-chars","4"})["text"].toString().size()<=4);
+        }
+    }
+    void x2t()
+    {
+        const QString source=QString(FIXTURES)+"/text-table.docx";
+        const QString pdf=temp.filePath("文档 转换.pdf");
+        QCOMPARE(status({"convert",source,pdf}),0);
+        QFile f(pdf);
+        QVERIFY(f.open(QIODevice::ReadOnly) && f.read(5)=="%PDF-");
+        QCOMPARE(status({"convert",source,pdf}),3);
+        auto in=temp.filePath("批量");
+        QVERIFY(QDir().mkpath(in));
+        QVERIFY(QFile::copy(source,in+"/输入.docx"));
+        QVERIFY(QFile::copy(QString(FIXTURES)+"/values-formula.xlsx",in+"/表格.xlsx"));
+        auto result=invoke({"batch-convert",in,"--out",temp.filePath("输出"),"--to","pdf","--jobs","2"});
+        QCOMPARE(result["succeeded"].toInt(),2);
+    }
+    void catalog()
+    {
+        const auto tools=run({"tools"},RUNTIME).toArray();
+        QCOMPARE(tools.size(),commandCatalog().size()+3);
+        for (const auto& t : tools) {
+            auto name=t.toObject()["name"].toString();
+            auto help=invoke({"tool-help",name});
+            QVERIFY(help["inputSchema"].isObject());
+            auto valid=validateCommand({name,help["example"].toObject(),CommandSource::External});
+            QVERIFY2(valid.ok,qPrintable(name+" "+valid.message));
+        }
+    }
+    void loopback()
+    {
+        QTcpServer server;
+        server.setProxy(QNetworkProxy::NoProxy);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const QString token=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QFile endpoint(temp.filePath("endpoint.json"));
+        QVERIFY(endpoint.open(QIODevice::WriteOnly));
+        endpoint.write(QJsonDocument(QJsonObject{{"pid",QCoreApplication::applicationPid()},{"token",token},
+            {"url",QString("http://127.0.0.1:%1/mcp").arg(server.serverPort())}}).toJson());
+        endpoint.close();
+        QByteArray request;
+        connect(&server,&QTcpServer::newConnection,this,[&] {
+            auto* socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket] {
+                request+=socket->readAll();
+                if (!request.endsWith('}')) return;
+                const QByteArray body=R"({"jsonrpc":"2.0","id":1,"result":{"isError":false,"structuredContent":{"ok":true}}})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: "+QByteArray::number(body.size())+"\r\n\r\n"+body);
+                socket->disconnectFromHost();
+            });
+        });
+        QCOMPARE(status({"call","document.status","--endpoint",endpoint.fileName(),"--timeout","3"}),0);
+        QVERIFY(request.contains("Bearer "+token.toUtf8()) && request.contains("tools/call"));
+    }
+};
+QTEST_GUILESS_MAIN(CliTest)
+#include "cli_test.moc"

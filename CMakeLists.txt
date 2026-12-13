@@ -75,7 +75,7 @@ if(OPEN_OFFICE_WITH_ONLYOFFICE)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Network)
-add_library(office_assistant STATIC app/hardware_limits.cpp app/hardware_limits.h
+add_library(office_assistant STATIC app/assistant/chinese_guard.cpp app/hardware_limits.cpp app/hardware_limits.h
     app/assistant/assistant_commands.h app/assistant/assistant_commands.cpp
     app/assistant/ollama_client.h app/assistant/ollama_client.cpp
     app/assistant/local_assistant.h app/assistant/local_assistant.cpp
@@ -100,6 +100,16 @@ endif()
 if(OPEN_OFFICE_WITH_ONLYOFFICE)
     target_link_libraries(openoffice_native_engine PRIVATE office_assistant)
 endif()
+
+# QZipReader is exported by QtCore. Use the headers of the same Qt SDK.
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
+add_library(office_cli_core STATIC app/cli/cli.cpp app/cli/ooxml_reader.cpp
+    app/cli/x2t_converter.cpp app/cli/mcp_client.cpp)
+target_include_directories(office_cli_core PRIVATE $<TARGET_PROPERTY:Qt6::CorePrivate,INTERFACE_INCLUDE_DIRECTORIES>)
+target_link_libraries(office_cli_core PUBLIC office_assistant Qt6::Core Qt6::Network)
+add_executable(openoffice-cli app/cli/cli_main.cpp)
+target_link_libraries(openoffice-cli PRIVATE office_cli_core)
 
 add_library(office_ui STATIC app/ui/single_instance.h app/ui/single_instance.cpp app/ui/main_window.h app/ui/main_window.cpp
     app/ui/brand_icon.h app/ui/brand_icon.cpp
@@ -147,7 +157,11 @@ if(BUILD_TESTING)
     # Manual end-to-end check of the built-in AI with a real engine and model; not run by CTest.
     add_executable(local_ai_smoke tests/manual/local_ai_smoke.cpp)
     target_link_libraries(local_ai_smoke PRIVATE office_assistant)
-    set_tests_properties(engine_contract native_ui assistant PROPERTIES
+    add_executable(cli_test tests/native/cli_test.cpp)
+    target_link_libraries(cli_test PRIVATE office_cli_core Qt6::Test)
+    target_compile_definitions(cli_test PRIVATE FIXTURES="${CMAKE_SOURCE_DIR}/fixtures/generated" RUNTIME="${ONLYOFFICE_RUNTIME_ROOT}")
+    add_test(NAME cli_test COMMAND cli_test -o cli-results.txt,txt)
+    set_tests_properties(engine_contract native_ui assistant cli_test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()
