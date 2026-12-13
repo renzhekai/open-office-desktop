@@ -2284,10 +2284,24 @@ class EditorHost final : public QCefView {
 public:
     explicit EditorHost(QWidget* parent) : QCefView(parent)
     {
+        ribbonTimer.setSingleShot(true);
+        ribbonTimer.setInterval(80);
+        QObject::connect(&ribbonTimer, &QTimer::timeout, this, [this] {
+            if (!ribbonReady || !m_pCefView || !isVisible() || docked == assistantDocked()) return;
+            docked = !docked;
+            static_cast<CCefViewEditor*>(GetCefView())->ExecuteEditorScript(dockScript() +
+                "window.dispatchEvent(new Event('resize'));");
+        });
         QObject::connect(this, &QCefView::_closed, this,
                          [this] { detachNativePointer(); }, Qt::QueuedConnection);
         QObject::connect(this, &QCefView::_loaded, this,
                          [this] { UpdateSize(); }, Qt::QueuedConnection);
+    }
+    std::string installRibbonState()
+    {
+        ribbonReady = true;
+        docked = assistantDocked();
+        return dockScript();
     }
     void detachNativePointer()
     {
@@ -2329,6 +2343,8 @@ protected:
     bool event(QEvent* event) override
     {
         const bool handled = QCefView::event(event);
+        if (ribbonReady && (event->type() == QEvent::Resize || event->type() == QEvent::Show))
+            ribbonTimer.start();
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
         if (event->type() == QEvent::DevicePixelRatioChange) UpdateSize();
 #endif
@@ -2344,6 +2360,19 @@ protected:
         if (!m_pCefView) { event->ignore(); return; }
         QCefView::dropEvent(event);
     }
+private:
+    bool assistantDocked() const
+    {
+        const auto* dock = window()->findChild<QWidget*>(QStringLiteral("assistantDockSpace"));
+        return dock && dock->isVisible() && dock->width() > 0;
+    }
+    std::string dockScript() const
+    {
+        return docked ? "window.__openOfficeDocked=true;" : "window.__openOfficeDocked=false;";
+    }
+    QTimer ribbonTimer;
+    bool ribbonReady = false;
+    bool docked = false;
 };
 
 // OnDestroyWindow calls ExitMessageLoop when the last browser goes away.
@@ -2999,7 +3028,8 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
             log("writing_feel_missing", -1, viewId);
             return;
         }
-        editor()->ExecuteEditorScript(script.toStdString());
+        const auto prefix = install ? host->installRibbonState() : std::string();
+        editor()->ExecuteEditorScript(prefix + script.toStdString());
         if (install) log("writing_feel_installed", -1, viewId);
     }
 

@@ -381,6 +381,56 @@ private:
     }
 
 private slots:
+    void ribbonLaunchersHaveNativeAnchorsAndFineBottomCornerControls()
+    {
+        QFile file(QStringLiteral(":/ribbon_launchers.js"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray bytes = file.readAll();
+        QVERIFY(!bytes.contains('\0'));
+        const QString source = QString::fromUtf8(bytes);
+        QCOMPARE(source.toUtf8(), bytes);
+        for (const auto* fragment : {"viewBox=\"0 0 10 10\"", "stroke-width=\"1.05\"",
+                 "right:1px; bottom:1px", "width:14px; height:14px", "padding-bottom:18px",
+                 "bar.classList.contains('folded')", "layout.doLayout()", "const expandedHeight = bar.offsetHeight",
+                 "var(--toolbar-height-controls,66px) + 18px", "sizeObserver.observe(bar)",
+                 "window.dispatchEvent(new Event('resize'))", "__openOfficeDocked", "e.defaultPrevented",
+                 "toolbar.onCustomNumberFormat()", "id-cell-settings", "right.onRightMenuOpen(Number(cell))",
+                 "holder.advancedParagraphClick", "app.Views.ParagraphSettingsAdvanced",
+                 "holder.onShapeAdvanced()", "Asc.c_oAscTypeSelectElement.Shape", "toolbar.onSlideSize(null, {value: 'advanced'})",
+                 "toolbar.onPreview(0, false, false)", "toolbar.onPreview(toolbar.api.getCurrentPage(), false, true)",
+                 "toolbar.onPageMarginsSelect(null, {value: 'advanced'})", "toolbar.onReplace()",
+                 "left.onShortcut('search')", "e.key !== 'F5'", "e.code === 'Equal'",
+                 "slot-btn-formula", "slot-btn-condformat", "slot-btn-table-tpl", "slot-btn-cell-ins",
+                 "slot-btn-cell-del", "slot-btn-cell-format", "slot-btn-clear", "slot-btn-select-all",
+                 "slot-btn-clearstyle", "slot-btn-arrange-shape", "slot-field-styles"}) {
+            QVERIFY2(source.contains(QString::fromUtf8(fragment)), fragment);
+        }
+        QVERIFY(source.contains(QStringLiteral("tab.textContent = '页面布局'")));
+        QVERIFY(source.contains(QStringLiteral("tab.textContent = '审阅'")));
+        QVERIFY(!source.contains(QStringLiteral("setAttribute('data-tab'")));
+        QVERIFY(!source.contains(QStringLiteral("stroke-width=\"1.5\"")));
+        QVERIFY(!source.contains(QStringLiteral("e.code === 'Digit1'")));
+        // Exercise the same UTF-16-to-ASCII transport used by the CEF adapter.
+        QString ascii;
+        for (const QChar unit : source) {
+            if (unit.unicode() < 128) ascii += unit;
+            else ascii += QStringLiteral("\\u%1").arg(static_cast<ushort>(unit.unicode()), 4, 16, QLatin1Char('0'));
+        }
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto script = directory.filePath(QStringLiteral("ribbon.js"));
+        QFile transported(script);
+        QVERIFY(transported.open(QIODevice::WriteOnly));
+        transported.write(ascii.toUtf8());
+        transported.close();
+        QProcess node;
+        node.start(QStringLiteral("node"), {QStringLiteral("--check"), script});
+        QVERIFY2(node.waitForStarted(), qPrintable(node.errorString()));
+        QVERIFY(node.waitForFinished(10000));
+        QCOMPARE(node.exitStatus(), QProcess::NormalExit);
+        QVERIFY2(node.exitCode() == 0, node.readAllStandardError().constData());
+    }
+
     void initTestCase()
     {
         // Deterministic panel: no spring or fade animations under test.
