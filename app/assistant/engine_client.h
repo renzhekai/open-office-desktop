@@ -7,6 +7,7 @@
 
 class QNetworkAccessManager;
 class QNetworkReply;
+class QNetworkRequest;
 
 namespace openoffice {
 
@@ -63,6 +64,8 @@ signals:
     void modelsFetched(QStringList models, QString error);
 
 private:
+    void postChat(quint64 id, const QNetworkRequest& request, const QByteArray& body, bool canRetry);
+    bool m_retryPending = false;
     QNetworkAccessManager* m_network = nullptr;
     QUrl m_base;
     QString m_key;

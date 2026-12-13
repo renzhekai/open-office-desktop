@@ -23,6 +23,7 @@ struct ChatOptions {
     QString think;         // "" leaves it to the model; "false" turns reasoning off; "low" keeps it short
     QJsonObject format;    // a JSON schema for structured output; empty: free text
     int contextLength = 0; // Ollama num_ctx; the built-in engine sets its context when it starts
+    int maxTokens = 4096;
     double temperature = 0.3;
     double repeatPenalty = 0; // 0 省略，使用引擎默认值
 };
@@ -42,6 +43,7 @@ public:
     virtual double lastTokensPerSecond() const = 0;
 
 signals:
+    void reasoningReceived(quint64 id, QString reasoning);
     void writingFragment(quint64 id, QString fragment);
     void chatDelta(quint64 id, QString content);
     void chatFinished(quint64 id, bool ok, QString content, QJsonArray toolCalls, QString error);

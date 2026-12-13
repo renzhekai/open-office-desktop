@@ -408,7 +408,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
         {QStringLiteral("text.insert"),
          {{"text", true, 20000, {}},
           {"format", false, 0, {QStringLiteral("plain"), QStringLiteral("markdown")}},
-          {"position", false, 0, {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end")}},
+          {"position", false, 0, {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end"), QStringLiteral("replaceDocument")}},
           {"html", false, 400000, {}}, fontSize(), {"font", false, 80, {}}, {"firstLineIndentChars", false, 0, {}, 'd', 0, 20}, {"lineHeight", false, 0, {}, 'd', 1, 10}, {"spaceBefore", false, 0, {}, 'd', 0, 720}, {"spaceAfter", false, 0, {}, 'd', 0, 720}}},
         {QStringLiteral("selection.getText"), {{"paragraph", false, 0, {}, 'i', 1, 100000}}},
         {QStringLiteral("selection.replace"), {{"text", true, 20000, {}}, {"expected", false, 20000, {}}, {"paragraph", false, 0, {}, 'i', 1, 100000}}},
@@ -1159,6 +1159,8 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
             )JS");
         body = QStringLiteral("var t=%1,h=%2,pos=%3;"
             "var done=function(){reply(true,'inserted',{length:t.length});};"
+            "if(pos==='replaceDocument'){if(!logic||!h){reply(false,'editor_not_ready',null);return;}"
+            "logic.SelectAll();if(!logic.IsSelectionUse()){reply(false,'selection_changed',null);return;}}"
             "if(pos==='end'){if(!logic){reply(false,'editor_not_ready',null);return;}"
             "logic.RemoveSelection();logic.MoveCursorToEndPos(false);pos='after';}"
             "if(pos==='after'){if(!logic||!B){reply(false,'editor_not_ready',null);return;}"

@@ -190,12 +190,14 @@ private:
     QString assistantContext(const QString& documentText, const QString& selection) const;
     using CommandDone = std::function<void(const CommandOutcome&)>;
     // done receives the outcome instead of the model; quiet commands show no bubble.
-    void runAssistantCommand(const AssistantCommand& command, CommandDone done, bool quiet, const QJsonObject& bodyFormat = {});
+    void runAssistantCommand(const AssistantCommand& command, CommandDone done, bool quiet, const QJsonObject& bodyFormat = {}, bool replaceAll = false);
     void readForAssistant(const QString& name, CommandDone done, const QJsonObject& arguments = {}); // a quiet read for the AI
     void whenLocalAiReady(std::function<void()> action, bool allowRules = false);
     void refreshQuickActions(); // reads the selection, then offers the matching actions
     void showQuickActionsFor(const QString& selection);
     void runQuickAction(const QString& id);
+    QString previousDraft() const;
+    void placeDraft(const QString& key, const QString& text, bool replace, const QJsonObject& layout = {});
     void startTask(const TaskSpec& spec, const TaskInput& input);
     void finishTask(const QString& id, const QString& text, bool ok, const QString& error);
     void applyCorrection(int index, std::function<void(bool)> done);
@@ -308,6 +310,8 @@ private:
     // A draft's look: the style packs scored for it (weights: prior, scene, preference,
     // exploration), the model's pick among the best, and the pack a document keeps once a
     // draft went in (later inserts there use it too).
+    QList<PlannedEdit> m_styleTargets;
+    bool m_designing = false;
     QString m_draftText;
     QString m_draftTask;
     TaskInput m_draftInput;              // what the draft was written from (for 重写)

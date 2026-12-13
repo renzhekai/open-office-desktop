@@ -167,6 +167,12 @@ LocalAssistant::LocalAssistant(QObject* parent)
     connect(m_cloudClient, &ChatClient::chatDelta, this, [this](quint64 id, const QString& text) {
         if (activeClient() == m_cloudClient) handleDelta(id, text);
     });
+    connect(m_cloudClient, &ChatClient::reasoningReceived, this, [this](quint64 id, const QString& reasoning) {
+        if (cloud() && id == m_chatId) {
+            m_reasoning = reasoning;
+            m_thinkingTurn = true;
+        }
+    });
     connect(m_cloudClient, &ChatClient::chatFinished, this,
             [this](quint64 id, bool ok, const QString& content, const QJsonArray& toolCalls, const QString& error) {
         if (activeClient() == m_cloudClient) handleFinished(id, ok, content, toolCalls, error);
@@ -330,7 +336,7 @@ void LocalAssistant::refreshCloud(const QString& providerAndModel)
     m_cloudId = provider->id;
     m_cloudName = provider->name;
     m_cloudClient->setEndpoint(QUrl(provider->baseUrl), cloudApiKey(provider->id));
-    m_cloudClient->setCloud(provider->name);
+    m_cloudClient->setCloud(replyName());
     setState(LocalAiState::Ready);
     emit modelsChanged();
 }
@@ -464,6 +470,8 @@ LocalModel LocalAssistant::currentModel() const
 bool LocalAssistant::ask(const QString& text, const QString& documentContext)
 {
     if (m_state != LocalAiState::Ready || text.trimmed().isEmpty()) return false;
+    m_history = conversation();
+    m_thinkingTurn = false;
     m_context = documentContext;
     // The person wrote again instead of answering 执行/不要: the call still gets its answer.
     if (!m_pendingTool.isEmpty())
@@ -500,6 +508,7 @@ void LocalAssistant::send()
 
 void LocalAssistant::dispatch(const QJsonArray& messages, const ChatOptions& options)
 {
+    m_reasoning.clear();
     m_writtenChars = m_reportedChars = 0;
     m_progressTime.start();
     setState(LocalAiState::Thinking);
@@ -582,7 +591,7 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
     }
     if (!ok || stopped) {
         setState(LocalAiState::Ready);
-        emit replyFinished(stopped ? failure : error.isEmpty() ? QStringLiteral("本地模型没有完成回答。") : error, false);
+        emit replyFinished(failure, false);
         if (lostEngine) refresh(); // the engine stopped meanwhile
         return;
     }
@@ -596,7 +605,10 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
     // One call runs at a time, so the history keeps that one (a service wants an answer to
     // every call it sees); past the round limit none runs, so none is kept.
     const bool runsTool = !toolCalls.isEmpty() && m_rounds < kMaxToolRounds;
-    if (runsTool) message.insert(QStringLiteral("tool_calls"), QJsonArray{toolCalls.first()});
+    if (runsTool) {
+        message.insert(QStringLiteral("tool_calls"), QJsonArray{toolCalls.first()});
+        if (cloud() && m_thinkingTurn) message.insert("reasoning_content", m_reasoning);
+    }
     m_history.append(message);
     if (runsTool) {
         // One tool at a time: the window validates, may ask, then reports back.
@@ -656,6 +668,8 @@ void tuneTask(ChatOptions& options, TaskOutput output, AiBackend backend, const 
 bool LocalAssistant::runTask(const TaskSpec& spec, const TaskInput& input)
 {
     if (m_state != LocalAiState::Ready) return false;
+    m_history = conversation();
+    m_thinkingTurn = false;
     const QJsonArray messages = taskMessages(spec, input);
     ChatOptions options;
     options.think = thinkSetting();
@@ -664,6 +678,8 @@ bool LocalAssistant::runTask(const TaskSpec& spec, const TaskInput& input)
     if (options.think != QStringLiteral("low")) options.format = taskFormat(spec, input);
     tuneTask(options, spec.output, cloud() ? AiBackend::Cloud : builtin() ? AiBackend::Builtin : AiBackend::Ollama, m_model);
     options.contextLength = contextLengthFor(messages, false);
+    if (spec.scope == TaskScope::Writing && draftLength(input.detail).minimum >= 1500)
+        options.maxTokens = 8192;
     m_taskRequest = spec.scope == TaskScope::Writing ? input.detail : QString();
     m_task = spec.id;
     emit taskStarted(spec.id);
@@ -786,9 +802,23 @@ bool LocalAssistant::deleteModel(const QString& id, QString* error)
     return true;
 }
 
+// 推理片段只供当前工具链回传，不写入会话文件，也不带到新问题。
+QJsonArray LocalAssistant::conversation() const
+{
+    QJsonArray result = m_history;
+    for (qsizetype i = 0; i < result.size(); ++i) {
+        auto message = result.at(i).toObject();
+        if (!message.contains("reasoning_content")) continue;
+        message.remove("reasoning_content");
+        result[i] = message;
+    }
+    return result;
+}
+
 void LocalAssistant::setConversation(const QJsonArray& history)
 {
-    m_history = history; // the window switches only while no answer is running
+    m_history = history;
+    m_history = conversation(); // the window switches only while no answer is running
     m_pendingTool.clear();
     m_rounds = 0;
 }

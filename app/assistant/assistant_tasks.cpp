@@ -228,6 +228,48 @@ QString tablePlace(int firstRow, int firstColumn, int lastRow, int lastColumn)
     return part(firstRow, lastRow, QStringLiteral("行")) + part(firstColumn, lastColumn, QStringLiteral("列"));
 }
 
+bool expandsDraft(const QString& request)
+{
+    static const QRegularExpression expansion(QStringLiteral(
+        "多写一?[点些]|写长一?[点些]|(?:扩写|重写)(?:至|到|成)?\\s*\\d+\\s*字|^(?:请|要求)?\\s*(?:至少|不少于)\\s*\\d+\\s*字"));
+    static const QRegularExpression part(QStringLiteral("选中|选区|这[一句段]|第.{1,3}段|末段|最后一段"));
+    return expansion.match(request).hasMatch() && !part.match(request).hasMatch();
+}
+
+static QStringList missingDraftFields(const QString& request)
+{
+    QStringList fields;
+    static const QRegularExpression required(QStringLiteral("必须|要求|包含|包括|标注|写明|注明|附上|加上|预留|留空|署名|必填|填写"));
+    static const QRegularExpression field(QStringLiteral("班级|姓名|学号|署名|日期|联系人|联系电话|联系方式|学校|院系|专业|指导老师|作者|地址|时间|地点"));
+    for (const auto& clause : request.split(QRegularExpression(QStringLiteral("[。；;！\\n]")))) {
+        if (!required.match(clause).hasMatch() || clause.contains(QRegularExpression("不要|无需|不必|不含"))) continue;
+        for (auto it = field.globalMatch(clause); it.hasNext();) {
+            const auto match = it.next();
+            const QString name = match.captured();
+            const QRegularExpression value(QRegularExpression::escape(name) + QStringLiteral("\\s*(?:[：:=]|是|为)\\s*(?!留空|待填|必填)[\\p{L}0-9]"));
+            if (!value.match(request).hasMatch() && !fields.contains(name)) fields << name;
+        }
+    }
+    return fields;
+}
+
+QString cleanDraft(const QString& text, const QString& request)
+{
+    const auto fields = missingDraftFields(request);
+    QStringList lines = text.trimmed().split('\n');
+    static const QRegularExpression personal(QStringLiteral(
+        "^(?:\\*\\*)?(?:班级|姓名|学号|署名|联系人|日期|作者)\\s*[：:]\\s*(?:\\*\\*)?(?:【[^】]*】|_+|待填)?(?:\\*\\*)?\\s*$"));
+    static const QRegularExpression blank(QStringLiteral("【(?:年份|年代|行业名称|行业|机构名称|机构|百分比|数字|数据|具体数据|公司名称|班级|姓名|学号|日期|时间|地点|联系人|署名|作者)?】"));
+    for (QString& line : lines) {
+        if (personal.match(line.trimmed()).hasMatch()) line.clear();
+        line.remove(blank);
+    }
+    QStringList labels;
+    for (const auto& field : fields) labels << field + QStringLiteral("：【】");
+    if (!labels.isEmpty()) lines.insert(lines.first().startsWith('#') ? 1 : 0, labels.join('\n'));
+    return lines.join('\n').trimmed();
+}
+
 RequestKind classifyRequest(const QString& text, bool hasSelection)
 {
     const QString request = text.trimmed();
@@ -235,6 +277,10 @@ RequestKind classifyRequest(const QString& text, bool hasSelection)
         return RequestKind::Chat;
     // Questions are answered, whether or not something is selected.
     if (isQuestion(request)) return RequestKind::Chat;
+    static const QRegularExpression previous(QStringLiteral(
+        "(?:上面|上边|上篇|上一[条篇段份]|刚才(?:写|生成|起草|的)|这[段篇份](?:文章|论文|正文|内容|文字)?).{0,32}(?:替换|插入|放进|写入|覆盖)|^(?:替换原文|替换全文|插入文档)[。！!]*$"));
+    if (previous.match(request).hasMatch()) return RequestKind::UsePrevious;
+    if (expandsDraft(request)) return RequestKind::Write;
     // Thanks and the like are not instructions, even with text selected.
     static const QRegularExpression small(QStringLiteral(
         "^(好的?|好吧|好嘞|谢谢|多谢|感谢|辛苦了|可以了?|行|嗯+|不错|很好|收到|明白|知道了|你好|在吗|ok|OK|Ok)[。！!~～,，]*$"));
@@ -247,7 +293,9 @@ RequestKind classifyRequest(const QString& text, bool hasSelection)
     static const QRegularExpression existing(QStringLiteral("^(?:请|帮我|请帮我)?(?:总结|概括|分析|检查|调整|修改|排版|解释|看看)"));
     if (!hasSelection && brief.match(request).hasMatch() && requirements.match(request).hasMatch() && !existing.match(request).hasMatch())
         return RequestKind::Write;
+    if (hasSelection && (customStyleRequest(request) || wholeDocumentStyleRequest(request))) return RequestKind::Chat;
     if (hasSelection && (unsupportedDocumentLayout(request) || !explicitBodyFormat(request).isEmpty())) return RequestKind::DocumentLayout;
+    if (hasSelection && documentFormatTarget(request) && namesAFormat(request)) return RequestKind::DocumentLayout;
     if (hasSelection && request.size() <= 60 && !elsewhere.match(request).hasMatch()) return RequestKind::ReworkSelection;
     static const QRegularExpression write(QStringLiteral(
         "^(请你?|麻烦你?|你)?(帮我|给我|替我)?(写|起草|草拟|拟|撰写|编写|生成|写作)"));
@@ -367,11 +415,12 @@ QJsonArray taskMessages(const TaskSpec& spec, const TaskInput& input)
                                    "邮箱、电话、日期等的写法有没有明显错误；数字算得对不对以程序核算的结果为准。");
         break;
     case TaskScope::Writing:
-        system += QStringLiteral("严格遵守用户的正文字数要求。遇到三选一，选定一个角度写完整文章。有标题要求就写标题；要求班级、姓名或学号而没有给出值时，每项写作‘班级：【】’这样的空栏，严禁编造。 ");
+        system += QStringLiteral("严格遵守正文字数要求。未指定主题时自行选择一个具体主题，直接交付完整成稿，无需追问。");
         system += QStringLiteral("写出可以直接放进文档的正文：用 Markdown 的 # 标题、列表组织结构，格式规范、语气得体。"
-                                 "用户没有提供的具体信息（日期、人名、地点、数字等）用【】标出让用户填写，绝不编造。");
-        if (spec.id == QStringLiteral("write")) // anything asked for: articles need no blanks to fill
-            system += QStringLiteral("用 ## 小标题分节，不要用【】做小标题；只有必须由用户补充的具体信息（如日期、人名、金额）才用【】。");
+                                 "用 ## 小标题分节。结合常识、具体例子和定性论证，缺少依据就省略或改写，禁止编造数据、引文和个人信息。"
+                                 "不要生成填空模板、占位符或自行添加个人信息栏。");
+        for (const auto& field : missingDraftFields(input.detail))
+            system += QStringLiteral("用户明确要求的缺失字段请写作 %1：【】。").arg(field);
         user = spec.id == QStringLiteral("write")
             ? QStringLiteral("请按下面的要求写：\n") + input.detail.trimmed()
             : QStringLiteral("请写一份%1。用户提供的信息：\n%2").arg(spec.title, input.detail.trimmed());
@@ -380,8 +429,13 @@ QJsonArray taskMessages(const TaskSpec& spec, const TaskInput& input)
             user += QStringLiteral("\n仅统计正文汉字和字母数字，不含标题、个人信息、标点和空白。正文目标 %1 字，不超过 %2 字。")
                 .arg((length.minimum + length.maximum) / 2).arg(length.maximum);
         }
+        if (length.minimum > 0 && !length.maximum)
+            user += QStringLiteral("\n正文字数不计标题、标点和空白，至少 %1 字。请按约 %2 字规划各节，逐节充分展开论据和实例，写到结论。")
+                .arg(length.minimum).arg(length.minimum * 12 / 10);
+        if (!input.insist && !input.text.isEmpty())
+            user += QStringLiteral("\n在以下原稿基础上扩写，保留主题，输出完整新稿：\n") + input.text.left(kTaskTextLimit);
         if (input.insist && !input.text.isEmpty()) {
-            user += QStringLiteral("\n上一稿正文约 %1 字，要求%2，距目标还差约 %3 字。请扩写内容，保留原有结构及【】空栏，返回完整新稿。\n%4")
+            user += QStringLiteral("\n上一稿正文约 %1 字，要求%2，距目标还差约 %3 字。请扩写内容，保留原有结构，返回完整新稿。\n%4")
                 .arg(countDraftBodyChars(input.text)).arg(length.label).arg(qMax(0, length.minimum - countDraftBodyChars(input.text))).arg(input.text);
         }
         break;
@@ -2219,7 +2273,9 @@ QList<ClauseFormat> documentClauseFormats(const QString& clause, bool* unclear)
                                    {"(三|3)\\s*级标题|标题\\s*3|\\bheading\\s*3", "heading3", "三级标题"},
                                    {"正文样式|改成正文|改为正文|恢复成?正文|\\bnormal style", "normal", "正文样式"}};
     for (const Style& style : styles)
-        if (phrase(style.pattern).match(clause).hasMatch()) {
+        if (phrase(style.pattern).match(clause).hasMatch()
+            && (!QString::fromLatin1(style.value).startsWith("heading")
+                || phrase("(改成|改为|设为|设置成|设置为)\\s*([一二三123]级标题|标题[123])|\\bheading").match(clause).hasMatch())) {
             formats.append({QStringLiteral("style"), QString::fromLatin1(style.value), QString::fromUtf8(style.words)});
             break;
         }
@@ -2270,6 +2326,26 @@ DocumentTarget documentClauseTarget(const QString& clause, const QList<OutlinePa
     for (const OutlineParagraph& paragraph : paragraphs)
         if (!paragraph.text.trimmed().isEmpty()) written.append(&paragraph);
     const int count = written.size();
+    // “二级标题改色”定位已有标题，“改成二级标题”设置样式。
+    static const QRegularExpression level(QStringLiteral("([一二三123])\\s*级标题|标题\\s*([123])"));
+    const auto heading = level.match(clause);
+    const bool setLevel = phrase("(改成|改为|设为|设置成|设置为)\\s*([一二三123]级标题|标题[123])").match(clause).hasMatch();
+    const bool subtitles = phrase("小标题|子标题|副标题").match(clause).hasMatch();
+    if (subtitles || phrase("各级标题|所有标题|全部标题|每个标题").match(clause).hasMatch()
+        || (heading.hasMatch() && !setLevel)) {
+        const int wanted = setLevel ? 0 : ordinal(heading.captured(1) + heading.captured(2));
+        for (const auto* p : written) {
+            const auto parsed = phrase("^(?:heading|标题)\\s*([1-9])").match(p->style);
+            const int actual = parsed.captured(1).toInt();
+            if (wanted ? actual == wanted
+                       : (actual || p->style == "Title" || (p->text.size() <= 60 && (p->bold || p->size >= 15)))) {
+                if (!subtitles || (actual >= 2 || (p != written.first() && p->style != "Title")))
+                    target.paragraphs.append(p->number);
+            }
+        }
+        target.found = !target.paragraphs.isEmpty();
+        return target;
+    }
     // Style words name a format, not a place: "改成二级标题" is not about "the title".
     QString place = clause;
     place.remove(phrase("(一|二|三|1|2|3)\\s*级标题|标题\\s*[123]|\\bheading\\s*[123]|标题样式|正文样式"));
@@ -2396,6 +2472,11 @@ DraftLength draftLength(const QString& request)
     if (m.hasMatch() && m.captured(2).toInt() >= m.captured(1).toInt()) return {m.captured(1).toInt(), m.captured(), m.captured(2).toInt()};
     m = lower.match(request);
     if (!m.hasMatch()) m = approx.match(request);
+    static const QRegularExpression extended(QStringLiteral("(?:扩写|重写)(?:至|到|成)?\\s*(\\d{1,7})\\s*字|(?=\\d+\\s*字(?:以上|左右))(\\d{1,7})\\s*字(?:以上|左右)"));
+    if (!m.hasMatch()) {
+        m = extended.match(request);
+        if (m.hasMatch()) return {m.captured(1).toInt() + m.captured(2).toInt(), m.captured()};
+    }
     return m.hasMatch() ? DraftLength{m.captured(1).toInt(), m.captured()} : DraftLength{};
 }
 
@@ -2442,10 +2523,41 @@ bool unsupportedDocumentLayout(const QString& text)
     return !layoutGuidance(text).isEmpty();
 }
 
+bool documentFormatTarget(const QString& request)
+{
+    QString target = request;
+    target.remove(phrase("(改成|改为|设为|设置成|设置为)\\s*([一二三123]级标题|标题[123]|标题样式|正文样式)"));
+    return phrase("标题|全文|整篇|整份|整个文档|正文|所有段落|全部段落|每一?段|第\\s*[一二三四五六七八九十0-9]+\\s*段|表格|单元格|表头")
+        .match(target).hasMatch();
+}
+
+const StylePack* namedStylePack(const QString& text)
+{
+    if (isQuestion(text)) return nullptr;
+    for (const auto& pack : builtinStylePacks()) {
+        QString rest = text.trimmed();
+        if (!rest.contains(pack.name) && !rest.contains(pack.id)) continue;
+        rest.remove(pack.name).remove(pack.id);
+        rest.remove(phrase("请|帮我|把|这篇|全文|文档|改成|改为|换成|使用|套用|应用|用|设置为|排版|风格包?|样式|[“”《》。，！\\s]"));
+        if (rest.isEmpty()) return &pack;
+    }
+    return nullptr;
+}
+
 bool wholeDocumentStyleRequest(const QString& text)
 {
-    return !isQuestion(text) && !phrase("表格|单元格|选中|这段|这一段|第.{1,3}段").match(text).hasMatch()
-        && phrase("整体美化|美化(?:一下)?(?:样式|排版|全文|整篇)|统一排版美化|换个.{0,8}风格|(?:论文|全文|整篇|文档).{0,8}美化").match(text).hasMatch();
+    if (isQuestion(text)) return false;
+    QString rest = text.trimmed();
+    rest.remove(phrase("请|帮我|一下|下吧|这篇|这份|这个|把|给|的|整体|整篇|整份|全文|文档|论文|文章|统一|[。！\\s]"));
+    return phrase("^((优化|美化|调整|整理|改善|规范)(样式|排版|版式|格式|版面)?|排版美化|排版|换个(好看)?风格)$").match(rest).hasMatch()
+        && phrase("样式|排版|版式|格式|版面|美化|风格").match(text).hasMatch();
+}
+
+bool customStyleRequest(const QString& text)
+{
+    if (isQuestion(text) || wholeDocumentStyleRequest(text)) return false;
+    return phrase("配色|科技感|学术.{0,4}风|风格|不换字体|不改字体|紧凑|疏朗|留白|色调|段距|字号.{0,3}[大小]|标题.{0,6}[大小]一?点").match(text).hasMatch()
+        || (vagueStyleRequest(text) && !phrase("表格|单元格|表头").match(text).hasMatch());
 }
 
 static bool headingParagraph(const OutlineParagraph& p)
@@ -2490,6 +2602,7 @@ QList<PlannedEdit> requestedDocumentFormats(const QString& request, const QList<
                                             bool hasSelection, bool* understood)
 {
     *understood = false;
+    if (documentFormatTarget(request)) hasSelection = false;
     static const QRegularExpression separators(QStringLiteral("[，,；;。！!？?\\n]|\\band\\b|然后|并且|同时|另外|再"),
                                                QRegularExpression::CaseInsensitiveOption);
     QHash<int, int> shown; // P number -> its place as people count

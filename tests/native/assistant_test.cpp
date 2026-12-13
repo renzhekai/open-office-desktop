@@ -19,6 +19,8 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QProcess>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -2388,7 +2390,7 @@ private slots:
         QVERIFY(polish.last().toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("原文内容")));
 
         const QJsonArray draft = taskMessages(*findTask(QStringLiteral("notice")), {{}, QStringLiteral("周五开会"), {}});
-        QVERIFY(draft.first().toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("【】")));
+        QVERIFY(draft.first().toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("不要生成填空模板")));
         QVERIFY(draft.last().toObject().value(QStringLiteral("content")).toString().contains(QStringLiteral("周五开会")));
 
         // Long documents are cut, and the model is told so.
@@ -2562,6 +2564,108 @@ private slots:
         QCOMPARE(body.value("response_format").toObject().value("type").toString(), QStringLiteral("json_schema"));
         QVERIFY(body.value("response_format").toObject().value("json_schema").toObject().value("schema").isObject());
         QVERIFY(!body.contains("tools"));
+    }
+
+    void cloudTransportRetryAndNonStream()
+    {
+        FakeOllama server;
+        EngineClient client;
+        client.setCloud("Mock");
+        client.setEndpoint(QUrl(QString::fromLatin1(server.url()) + "/v1"), {});
+        QSignalSpy finished(&client, &ChatClient::chatFinished);
+        QSignalSpy reasoning(&client, &ChatClient::reasoningReceived);
+        QSignalSpy models(&client, &EngineClient::modelsFetched);
+        auto* network = client.findChild<QNetworkAccessManager*>();
+        QVERIFY(network);
+        int replies = 0;
+        connect(network, &QNetworkAccessManager::finished, this, [&](QNetworkReply* reply) {
+            ++replies;
+            QCOMPARE(reply->request().attribute(QNetworkRequest::Http2AllowedAttribute, true).toBool(), false);
+        });
+        server.replies["/v1/models"] = R"({"data":[{"id":"model"}]})";
+        client.fetchModels();
+        QTRY_COMPARE(models.size(), 1);
+        QCOMPARE(models.first().first().toStringList(), QStringList{"model"});
+        const QByteArray complete = R"({"choices":[{"message":{"reasoning_content":" a\nb ","content":"ok"}}]})";
+        server.chats = {": heartbeat\n", complete};
+        QElapsedTimer timer;
+        timer.start();
+        const auto id = client.chat("model", {}, {});
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(timer.elapsed() >= 270);
+        QCOMPARE(finished.first()[0].toULongLong(), id);
+        QVERIFY(finished.first()[1].toBool());
+        QCOMPARE(finished.first()[2].toString(), QStringLiteral("ok"));
+        QCOMPARE(reasoning.first()[1].toString(), QStringLiteral(" a\nb "));
+        QCOMPARE(server.chatRequests().size(), 2);
+        QCOMPARE(server.chatRequests().first(), server.chatRequests().last());
+        QCOMPARE(replies, 3);
+        server.chats = {": heartbeat\n", ": heartbeat\n"};
+        client.chat("model", {}, {});
+        QTRY_COMPARE(finished.size(), 2);
+        QVERIFY(!finished.last()[1].toBool());
+        QCOMPARE(server.chatRequests().size(), 4);
+        server.chats = {": heartbeat\n", complete};
+        client.chat("model", {}, {});
+        QTRY_COMPARE(replies, 6);
+        client.cancelChat();
+        QTRY_COMPARE(finished.size(), 3);
+        QVERIFY(!finished.last()[1].toBool());
+        QTest::qWait(360);
+        QCOMPARE(server.chatRequests().size(), 5);
+        server.chats.clear(); // 404
+        client.chat("model", {}, {});
+        QTRY_COMPARE(finished.size(), 4);
+        QVERIFY(!finished.last()[1].toBool());
+        QCOMPARE(server.chatRequests().size(), 6);
+        const QJsonArray messages{QJsonObject{{"role","assistant"},{"tool_calls",QJsonArray{}},{"reasoning_content"," a\nb "}}};
+        QCOMPARE(EngineClient::cloudRequestBody("model",messages,{})["messages"].toArray().first().toObject()["reasoning_content"].toString(),
+                 QStringLiteral(" a\nb "));
+        QVERIFY(!EngineClient::requestBody(messages,{})["messages"].toArray().first().toObject().contains("reasoning_content"));
+    }
+
+    void draftIntentAndFields()
+    {
+        const QString random = QStringLiteral("帮我写一篇随机主题的论文");
+        const QString raw = QStringLiteral("# 论文\n班级：【】\n姓名：【】\n学号：【】\n【年份】【行业名称】【机构名称】【百分比】【数字】正文");
+        QVERIFY(!cleanDraft(raw, random).contains("【"));
+        const QString brief = QStringLiteral("作业必须包含班级、姓名、学号");
+        QVERIFY(cleanDraft(raw, brief).contains(QStringLiteral("班级：【】\n姓名：【】\n学号：【】")));
+        QVERIFY(!cleanDraft(raw, brief + "。姓名：李华").contains("姓名：【】"));
+        QVERIFY(!taskMessages(*findTask("write"), {{},random,{}}).first().toObject()["content"].toString().contains("班级"));
+        for (const auto& request : QStringList{"多写一点，至少2000字","写长一点，2000字以上","扩写到2000字","重写成2000字左右","至少 2000 字"}) {
+            QCOMPARE(classifyRequest(request, true), RequestKind::Write);
+            QCOMPARE(draftLength(request).minimum, 2000);
+        }
+        for (const auto& request : QStringList{"将上面的 2000 字论文替换","把上面那篇替换进文档","把刚才生成的插入文档","把这段替换进文档"})
+            QCOMPARE(classifyRequest(request, true), RequestKind::UsePrevious);
+        QCOMPARE(classifyRequest("扩写这段", true), RequestKind::ReworkSelection);
+    }
+
+    void explicitRangeBeatsSelection()
+    {
+        const QList<OutlineParagraph> paragraphs{{1,"主题","Heading 1"},{2,"概述","Heading 2"},{3,"内容","Normal"},{4,"实例","Heading 3"}};
+        bool ok = false;
+        for (const auto& request : QStringList{"这些小标题","所有小标题","全部小标题","各级标题","标题","二级标题","三级标题","每一段","第 3 段"}) {
+            const auto edits = requestedDocumentFormats("帮我把" + request + "都改为绿色", paragraphs, true, &ok);
+            QVERIFY2(ok, qPrintable(request));
+            QCOMPARE(edits.size(), 1);
+            const auto cmd = edits.first().command;
+            QCOMPARE(cmd.name, "format.paragraphs");
+            QCOMPARE(cmd.arguments["color"].toString(), "#00B050");
+            QVERIFY(!cmd.arguments.contains("style"));
+            if (request.contains("小标题")) QCOMPARE(cmd.arguments["paragraphs"].toString(), "2,4");
+            if (request == "二级标题") QCOMPARE(cmd.arguments["paragraphs"].toString(), "2");
+            if (request == "三级标题") QCOMPARE(cmd.arguments["paragraphs"].toString(), "4");
+        }
+        QVERIFY(requestedDocumentFormats("小标题改绿色", {}, true, &ok).isEmpty());
+        QCOMPARE(requestedDocumentFormats("加粗", paragraphs, true, &ok).first().command.name,"format.selection");
+        for (const auto& request : QStringList{"优化样式","优化一下样式","排版美化"}) QVERIFY(wholeDocumentStyleRequest(request));
+        for (const auto& request : QStringList{"科技感深蓝配色","标题大一点、段距紧凑点","改成学术严谨风但不换字体"}) {
+            QVERIFY(customStyleRequest(request));
+            QVERIFY(!wholeDocumentStyleRequest(request));
+        }
+        QCOMPARE(namedStylePack("套用" + builtinStylePacks().first().name), &builtinStylePacks().first());
     }
 
     void engineStreamsAnswersAndToolCalls()

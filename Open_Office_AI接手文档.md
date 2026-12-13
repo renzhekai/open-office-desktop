@@ -1707,6 +1707,12 @@ python -B scripts/verify_full_source_docx_sample.py
     - **实测证据**。总目录 `build/assistant-live/phase4-cli/`，看 `audit.json`、`final/中文 空格/calls.json`、`extra/中文 空格/calls.json`、`formats/summary.json`、`no-model/`、`ai-final/`、`phase12/`、`novice-final/verification.json`、`path-final/path.json`。三类文件 inspect/read 含进程启动 15.4–39.4 ms，三份 PDF 均 1 页且有可提取中文，三路批转 3/3 用时 1.173 秒。10 种输出格式均有实测。首次 new 含进程启动耗时 7.06 秒，随后两类约 16 ms。真实编辑器插入文字可在 PDF 提取，关闭后 renderer 释放，优雅退出后 endpoint 清除。
     - **安装**。第 4 号包遇到已有正式登记而中止试装，勿作为验收版。保留 `D:\OpenOffice` 的阶段 3 及其登记。第 5 号同一 EXE 支持指定新目录的静默试装参数 `/OfficeInstallCheck=1`，独立 AppId，正常安装保持原 AppId。验收包 `dist/OpenOffice-Setup-0.1.0-dev-20261212-5-win64.exe`，364,551,097 字节，SHA-256 `52f3a06432df3c066fea26279ea494ddeb5da3fc171e9f5cb9e127f78fb12b8b`。默认 `--test` 和中文空格路径 `--retest --check-cn-space-path` 均通过，6,543 个载荷全哈希匹配，另 2 个为卸载文件。默认不写用户 PATH。勾选 addtopath 后仅增加一项，直接卸载、同盘迁移后卸载两轮均恢复原值及 REG_EXPAND_SZ 类型，原正式登记未变。测试目录、试装键、临时连接与进程均无残留。未在其他机器复测。
 
+102. **批次 1，真实日志问题与自由样式（2026-12-12，Codex）**。用户和监理批准直接收尾，禁止提交。上轮 14 个源码和测试文件保持在工作区；对照 `build/assistant-live/phase5-batch1/prompt.txt` 复查，补修承接“把这段替换进文档”的正则和表格格式路由，界面测试等待初始化及上一轮完成。链接报错来自复用的旧 `mcp_server.cpp.obj`，源码声明与定义均为五参数，清理 Ninja 产物后链接成功。
+    - **测试与实测**。`phase5-b1-6` 构建日志无编译警告，CTest 4/4、零跳过；后续干净构建 `phase5-b1-7` 暴露界面测试第二条消息提交时的等待竞态。补等待后的 `phase5-b1-8` 清理重建 87 步、0 编译警告、CTest 4/4、171 项通过、零跳过。`build/full-source-run-phase5-b1` 使用通过测试的 `phase5-b1-6` 二进制，按要求装配并完成运行时附加资源。最终 `phase5-b1-8` 是另一轮编译，三个二进制哈希不同，两次之间仅改了界面测试源码；不能将运行目录称为与 `phase5-b1-8` 二进制逐字节一致。装配证据为 `evidence/host-candidate/candidate-runtime-full-source-run-phase5-b1.json` 和 `runtime-extras-full-source-run-phase5-b1.json`。
+    - **模拟云端**。`build/assistant-live/phase5-batch1/mock-live-two-changes-retry/` 保存 HTTP/1.1、首包断流后重试、跨三次工具调用逐字回传思考内容的请求，以及两次确认的样式命令、界面截图和大纲读回；原本未加粗的正文变粗，小标题变绿，回复标题为“模拟云端”。
+    - **真实本地 4B**。`local-live-distinct/` 随机论文没有 `【】`，有整篇美化卡，替换不同旧内容后一步撤销恢复原文；`selection-live-partial/result.json` 中仅主标题被选中，两个选区外的二级标题均读回 `#00B050`。随机论文包含带年份和机构的未经核实事件，提示词禁止编造仍不能保证事实真实性，需继续处理，不能以占位符检查代替事实核验。
+    - **退出和架构**。`pe-dependencies.txt` 记录宿主和 CLI 的静态导入；宿主无 CEF/ONLYOFFICE/QtMultimedia 导入，CLI 无 GUI/CEF 导入。实测有未保存文档，正常关闭等待 10 秒超时后由测试 Job 关闭子进程；之后进程列表未见 OpenOffice、ascdesktop 或 llama-server，不能据此声称这些场景已优雅退出。
+
 ## 附录 A：requirements.md 完整原文
 
 以下代码块内容按原始字节嵌入，不加行号，不修改标点、编码或换行。

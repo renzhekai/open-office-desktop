@@ -569,7 +569,7 @@ public:
         pop.setImmediate(morph, 0.78);
         pop.animateTo(stop ? 1 : 0, 1);
         setAccessibleName(stop ? QStringLiteral("停止") : QStringLiteral("发送"));
-        setToolTip(stop ? QStringLiteral("停止本地 AI") : QStringLiteral("发送（Enter）"));
+        setToolTip(stop ? QStringLiteral("停止回答") : QStringLiteral("发送（Enter）"));
         update();
     }
 
@@ -652,7 +652,7 @@ AssistantBall::AssistantBall(QWidget* anchor)
     welcome->setContentsMargins(16, 14, 16, 14);
     welcome->setSpacing(8);
     welcome->addWidget(label(QStringLiteral("有什么可以帮你？"), "assistantHeadline", m_welcome));
-    m_caption = label(QStringLiteral("正在检测本机的本地 AI…\n以 / 开头的指令随时可用。"), "assistantCaption", m_welcome);
+    m_caption = label(QStringLiteral("正在检测模型…\n以 / 开头的指令随时可用。"), "assistantCaption", m_welcome);
     welcome->addWidget(m_caption);
     m_messages->addWidget(m_welcome);
     m_scroll->setWidget(list);
@@ -1517,7 +1517,7 @@ void AssistantBall::endThinking()
 
 void AssistantBall::appendReply(const QString& text)
 {
-    if (!m_replyBody) beginReply(QStringLiteral("本地 AI"));
+    if (!m_replyBody) beginReply(m_replyName);
     const qsizetype previousLength = m_replyText.size();
     m_replyText += text;
     m_waitTimer->stop(); // the answer has started
@@ -1537,7 +1537,7 @@ void AssistantBall::appendReply(const QString& text)
 
 void AssistantBall::replaceReply(const QString& text)
 {
-    if (!m_replyBody) beginReply(QStringLiteral("本地 AI"));
+    if (!m_replyBody) beginReply(m_replyName);
     m_replyText = text;
     m_waitTimer->stop();
     if (auto* body = dynamic_cast<StreamingReplyLabel*>(m_replyBody.data())) body->settle();
@@ -1554,8 +1554,8 @@ void AssistantBall::endReply(const QString& text, bool ok)
     endThinking();
     if (!m_replyRow) {
         if (!text.trimmed().isEmpty()) {
-            addAssistantMessage(QStringLiteral("本地 AI"), text, ok);
-            record(QStringLiteral("assistant"), QStringLiteral("本地 AI"), text, ok);
+            addAssistantMessage(m_replyName, text, ok);
+            record(QStringLiteral("assistant"), m_replyName, text, ok);
         }
         return;
     }
@@ -1578,7 +1578,7 @@ void AssistantBall::endReply(const QString& text, bool ok)
             m_replyBody->setText(finalText);
             fitWidth(m_replyBody, kTextWidth);
         }
-        const QString title = m_replyTitle ? m_replyTitle->text() : QStringLiteral("本地 AI");
+        const QString title = m_replyTitle ? m_replyTitle->text() : m_replyName;
         if (!ok) {
             if (auto* mark = dynamic_cast<StatusMark*>(m_replyRow->findChild<QWidget*>(QStringLiteral("assistantStatusMark"))))
                 mark->fail(colorsFor(m_dark));
@@ -1643,7 +1643,7 @@ void AssistantBall::addButtons(const QList<ReplyAction>& actions)
 void AssistantBall::setStatus(const QString& text, bool ready)
 {
     m_caption->setText(text + QLatin1Char('\n') + (ready ? QStringLiteral("选中文字后可以一键润色、纠错、翻译；也可以直接用中文提问。")
-                                                         : QStringLiteral("点下方“本地 AI”按提示配置；以 / 开头的指令随时可用。")));
+                                                         : QStringLiteral("请在模型设置中完成配置；以 / 开头的指令随时可用。")));
     m_idlePlaceholder = ready ? QStringLiteral("问点什么，或输入 / 使用指令") : QStringLiteral("输入指令，如 /插入 你好");
     if (m_draftId.isEmpty()) m_input->setPlaceholderText(m_idlePlaceholder);
 }
@@ -2274,7 +2274,7 @@ void AssistantBall::restoreConversation(const QList<ConversationMessage>& messag
             addUserMessage(message.text);
             continue;
         }
-        addAssistantMessage(message.title.isEmpty() ? QStringLiteral("本地 AI") : message.title, message.text, message.ok);
+        addAssistantMessage(message.title.isEmpty() ? m_replyName : message.title, message.text, message.ok);
         if (message.markdown) {
             QWidget* bubble = nullptr;
             lastBubbleLayout(&bubble);

@@ -51,10 +51,17 @@ QList<const TaskSpec*> tasksFor(TaskScope scope); // the quick actions of a scop
 // into several inserts.
 enum class RequestKind {
     Chat,            // a question or anything else: the conversation with tools
+    UsePrevious,
     DocumentLayout,
     ReworkSelection, // text is selected and this is an instruction for it ("详细点"): task "rework"
     Write            // "写一篇…", "帮我起草…": task "write", shown before it goes in
 };
+bool expandsDraft(const QString& request);
+QString cleanDraft(const QString& text, const QString& request);
+bool documentFormatTarget(const QString& request);
+bool customStyleRequest(const QString& text);
+struct StylePack;
+const StylePack* namedStylePack(const QString& text);
 RequestKind classifyRequest(const QString& text, bool hasSelection);
 struct DraftLength { int minimum = 0; QString label; int maximum = 0; };
 DraftLength draftLength(const QString& request);

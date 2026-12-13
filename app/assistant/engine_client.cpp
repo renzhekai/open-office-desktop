@@ -9,6 +9,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 
+#include <QTimer>
 #include <memory>
 
 namespace openoffice {
@@ -126,6 +127,7 @@ QUrl EngineClient::serviceUrl(const QUrl& base, const QString& path)
 void EngineClient::fetchModels()
 {
     QNetworkRequest request(serviceUrl(m_base, QStringLiteral("models")));
+    if (cloud()) request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     if (!m_key.isEmpty()) request.setRawHeader("Authorization", "Bearer " + m_key.toUtf8());
     request.setTransferTimeout(20000);
     QNetworkReply* reply = m_network->get(request);
@@ -199,7 +201,7 @@ QJsonObject EngineClient::cloudRequestBody(const QString& model, const QJsonArra
                      {QStringLiteral("messages"), toOpenAiMessages(messages)},
                      {QStringLiteral("stream"), true},
                      {QStringLiteral("temperature"), options.temperature},
-                     {QStringLiteral("max_tokens"), 4096}};
+                     {QStringLiteral("max_tokens"), options.maxTokens}};
     if (!options.tools.isEmpty()) body.insert(QStringLiteral("tools"), options.tools);
     // No JSON schema or reasoning switch: services differ in what they accept, and the
     // program reads the JSON out of the answer anyway.
@@ -208,10 +210,18 @@ QJsonObject EngineClient::cloudRequestBody(const QString& model, const QJsonArra
 
 QJsonObject EngineClient::requestBody(const QJsonArray& messages, const ChatOptions& options)
 {
-    QJsonObject body{{QStringLiteral("messages"), toOpenAiMessages(messages)},
+    QJsonArray local = toOpenAiMessages(messages);
+    for (qsizetype i = 0; i < local.size(); ++i) {
+        auto message = local.at(i).toObject();
+        if (message.contains("reasoning_content")) {
+            message.remove("reasoning_content");
+            local[i] = message;
+        }
+    }
+    QJsonObject body{{QStringLiteral("messages"), local},
                      {QStringLiteral("stream"), true},
                      {QStringLiteral("temperature"), options.temperature},
-                     {QStringLiteral("max_tokens"), 4096}}; // a runaway answer stops in time
+                     {QStringLiteral("max_tokens"), options.maxTokens}}; // a runaway answer stops in time
     if (!options.tools.isEmpty()) body.insert(QStringLiteral("tools"), options.tools);
     if (!options.format.isEmpty())
         body.insert(QStringLiteral("response_format"),
@@ -237,10 +247,17 @@ quint64 EngineClient::chat(const QString& model, const QJsonArray& messages, con
     else url.setPath(QStringLiteral("/v1/chat/completions"));
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    if (cloud()) request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     if (!m_key.isEmpty()) request.setRawHeader("Authorization", "Bearer " + m_key.toUtf8());
     request.setTransferTimeout(300000); // inactivity limit; streamed bytes keep it alive
     const QJsonObject body = cloud() ? cloudRequestBody(model, messages, options) : requestBody(messages, options);
-    QNetworkReply* reply = m_network->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    postChat(id, request, QJsonDocument(body).toJson(QJsonDocument::Compact), cloud());
+    return id;
+}
+
+void EngineClient::postChat(quint64 id, const QNetworkRequest& request, const QByteArray& body, bool canRetry)
+{
+    QNetworkReply* reply = m_network->post(request, body);
     m_chat = reply;
 
     auto buffer = std::make_shared<QByteArray>();
@@ -249,13 +266,14 @@ quint64 EngineClient::chat(const QString& model, const QJsonArray& messages, con
     auto calls = std::make_shared<QMap<int, ToolCallParts>>();
     auto done = std::make_shared<bool>(false);
     auto failure = std::make_shared<QString>();
-    const auto consume = [this, id, buffer, raw, content, calls, done, failure](bool flush) {
+    auto reasoning = std::make_shared<QString>();
+    const auto consume = [this, id, buffer, raw, content, calls, done, failure, reasoning](bool flush) {
         int newline;
         while ((newline = buffer->indexOf('\n')) >= 0 || (flush && !buffer->isEmpty())) {
             QByteArray line = newline >= 0 ? buffer->left(newline) : *buffer;
             buffer->remove(0, newline >= 0 ? newline + 1 : buffer->size());
             line = line.trimmed();
-            if (line.isEmpty()) continue;
+            if (line.isEmpty() || line.startsWith(':')) continue;
             if (!line.startsWith("data:")) {
                 raw->append(line);
                 continue;
@@ -275,15 +293,20 @@ quint64 EngineClient::chat(const QString& model, const QJsonArray& messages, con
             if (timings.contains(QStringLiteral("predicted_per_second")))
                 m_tokensPerSecond = timings.value(QStringLiteral("predicted_per_second")).toDouble();
             const QJsonObject choice = chunk.value(QStringLiteral("choices")).toArray().first().toObject();
-            const QJsonObject delta = choice.value(QStringLiteral("delta")).toObject();
+            const bool complete = choice.value("message").isObject();
+            const auto delta = choice.value(complete ? "message" : "delta").toObject();
+            if (complete) *done = true;
+            if (cloud() && delta.value("reasoning_content").isString())
+                reasoning->append(delta.value("reasoning_content").toString());
             const QString piece = delta.value(QStringLiteral("content")).toString();
             if (!piece.isEmpty()) {
                 content->append(piece);
                 emit chatDelta(id, piece);
             }
+            int index = 0;
             for (const QJsonValue& callValue : delta.value(QStringLiteral("tool_calls")).toArray()) {
                 const QJsonObject call = callValue.toObject();
-                ToolCallParts& parts = (*calls)[call.value(QStringLiteral("index")).toInt()];
+                ToolCallParts& parts = (*calls)[call.value(QStringLiteral("index")).toInt(index++)];
                 if (call.contains(QStringLiteral("id")) && !call.value(QStringLiteral("id")).toString().isEmpty())
                     parts.id = call.value(QStringLiteral("id")).toString();
                 const QJsonObject function = call.value(QStringLiteral("function")).toObject();
@@ -302,11 +325,16 @@ quint64 EngineClient::chat(const QString& model, const QJsonArray& messages, con
         buffer->append(reply->readAll());
         consume(false);
     });
-    connect(reply, &QNetworkReply::finished, this, [this, id, reply, buffer, raw, content, calls, done, failure, consume] {
+    connect(reply, &QNetworkReply::finished, this, [this, id, reply, buffer, raw, content, calls, done, failure, consume, reasoning, request, body, canRetry] {
         reply->deleteLater();
         buffer->append(reply->readAll());
         consume(true);
-        if (m_chat == reply) m_chat = nullptr;
+        if (m_chat != reply || id != m_chatId) return;
+        m_chat = nullptr;
+        if (!raw->isEmpty() && QJsonDocument::fromJson(*raw).object().contains("choices")) {
+            *buffer = "data: " + *raw;
+            consume(true);
+        }
         // Back in the assistant's shape: arguments parsed, ids kept.
         QJsonArray toolCalls;
         for (const ToolCallParts& parts : *calls) {
@@ -318,20 +346,42 @@ quint64 EngineClient::chat(const QString& model, const QJsonArray& messages, con
                                                                                                            : QJsonValue(parts.arguments)}}}});
         }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto networkError = reply->error();
+        const bool emptyStream = !*done && content->isEmpty() && calls->isEmpty() && reasoning->isEmpty();
+        const bool interrupted = networkError == QNetworkReply::ProtocolFailure
+            || networkError == QNetworkReply::RemoteHostClosedError
+            || networkError == QNetworkReply::TemporaryNetworkFailureError
+            || (networkError == QNetworkReply::NoError && raw->isEmpty());
+        if (canRetry && emptyStream && interrupted && status < 400 && failure->isEmpty()) {
+            m_retryPending = true;
+            QTimer::singleShot(300, this, [this, id, request, body] {
+                if (m_retryPending && m_chatId == id) {
+                    m_retryPending = false;
+                    postChat(id, request, body, false);
+                }
+            });
+            return;
+        }
         if (!failure->isEmpty()) {
             emit chatFinished(id, false, *content, toolCalls,
                               (cloud() ? m_service + QStringLiteral(" 返回错误：") : QStringLiteral("内置引擎返回错误：")) + *failure);
         } else if ((reply->error() != QNetworkReply::NoError && !*done) || (status >= 400)) {
             emit chatFinished(id, false, *content, toolCalls, errorFrom(*raw, reply, m_service));
+        } else if (emptyStream) {
+            emit chatFinished(id, false, {}, {}, errorFrom(*raw, reply, m_service));
         } else {
+            if (!reasoning->isNull()) emit reasoningReceived(id, *reasoning);
             emit chatFinished(id, true, *content, toolCalls, QString());
         }
     });
-    return id;
 }
 
 void EngineClient::cancelChat()
 {
+    if (m_retryPending) {
+        m_retryPending = false;
+        emit chatFinished(m_chatId, false, {}, {}, QStringLiteral("已停止。"));
+    }
     if (m_chat) m_chat->abort(); // finishes with OperationCanceledError
 }
 

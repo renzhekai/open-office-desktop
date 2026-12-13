@@ -52,6 +52,10 @@ public:
     bool builtin() const { return m_backend == AiBackend::Builtin; }
     AiBackend backend() const { return m_backend; }
     bool cloud() const { return m_backend == AiBackend::Cloud; }
+    QString replyName() const {
+        if (cloud()) return m_cloudName.trimmed().isEmpty() ? QStringLiteral("云端 AI") : m_cloudName;
+        return builtin() ? QStringLiteral("本地 AI") : QStringLiteral("Ollama");
+    }
     QString cloudServiceName() const { return m_cloudName; }
     // The model list: installed built-in models, every cloud service's models, and
     // Ollama's models when that option is on.
@@ -112,7 +116,7 @@ public:
     void cancel(); // stops the running answer or task, and an Ollama download
     // What the model remembers of the current conversation (user, assistant and
     // tool messages). A new conversation passes {}, a reopened one its saved history.
-    QJsonArray conversation() const { return m_history; }
+    QJsonArray conversation() const;
     // What the person asked last (the newest user message), for the window's checks.
     QString lastRequest() const;
     void setConversation(const QJsonArray& history); // only while no answer is running
@@ -170,6 +174,8 @@ private:
     qint64 m_video = 0;
     bool m_cancelled = false;
     QString m_selectAfterRefresh; // the model just downloaded for the person
+    QString m_reasoning;
+    bool m_thinkingTurn = false;
     QJsonArray m_history; // user/assistant/tool messages; the system prompt is added per request
     QString m_context;
     QString m_documentKind;

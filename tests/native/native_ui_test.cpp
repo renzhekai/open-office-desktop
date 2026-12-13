@@ -649,7 +649,7 @@ private slots:
         openFixture(window, engine, "text-table.docx");
         panel->expand();
         panel->submitText(QStringLiteral("帮我优化一下样式"));
-        QTRY_COMPARE(panel->correctionCount(), 3); // title, subheading, closing line
+        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("保留正文字体")));
         QVERIFY(window.localAssistant()->state() != openoffice::LocalAiState::Thinking); // no model was asked
     }
 
@@ -1520,6 +1520,79 @@ private slots:
         }
     }
 
+    void cloudStyleToolsAndTitles()
+    {
+        FakeOllama server;
+        QString error;
+        QVERIFY(openoffice::saveCloudProvider({"loopback", "模拟云端", QString::fromLatin1(server.url()+"/v1"), {"model"}}, "mock", &error));
+        ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "cloud:loopback/model");
+        const QByteArray reason = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\" a\"}}]}\n\n"
+                                  "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"b\\n\"}}]}\n\n";
+        server.chats = {reason + FakeOllama::sse({}, "document_outline"),
+                        QByteArray(R"({"choices":[{"message":{"reasoning_content":" second ","tool_calls":[{"id":"two","function":{"name":"document_outline","arguments":"{}"}}]}}]})"),
+                        FakeOllama::sse({"已读大纲"})};
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.documentText = "标题\n正文";
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        openFixture(window, engine, "text-table.docx");
+        panel->expand();
+        QTRY_VERIFY(window.localAssistant()->cloud());
+        QTRY_VERIFY(engine.readCalls > 0);
+        QTRY_VERIFY(!panel->working());
+        panel->submitText("优化样式");
+        QTRY_VERIFY2(panel->lastMessageText() == QStringLiteral("已读大纲"),
+                     qPrintable(QStringLiteral("requests=%1 reads=%2 commands=%3 state=%4 last=%5")
+                         .arg(server.chatRequests().size()).arg(engine.readCalls).arg(engine.editorCommandCalls)
+                         .arg(int(window.localAssistant()->state())).arg(panel->lastMessageText())));
+        QCOMPARE(server.chatRequests().size(), 3);
+        const auto messages = server.chatRequests().last()["messages"].toArray();
+        QCOMPARE(messages.at(2).toObject()["reasoning_content"].toString(), QStringLiteral(" ab\n"));
+        QCOMPARE(messages.at(4).toObject()["reasoning_content"].toString(), QStringLiteral(" second "));
+        QCOMPARE(messages.at(5).toObject()["tool_call_id"].toString(), QStringLiteral("two"));
+        QVERIFY(!QJsonDocument(window.conversation().modelHistory).toJson().contains("reasoning_content"));
+        QCOMPARE(window.conversation().messages.last().title, QStringLiteral("模拟云端"));
+        QTRY_VERIFY(!panel->working());
+        panel->submitText("你好");
+        QTRY_COMPARE(server.chatRequests().size(), 4);
+        QTRY_VERIFY(!panel->working());
+        QVERIFY(!window.conversation().messages.last().ok);
+        QCOMPARE(window.conversation().messages.last().title, QStringLiteral("模拟云端"));
+        QVERIFY(!QJsonDocument(server.chatRequests().last()).toJson().contains("reasoning_content"));
+        openoffice::removeCloudProvider("loopback");
+    }
+
+    void expandAndReusePreviousDraft()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        const QString draft = QStringLiteral("# 新稿\n\n") + QStringLiteral("扩写正文。").repeated(510);
+        fake.chats = {FakeOllama::chat({draft}), FakeOllama::chat({QStringLiteral(R"({"style":"official-classic"})")})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.documentText = engine.selectionText = QStringLiteral("旧稿原文。");
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        openFixture(window, engine, "text-table.docx");
+        panel->submitText("多写一点，至少 2000 字");
+        QTRY_VERIFY(panel->lastMessageText().contains("当前正文约"));
+        QVERIFY(fake.chatRequests().first()["messages"].toArray().last().toObject()["content"].toString().contains(engine.documentText));
+        const auto count = fake.chatRequests().size();
+        panel->submitText("将上面的 2000 字论文替换");
+        QTRY_VERIFY(!panel->working());
+        QPushButton* replace = nullptr;
+        for (auto* button : panel->findChildren<QPushButton*>())
+            if (button->text() == QStringLiteral("替换全文")) replace = button;
+        QVERIFY(replace);
+        replace->click();
+        QTRY_COMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
+        QCOMPARE(engine.lastCommandArguments["position"].toString(), QStringLiteral("replaceDocument"));
+        QCOMPARE(engine.lastCommandArguments["text"].toString(), draft);
+        QCOMPARE(fake.chatRequests().size(), count);
+    }
+
     void localLayoutAndStyleCardsWithoutModel()
     {
         ControlledEngine engine;
@@ -1531,7 +1604,7 @@ private slots:
         panel->expand();
         panel->submitText(QStringLiteral("分成两栏"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("布局 → 列 → 二")));
-        panel->submitText(QStringLiteral("帮我把这篇论文整体美化一下样式"));
+        panel->submitText(QStringLiteral("优化样式"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("保留正文字体")));
         QVERIFY(window.localAssistant()->state() != openoffice::LocalAiState::Thinking);
     }
@@ -2508,7 +2581,7 @@ private slots:
         openoffice::MainWindow window(&engine);
         auto* panel = window.assistantBall();
         openFixture(window, engine, "text-table.docx");
-        panel->submitText(QStringLiteral("作业要求：围绕压力与进步，600～800字，宋体小四，首行缩进2字符。"));
+        panel->submitText(QStringLiteral("作业要求：必须包含班级、姓名、学号，围绕压力与进步，600～800字，宋体小四，首行缩进2字符。"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("当前正文约")));
         QTRY_VERIFY(!panel->working());
         QCOMPARE(fake.chatRequests().size(), 3);

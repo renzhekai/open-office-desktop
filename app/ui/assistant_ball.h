@@ -94,6 +94,7 @@ public:
     // A formatted card (HTML as markdownToHtml writes for bubbles) with reply buttons.
     void showRichReply(const QString& title, const QString& html, const QList<ReplyAction>& actions);
     // One line about the local AI in the welcome block, plus the input hint.
+    void setReplyName(const QString& name) { m_replyName = name; }
     void setStatus(const QString& text, bool ready);
 
     // The quick-action bar: a line saying what the actions work on, and chips.
@@ -294,6 +295,7 @@ private:
     QLabel* m_caption = nullptr;
     QPointer<QWidget> m_replyRow;
     QPointer<QLabel> m_replyBody;
+    QString m_replyName = QStringLiteral("助手");
     QString m_replyHeading;
     QPointer<QLabel> m_replyTitle;
     QString m_replyText;
