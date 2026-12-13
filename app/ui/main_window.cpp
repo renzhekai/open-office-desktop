@@ -2242,6 +2242,27 @@ void MainWindow::askLocalAi(const QString& text)
     // conversation with the commands written for it ("写一页…" adds a slide, not a draft).
     if (m_openedKind != DocumentKind::Text) {
         const bool sheet = m_openedKind == DocumentKind::Spreadsheet;
+        if (!sheet) {
+            if (const auto direct = directSlideCommand(text)) {
+                const auto check = validateCommand(*direct);
+                if (!check.ok) m_assistantBall->showCard("演示文稿参数", describeCommand(*direct) + " " + check.message,
+                    {{"不要", [this] { m_assistantBall->showCard("已取消", "演示文稿未改动。", {}); }}}, true);
+                else {
+                    const auto key = documentKey();
+                    m_assistantBall->showCard(findCommand(direct->name)->title, describeCommand(*direct), {
+                        {"执行", [this, key, command = *direct] {
+                            if (key != documentKey() || !m_documentOpened) {
+                                m_assistantBall->showCard("演示文稿提示", "文档已切换，请重新确认。", {}, false); return;
+                            }
+                            runAssistantCommand(command);
+                        }},
+                        {"不要", [this] { m_assistantBall->showCard("已取消", "演示文稿未改动。", {}); }}
+                    }, true);
+                }
+                updateAssistantWorking();
+                return;
+            }
+        }
         if (sheet) {
             if (const auto direct = directSheetCommand(text)) {
                 const auto check = validateCommand(*direct);

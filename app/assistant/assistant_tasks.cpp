@@ -2842,6 +2842,39 @@ std::optional<AssistantCommand> directWordLayoutCommand(const QString& text)
     return {};
 }
 
+std::optional<AssistantCommand> directSlideCommand(const QString& text)
+{
+    if (isQuestion(text) || text.contains(phrase("不要|别|取消"))) return {};
+    const auto cmd = [](const QString& name, const QJsonObject& args) { return AssistantCommand{name, args, CommandSource::User}; };
+    if (text.contains("换成") || text.contains("改成")) {
+        if (text.contains("深色科技")) return cmd("slides.theme", {{"palette", "darkTech"}});
+        if (text.contains("商务蓝")) return cmd("slides.theme", {{"palette", "businessBlue"}});
+        if (text.contains("暖米")) return cmd("slides.theme", {{"palette", "warmEditorial"}});
+        if (text.contains("翡翠")) return cmd("slides.theme", {{"palette", "emeraldClean"}});
+    }
+    const auto page = phrase(R"(第\s*([一二三四五六七八九十0-9]+)\s*页)").match(text);
+    if (!page.hasMatch()) return {};
+    const int slide = ordinal(page.captured(1));
+    if (text.contains("插入") && text.contains("表格")) return cmd("slide.insertTable", {{"slide", slide}});
+    if (text.contains("插入")) {
+        QString shape;
+        if (text.contains("圆角矩形")) shape = "roundRect";
+        else if (text.contains("箭头")) shape = "arrowRight";
+        else if (text.contains("圆形")) shape = "ellipse";
+        if (!shape.isEmpty()) return cmd("slide.insertShape", {{"slide", slide}, {"shapeType", shape}});
+    }
+    if (text.contains("标题") && (text.contains("改成") || text.contains("设为"))) {
+        QJsonObject a{{"slide", slide}, {"target", "title"}};
+        const auto size = phrase(R"(([0-9]+)\s*号)").match(text);
+        if (size.hasMatch()) a["fontSizePt"] = size.captured(1).toInt();
+        if (text.contains("加粗")) a["bold"] = true;
+        if (text.contains("白色")) a["textColor"] = "#FFFFFF";
+        if (text.contains("居中")) a["alignment"] = "center";
+        if (a.size() > 2) return cmd("slide.styleElement", a);
+    }
+    return {};
+}
+
 std::optional<AssistantCommand> directSheetCommand(const QString& text)
 {
     if (isQuestion(text)) return {};

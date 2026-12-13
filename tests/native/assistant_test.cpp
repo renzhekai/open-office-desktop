@@ -35,6 +35,41 @@ class AssistantTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void slideCommands3a()
+    {
+        const QList<AssistantCommand> commands{
+            {"slides.theme", {{"palette", "darkTech"}, {"slides", "1-3"}}},
+            {"slide.insertShape", {{"shapeType", "roundRect"}}},
+            {"slide.insertTable", {{"headers", QJsonArray{"字段", "内容"}}, {"rows", QJsonArray{"名称|说明"}}}},
+            {"slide.styleElement", {{"target", "title"}, {"fontSizePt", 32}, {"bold", true}}}
+        };
+        for (const auto& c : commands) {
+            QVERIFY(validateCommand(c).ok);
+            QVERIFY(externalCommand(c.name));
+            QVERIFY(commandFitsDocument(*findCommand(c.name), "presentation"));
+            QVERIFY(!commandFitsDocument(*findCommand(c.name), "spreadsheet"));
+            QVERIFY(describeCommand(c).contains("可撤销"));
+        }
+        QVERIFY(!validateCommand({"slides.theme", {{"palette", "unknown"}}}).ok);
+        QVERIFY(!validateCommand({"slides.theme", {{"slides", "3-1"}}}).ok);
+        QVERIFY(!validateCommand({"slides.theme", {{"backgroundColor", "white"}}}).ok);
+        QVERIFY(!validateCommand({"slide.insertShape", {{"shapeType", "triangle"}}}).ok);
+        QVERIFY(!validateCommand({"slide.insertShape", {{"shapeType", "rect"}, {"slide", 0}}}).ok);
+        QVERIFY(!validateCommand({"slide.insertTable", {{"rows", QJsonArray{""}}}}).ok);
+        QVERIFY(!validateCommand({"slide.insertTable", {{"rows", QJsonArray{"名称|说明", "名称"}}}}).ok);
+        QVERIFY(!validateCommand({"slide.styleElement", {{"fontSizePt", 145}}}).ok);
+        QVERIFY(!validateCommand({"slide.styleElement", {}}).ok);
+        for (const auto& text : {"把整套 PPT 换成深色科技风", "换成商务蓝配色", "换成暖米杂志风", "换成翡翠极简风", "在第 1 页插入一个圆角矩形", "在第 1 页插入一个箭头", "在第 1 页插入一个圆形", "把第 1 页标题改成 32 号加粗白色", "把第 1 页标题改成居中"}) {
+            const auto c = directSlideCommand(text);
+            QVERIFY2(c.has_value(), text);
+            QVERIFY(validateCommand(*c).ok);
+        }
+        const auto table = directSlideCommand("在第 2 页插入表格");
+        QVERIFY(table && table->name == "slide.insertTable");
+        QVERIFY(!validateCommand(*table).ok); // 缺真实数据时不生成占位内容
+        QVERIFY(!directSlideCommand("不要换成商务蓝配色"));
+        QVERIFY(!directSlideCommand("怎么插入圆形？"));
+    }
     void sheetCommands3a()
     {
         const AssistantCommand format{"cells.conditionalFormat", {{"range", "B2:B20"}, {"rule", "greaterThan"}, {"value", "100"}}};

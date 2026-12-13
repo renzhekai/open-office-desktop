@@ -16,6 +16,19 @@ class CliTest final : public QObject {
         try { run(a,RUNTIME); return 0; } catch (const Error& e) { return e.status; }
     }
 private slots:
+    void slideTools()
+    {
+        QSet<QString> names;
+        for (const auto& tool : run({"tools", "--kind", "presentation"}, RUNTIME).toArray()) names.insert(tool.toObject()["name"].toString());
+        for (auto name : {"slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"}) {
+            QVERIFY(names.contains(name));
+            const auto help = invoke({"tool-help", name});
+            QVERIFY(help["inputSchema"].isObject());
+            QVERIFY(validateCommand({name, help["example"].toObject()}).ok);
+        }
+        QCOMPARE(invoke({"tool-help", "slides.theme"})["example"].toObject()["palette"].toString(), "darkTech");
+        QCOMPARE(status({"call", "slide.insertShape", "--arg", "shapeType=invalid"}), 2);
+    }
     void usage()
     {
         QCOMPARE(status({"read"}),2);

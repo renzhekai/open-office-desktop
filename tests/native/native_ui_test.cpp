@@ -1705,6 +1705,39 @@ private slots:
         QCOMPARE(fake.chatRequests().size(), 4);
     }
 
+    void slideConfirmationCards()
+    {
+        ControlledEngine engine;
+        engine.editorCommands << "slides.theme" << "slide.insertShape" << "slide.insertTable" << "slide.styleElement";
+        engine.answerReads = true;
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        window.selectDocument(QStringLiteral(PROJECT_FIXTURES_DIR "/text-shape.pptx"));
+        action(window, "openDocumentAction")->trigger();
+        engine.complete(engine.lastId, openoffice::EngineOperation::Open, true, engine.lastPath, openoffice::DocumentKind::Presentation);
+        QTRY_COMPARE(window.localAssistant()->documentKind(), QStringLiteral("presentation"));
+        panel->expand();
+        const QList<QPair<QString, QString>> cases{{"换成商务蓝配色", "slides.theme"}, {"在第 1 页插入一个圆角矩形", "slide.insertShape"}, {"把第 1 页标题改成 32 号加粗白色", "slide.styleElement"}};
+        int calls = 0;
+        for (const auto& item : cases) {
+            panel->submitText(item.first);
+            QTRY_VERIFY2(panel->lastMessageText().contains("可撤销"), qPrintable(item.first + " " + panel->lastMessageText()));
+            QCOMPARE(engine.editorCommandCalls, calls);
+            QPushButton* execute = nullptr;
+            for (auto* b : panel->findChildren<QPushButton*>()) if (b->isEnabled() && b->text() == "执行") execute = b;
+            QVERIFY(execute);
+            execute->click();
+            QCOMPARE(engine.lastCommandName, item.second);
+            QCOMPARE(engine.editorCommandCalls, ++calls);
+            engine.completeCommand(engine.lastCommandId, true, "已完成");
+            QTRY_VERIFY(!panel->working());
+        }
+        panel->submitText("在第 2 页插入表格");
+        QTRY_VERIFY(panel->lastMessageText().contains("rows"));
+        QCOMPARE(engine.editorCommandCalls, calls);
+        QCOMPARE(engine.readCalls, 0);
+    }
+
     void wordLayoutConfirmationAndEngineArguments()
     {
         ControlledEngine engine;

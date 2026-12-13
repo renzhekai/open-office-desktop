@@ -72,6 +72,10 @@ QJsonObject example(const CommandSpec& s)
     if (s.name=="format.paragraphs") { values["paragraphs"]="1"; values["lineHeight"]=1.5; }
     else if ((s.name.startsWith("format.") && s.name!="format.read") || s.name=="cells.format") values["bold"]=true;
     if (s.name=="slide.setText") values["text"]="正文";
+    if (s.name=="slides.theme") values["palette"]="darkTech";
+    if (s.name=="slide.insertTable") { values["headers"]=QJsonArray{"项目", "说明"}; values["rows"]=QJsonArray{"项目名称|项目说明"}; }
+    if (s.name=="slide.insertShape") values["shapeType"]="roundRect";
+    if (s.name=="slide.styleElement") { values["target"]="title"; values["fontSizePt"]=32; values["bold"]=true; }
     return values;
 }
 

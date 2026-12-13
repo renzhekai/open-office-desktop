@@ -74,6 +74,7 @@ bool wholeDocumentStyleRequest(const QString& text);
 bool wordLayoutRequest(const QString& text);
 std::optional<AssistantCommand> directWordLayoutCommand(const QString& text);
 std::optional<AssistantCommand> directSheetCommand(const QString& text);
+std::optional<AssistantCommand> directSlideCommand(const QString& text);
 bool unsupportedDocumentLayout(const QString& text);
 bool isQuestion(const QString& request);
 

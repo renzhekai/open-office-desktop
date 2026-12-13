@@ -299,7 +299,7 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.freeze"),
-                                   QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
+                                   QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText"), "slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"};
     return names;
 }
 
@@ -313,7 +313,7 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.freeze")};
-    static const QStringList slides{QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
+    static const QStringList slides{QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText"), "slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"};
     if (kind == DocumentKind::Spreadsheet) return sheet.contains(name);
     if (kind == DocumentKind::Presentation) return slides.contains(name);
     return kind == DocumentKind::Text && !sheet.contains(name) && !slides.contains(name);
@@ -549,7 +549,7 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 bool editorArgumentsValid(const QString& name, const QJsonObject& arguments)
 {
     if (name == "cells.sort" || name == "cells.conditionalFormat") return validateCommand({name, arguments}).ok;
-    if (name == QStringLiteral("slide.add")) return validateCommand({name, arguments}).ok;
+    if (name == QStringLiteral("slide.add") || name == "slides.theme" || name == "slide.insertTable" || name == "slide.insertShape" || name == "slide.styleElement") return validateCommand({name, arguments}).ok;
     const QList<EngineArgument> allowed = editorCommandArguments().value(name);
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
         const auto known = std::find_if(allowed.begin(), allowed.end(),
@@ -1230,6 +1230,65 @@ var partsOf=function(slide){var shapes=slide.GetAllShapes(),parts={title:null,su
   parts.others=parts.others.concat(boxes);return parts;};
 )JS";
 
+const char* const kSlideEditScript = R"JS(
+var fillOf=function(hex){var n=parseInt(String(hex).replace('#',''),16);return S.CreateSolidFill(S.CreateRGBColor(n>>16,(n>>8)&255,n&255));};
+var styleShape=function(sh,a){
+  if(a.fillColor){if(typeof sh.SetFill==='function')sh.SetFill(fillOf(a.fillColor));else if(typeof sh.Fill==='function')sh.Fill(fillOf(a.fillColor));}
+  var dc=sh.GetDocContent&&sh.GetDocContent();if(!dc)return;
+  for(var j=0;j<dc.GetElementsCount();j++){var para=dc.GetElement(j);if(!para)continue;
+    if(a.alignment&&typeof para.SetJc==='function')para.SetJc(a.alignment);
+    for(var k=0;typeof para.GetElementsCount==='function'&&k<para.GetElementsCount();k++){
+      var run=para.GetElement(k);if(!run)continue;
+      if(a.fontFamily&&typeof run.SetFontFamily==='function')run.SetFontFamily(a.fontFamily);
+      if(a.fontSizePt&&typeof run.SetFontSize==='function')run.SetFontSize(a.fontSizePt*2);
+      if(a.textColor&&typeof run.SetFill==='function')run.SetFill(fillOf(a.textColor));
+      if(typeof a.bold==='boolean'&&typeof run.SetBold==='function')run.SetBold(a.bold);
+    }
+  }
+};
+var titleShape=function(sh,parts){var name=sh.GetName?sh.GetName():'';return sh===parts.title||/^oo:[^:]+:(title|leftTitle|rightTitle)(:|$)/.test(name);};
+var p=S.GetPresentation(),count=p.GetSlidesCount(),page=(args.slide||1)-1,pages=[],selected=[];
+if(args.operation!=='slides.theme'&&(page<0||page>=count)){reply(false,'slide_not_found',null);return;}
+if(args.operation==='slides.theme'){
+  var range=args.slides||'all';
+  if(range==='all'){for(var i=0;i<count;i++)pages.push(i);}
+  else {var bad=false;range.split(',').forEach(function(part){var ends=part.split('-'),lo=+ends[0],hi=+(ends[1]||ends[0]);if(hi>count)bad=true;for(var n=lo;n<=hi;n++)if(pages.indexOf(n-1)<0)pages.push(n-1);});if(bad){reply(false,'slide_not_found',null);return;}}
+}
+if(args.operation==='slide.styleElement'){
+  var slide=p.GetSlideByIndex(page),parts=partsOf(slide),target=args.target||'all';
+  selected=slide.GetAllShapes().filter(function(sh){var title=titleShape(sh,parts);return target==='all'||(target==='title'?title:!title&&!!(sh.GetDocContent&&sh.GetDocContent()));});
+  if(args.index){if(args.index>selected.length){reply(false,'element_not_found',null);return;}selected=[selected[args.index-1]];}
+  if(!selected.length){reply(false,'element_not_found',null);return;}
+}
+edit(function(){
+  if(args.operation==='slides.theme'){
+    var palettes={businessBlue:['#F8FAFC','#0F2942','#334155','#1D4ED8'],darkTech:['#0F172A','#F8FAFC','#CBD5E1','#38BDF8'],warmEditorial:['#FAF7F2','#292524','#57534E','#B45309'],emeraldClean:['#F4FAF7','#064E3B','#334155','#059669']};
+    var colors=palettes[args.palette||'businessBlue']||palettes.businessBlue;
+    pages.forEach(function(i){var sl=p.GetSlideByIndex(i),parts=partsOf(sl);sl.SetBackground(fillOf(args.backgroundColor||colors[0]));
+      sl.GetAllShapes().forEach(function(sh){var title=titleShape(sh,parts),dc=sh.GetDocContent&&sh.GetDocContent();var a={fontFamily:args.fontFamily,textColor:title?(args.titleColor||colors[1]):(args.bodyColor||colors[2])};
+        if(!dc||!linesOf(sh).length)a.fillColor=args.accentColor||colors[3];styleShape(sh,a);});});
+    return {slides:pages.length};
+  }
+  var sl=p.GetSlideByIndex(page),emu=function(key,fallback){return Math.round((has(key)?args[key]:fallback)*360000);};
+  if(args.operation==='slide.styleElement'){selected.forEach(function(sh){styleShape(sh,args);});return {slide:page+1,elements:selected.length};}
+  if(args.operation==='slide.insertShape'){
+    var sh=S.CreateShape(args.shapeType==='arrowRight'?'rightArrow':args.shapeType,emu('widthCm',8),emu('heightCm',3),args.fillColor?fillOf(args.fillColor):S.CreateNoFill(),S.CreateStroke(args.strokeColor?12700:0,args.strokeColor?fillOf(args.strokeColor):S.CreateNoFill()));
+    sh.SetPosition(emu('xCm',3),emu('yCm',5));
+    if(has('text')){var para=sh.GetDocContent().GetElement(0),run=S.CreateRun();run.AddText(args.text);run.SetFontSize(40);if(args.textColor)run.SetFill(fillOf(args.textColor));para.AddElement(run);}
+    sl.AddObject(sh);return {slide:page+1,shapeType:args.shapeType};
+  }
+  var data=args.rows.map(function(row){return String(row).split(/[|,，]/);}),headers=args.headers||[];
+  if(headers.length)data.unshift(headers);
+  var tbl=S.CreateTable(data.length,data[0].length);tbl.SetPosition(emu('xCm',3),emu('yCm',5));tbl.SetSize(emu('widthCm',27),emu('heightCm',9));
+  for(var r=0;r<data.length;r++)for(var c=0;c<data[r].length;c++){
+    var cell=tbl.GetRow(r).GetCell(c),dc=cell.GetContent(),para=dc.GetElement(0),run=S.CreateRun();run.AddText(String(data[r][c]));run.SetFontSize(32);
+    if(headers.length&&r===0){run.SetBold(true);if(typeof cell.SetShd==='function')cell.SetShd(fillOf(args.headerFill||'#DBEAFE'));}
+    para.AddElement(run);
+  }
+  sl.AddObject(tbl);return {slide:page+1,rows:data.length,columns:data[0].length};
+},'slide_updated');
+)JS";
+
 const char* const kSlidesReadScript = R"JS(
 var p=S.GetPresentation(),n=p.GetSlidesCount(),out=[];
 for(var i=0;i<n&&i<50;i++){var parts=partsOf(p.GetSlideByIndex(i)),o={slide:i+1,title:'',body:[]},other=[];
@@ -1545,6 +1604,9 @@ edit(function(){if(has(args.sheet))sh.SetActive();var fc=sh.GetRange(args.range)
         } else {
             body = officeScript(kSlideHelpers, kSlideAddScript, arguments);
         }
+    } else if (name == "slides.theme" || name == "slide.insertTable" || name == "slide.insertShape" || name == "slide.styleElement") {
+        auto slideArguments = arguments; slideArguments["operation"] = name;
+        body = officeScript(kSlideHelpers, kSlideEditScript, slideArguments);
     } else if (name == QStringLiteral("slide.setText")) {
         body = officeScript(kSlideHelpers, kSlideSetTextScript, arguments);
     } else if (name == QStringLiteral("table.read")) {

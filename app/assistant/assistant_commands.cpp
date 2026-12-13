@@ -2,6 +2,7 @@
 #include "document_style.h"
 
 #include <QHash>
+#include <QJsonDocument>
 #include <QRegularExpression>
 
 #include <algorithm>
@@ -391,6 +392,36 @@ QList<CommandSpec> buildCatalog()
          {A{QStringLiteral("name"), ArgumentType::String, true, 31, QStringLiteral("新名称，1 到 31 个字，不能有 [ ] : * ? / \\。")},
           sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
+        {"slides.theme", "演示文稿主题", "切换演示文稿配色，默认商务蓝，可撤销。",
+         {A{"palette", ArgumentType::Choice, false, 0, "配色方案。", {"businessBlue", "darkTech", "warmEditorial", "emeraldClean", "custom"}},
+          colorArgument("backgroundColor", "背景色", false), colorArgument("titleColor", "标题色", false),
+          colorArgument("bodyColor", "正文色", false), colorArgument("accentColor", "强调色", false),
+          A{"fontFamily", ArgumentType::String, false, 80, "字体名称。"}, rangeArgument("slides", "页")}, CommandTarget::Editor, true, true, "presentation"},
+        {"slide.insertTable", "幻灯片插入表格", "插入真实表格，每行以竖线或逗号分列，可撤销。",
+         {A{"slide", ArgumentType::Integer, false, 0, "页码，默认 1。", {}, 1, 500},
+          A{"headers", ArgumentType::Lines, false, 1000, "表头，每项一列。", {}, 0, 50},
+          A{"rows", ArgumentType::Lines, true, 4000, "真实数据行，以竖线或逗号分列。", {}, 1, 100},
+          A{"xCm", ArgumentType::Number, false, 0, "横坐标，默认 3cm。", {}, 0, 100},
+          A{"yCm", ArgumentType::Number, false, 0, "纵坐标，默认 5cm。", {}, 0, 100},
+          A{"widthCm", ArgumentType::Number, false, 0, "宽度，默认 27cm。", {}, 0.1, 100},
+          A{"heightCm", ArgumentType::Number, false, 0, "高度，默认 9cm。", {}, 0.1, 100}, colorArgument("headerFill", "表头色", false)}, CommandTarget::Editor, true, true, "presentation"},
+        {"slide.insertShape", "幻灯片插入形状", "插入可编辑矢量形状，可撤销。",
+         {A{"slide", ArgumentType::Integer, false, 0, "页码，默认 1。", {}, 1, 500},
+          A{"shapeType", ArgumentType::Choice, true, 0, "形状类型。", {"rect", "roundRect", "ellipse", "arrowRight", "line"}},
+          A{"text", ArgumentType::String, false, 2000, "形状内文字。"}, colorArgument("fillColor", "填充色", false),
+          colorArgument("strokeColor", "描边色", false), colorArgument("textColor", "文字色", false),
+          A{"xCm", ArgumentType::Number, false, 0, "横坐标，默认 3cm。", {}, 0, 100},
+          A{"yCm", ArgumentType::Number, false, 0, "纵坐标，默认 5cm。", {}, 0, 100},
+          A{"widthCm", ArgumentType::Number, false, 0, "宽度，默认 8cm。", {}, 0.1, 100},
+          A{"heightCm", ArgumentType::Number, false, 0, "高度，默认 3cm。", {}, 0.1, 100}}, CommandTarget::Editor, true, true, "presentation"},
+        {"slide.styleElement", "幻灯片元素样式", "修改指定页文本或形状，index 为目标中的序号，可撤销。",
+         {A{"slide", ArgumentType::Integer, false, 0, "页码，默认 1。", {}, 1, 500},
+          A{"target", ArgumentType::Choice, false, 0, "默认 all。", {"title", "body", "all"}},
+          A{"index", ArgumentType::Integer, false, 0, "目标中的序号。", {}, 1, 10000},
+          A{"fontFamily", ArgumentType::String, false, 80, "字体名称。"},
+          A{"fontSizePt", ArgumentType::Number, false, 0, "字号，单位磅。", {}, 6, 144},
+          colorArgument("textColor", "文字色", false), colorArgument("fillColor", "填充色", false), boolArgument("bold", "加粗"),
+          A{"alignment", ArgumentType::Choice, false, 0, "段落对齐。", {"left", "center", "right"}}}, CommandTarget::Editor, true, true, "presentation"},
         // Presentations.
         {QStringLiteral("slides.read"), QStringLiteral("读取幻灯片"),
          QStringLiteral("按顺序列出每一页幻灯片的标题、副标题和正文各行（最多 50 页），以及现在在第几页。"),
@@ -677,6 +708,33 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             return failure("invalid_argument", QStringLiteral("参数 %1 只能是 %2。").arg(argument.name, argument.choices.join(QStringLiteral("、"))));
     }
     const auto& args = command.arguments;
+    if (command.name == "slides.theme" && args.contains("slides")) {
+        static const QRegularExpression pages("^(?:all|[1-9][0-9]*(?:-[1-9][0-9]*)?(?:,[1-9][0-9]*(?:-[1-9][0-9]*)?)*)$");
+        const auto range = args["slides"].toString();
+        if (!pages.match(range).hasMatch()) return failure("invalid_argument", "页码范围无效。");
+        if (range != "all") for (const auto& part : range.split(',')) {
+            const auto ends = part.split('-');
+            if (ends.first().toLongLong() > 500 || ends.last().toLongLong() > 500 || ends.first().toLongLong() > ends.last().toLongLong())
+                return failure("invalid_argument", "页码范围应递增且不超过 500。");
+        }
+    }
+    if (command.name == "slide.styleElement") {
+        bool any = false;
+        for (auto key : {"fontFamily", "fontSizePt", "textColor", "fillColor", "bold", "alignment"}) any = any || args.contains(key);
+        if (!any) return failure("missing_argument", "请提供至少一项样式。");
+    }
+    if (command.name == "slide.insertTable") {
+        int columns = 0;
+        for (const auto& row : args["rows"].toArray()) {
+            const auto text = row.toVariant().toString();
+            const int count = int(text.split(QRegularExpression("[|,，]")).size());
+            if (text.trimmed().isEmpty() || count > 50 || (columns && count != columns))
+                return failure("invalid_argument", "表格须有内容，各行列数须一致且最多 50 列。");
+            columns = count;
+        }
+        if (args.contains("headers") && args["headers"].toArray().size() != columns)
+            return failure("invalid_argument", "表头列数须与数据一致。");
+    }
     if (command.name == "cells.conditionalFormat") {
         const QString rule = args.value("rule").toString();
         if (rule != "top10" && rule != "colorScale" && rule != "dataBar" && args.value("value").toString().trimmed().isEmpty())
@@ -1024,6 +1082,12 @@ QString describeCommand(const AssistantCommand& command)
             a.value(QStringLiteral("title")).toString(),
             points ? QStringLiteral("，%1 个要点").arg(points) : QString());
     }
+    if (command.name == "slides.theme") {
+        static const QMap<QString, QString> names{{"businessBlue", "商务蓝"}, {"darkTech", "深色科技风"}, {"warmEditorial", "暖米杂志风"}, {"emeraldClean", "翡翠极简风"}, {"custom", "自定义"}};
+        return QString("将%1主题改为%2，可撤销。参数 %3").arg(a.contains("slides") ? "第 " + a["slides"].toString() + " 页" : "整套演示文稿", names.value(a["palette"].toString("businessBlue")), QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
+    }
+    if (command.name == "slide.insertTable" || command.name == "slide.insertShape" || command.name == "slide.styleElement")
+        return QString("第 %1 页%2，可撤销。参数 %3").arg(a["slide"].toInt(1)).arg(findCommand(command.name)->title, QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
     if (command.name == QStringLiteral("slide.setText")) {
         static const QHash<QString, QString> parts{{QStringLiteral("title"), QStringLiteral("标题")},
                                                    {QStringLiteral("subtitle"), QStringLiteral("副标题")},
