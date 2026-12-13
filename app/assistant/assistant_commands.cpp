@@ -2,6 +2,8 @@
 #include "document_style.h"
 
 #include <QHash>
+#include <QMap>
+#include <QSet>
 #include <QJsonDocument>
 #include <QRegularExpression>
 
@@ -277,6 +279,11 @@ QList<CommandSpec> buildCatalog()
           A{QStringLiteral("row"), ArgumentType::Integer, false, 0, QStringLiteral("行号。"), {}, 1, 500},
           A{QStringLiteral("column"), ArgumentType::Integer, false, 0, QStringLiteral("列号。"), {}, 1, 100}},
          CommandTarget::Editor, true, false},
+        {"editor.runApi", "执行高级文档脚本",
+         "仅在标准命令无法实现复杂版式或元素时，确认后在隔离沙盒内执行 ONLYOFFICE Document Builder 脚本，支持一步撤销。",
+         {A{"summary", ArgumentType::String, true, 300, "用通俗简体中文说明会改动什么。"},
+          A{"code", ArgumentType::String, true, 8192, "仅使用 Api 和 doc 的同步脚本，循环必须带大括号。"}},
+         CommandTarget::Editor, true, true, "any"},
         {QStringLiteral("edit.undo"), QStringLiteral("撤销"),
          QStringLiteral("撤销编辑器中的上一步操作。"), {}, CommandTarget::Editor, true, true, QStringLiteral("any")},
         {QStringLiteral("edit.redo"), QStringLiteral("重做"),
@@ -596,6 +603,190 @@ bool commandFitsDocument(const CommandSpec& spec, const QString& kind)
     return spec.documents == (kind.isEmpty() ? QStringLiteral("text") : kind);
 }
 
+// 严格模式不能把 eval、arguments 和保留字用作形参，另在词法层拒绝。
+const QStringList& runApiShadowNames()
+{
+    static const auto names = QStringLiteral(
+        "window document globalThis self top parent frames fetch XMLHttpRequest WebSocket EventSource "
+        "navigator location localStorage sessionStorage indexedDB cookie open importScripts Worker SharedWorker "
+        "ServiceWorker AscDesktopEditor Asc AscCommon AscCommonWord AscCommonExcel AscCommonSlide AscFormat "
+        "chrome process require module exports qt cef postMessage alert confirm prompt ActiveXObject WScript "
+        "Function AsyncFunction GeneratorFunction constructor __proto__ prototype setPrototypeOf getPrototypeOf "
+        "Reflect Proxy setTimeout setInterval requestAnimationFrame callee __steps __t0 "
+        "AscBuilder editor api reply edit Promise queueMicrotask MutationObserver WebAssembly RegExp "
+        "Object getOwnPropertyDescriptor getOwnPropertyDescriptors defineProperty defineProperties "
+        "__defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__").split(' ');
+    return names;
+}
+
+bool prepareRunApiScript(const QString& code, QString* instrumented, QString* error)
+{
+    if (error) error->clear();
+    const auto reject = [&](const QString& reason) {
+        if (error) *error = reason;
+        return false;
+    };
+    if (code.size() > 8192) return reject("脚本不能超过 8192 个字符。");
+    static const auto forbidden = [] {
+        const auto& names = runApiShadowNames();
+        QSet<QString> words(names.begin(), names.end());
+        // 禁止用户吞掉守卫异常、异步延后写入，或在事务结束后恢复执行。
+        for (const auto* word : {"eval", "arguments", "import", "with", "debugger", "__step",
+                                 "try", "catch", "finally", "async", "await", "yield", "this", "class"})
+            words.insert(word);
+        return words;
+    }();
+    struct Token {
+        QString text;
+        qsizetype start;
+        qsizetype pair = -1;
+        bool literal = false;
+    };
+    QList<Token> tokens;
+    QList<qsizetype> stack;
+    const QString opening = "([{", closing = ")]}";
+    const auto newline = [](QChar c) {
+        return c == '\n' || c == '\r' || c == QChar(0x2028) || c == QChar(0x2029);
+    };
+    const auto wordChar = [](QChar c) { return c.isLetterOrNumber() || c == '_' || c == '$'; };
+    for (qsizetype i = 0; i < code.size();) {
+        const qsizetype start = i;
+        const auto c = code.at(i++);
+        const auto next = i < code.size() ? code.at(i) : QChar();
+        if (c.isSpace() || c == QChar(0xfeff)) continue;
+        if (c == '/' && next == '/') {
+            while (i < code.size() && !newline(code.at(i))) ++i;
+            continue;
+        }
+        if (c == '/' && next == '*') {
+            const auto end = code.indexOf("*/", i + 1);
+            if (end < 0) return reject("脚本块注释未闭合。");
+            i = end + 2;
+            continue;
+        }
+        if (c == '\'' || c == '"' || c == QChar(0x60)) {
+            bool closed = false;
+            while (i < code.size()) {
+                const auto ch = code.at(i++);
+                if (ch == c) { closed = true; break; }
+                if (c == QChar(0x60) && ch == '$' && i < code.size() && code.at(i) == '{')
+                    return reject("不支持模板字符串插值，请使用普通文本。");
+                if (ch == '\\' && i < code.size()) {
+                    if (code.at(i++) == '\r' && i < code.size() && code.at(i) == '\n') ++i;
+                } else if (c != QChar(0x60) && (ch == '\n' || ch == '\r')) break;
+            }
+            if (!closed) return reject("脚本字符串未闭合。");
+            tokens.append({code.mid(start, i - start), start, -1, true});
+            continue;
+        }
+        if (c == '\\') return reject("标识符中不能使用转义字符。");
+        if ((c == '<' && QStringView(code).mid(start, 4) == u"<!--")
+            || (c == '-' && QStringView(code).mid(start, 3) == u"-->"))
+            return reject("脚本不支持 HTML 注释。");
+        if (wordChar(c)) {
+            while (i < code.size() && wordChar(code.at(i))) ++i;
+        } else if (c == '=' && next == '>') {
+            ++i;
+        } else if (c == '/') {
+            // 只接受确定是除法的斜杠，不能把正则内容当作代码或注释。
+            static const QStringList prefix{"return", "throw", "case", "void", "typeof", "delete",
+                                             "in", "of", "instanceof", "else", "do", "new", "default", "break", "continue"};
+            if (tokens.isEmpty() || !wordChar(tokens.last().text.front()) || prefix.contains(tokens.last().text))
+                return reject("不支持正则字面量或有歧义的斜杠，请将被除数赋给变量。");
+        } else if (c.unicode() > 127 || c.isNull()) {
+            return reject("脚本含不支持的代码字符。");
+        }
+        const QString word = code.mid(start, i - start);
+        if (forbidden.contains(word)) return reject(QString("脚本不能使用 %1。").arg(word));
+        const auto pos = tokens.size();
+        tokens.append({word, start});
+        if (opening.contains(c)) stack.append(pos);
+        if (closing.contains(c)) {
+            if (stack.isEmpty()) return reject("脚本括号不匹配。");
+            const auto left = stack.takeLast();
+            if (tokens[left].text.front() != opening.at(closing.indexOf(c))) return reject("脚本括号不匹配。");
+            tokens[pos].pair = left;
+            tokens[left].pair = pos;
+        }
+    }
+    if (!stack.isEmpty()) return reject("脚本括号未闭合。");
+    if (tokens.isEmpty()) return reject("脚本不能为空。");
+
+    const auto at = [&](qsizetype i) -> QString {
+        return i >= 0 && i < tokens.size() ? tokens.at(i).text : QString();
+    };
+    QSet<qsizetype> tails;
+    QMap<qsizetype, QString> insertions;
+    for (qsizetype i = 0; i < tokens.size(); ++i) {
+        const auto& token = tokens.at(i);
+        const auto& word = token.text;
+        if (token.literal && at(i + 1) == ":"
+            && (at(i - 1) == "{" || at(i - 1) == ",")) {
+            const auto name = word.mid(1, word.size() - 2);
+            if (name.contains('\\') || forbidden.contains(name)) return reject("脚本不能使用该属性名。");
+        }
+        if (word == "[") {
+            const auto prev = at(i - 1);
+            if ((prev == "{" || prev == ",") && at(token.pair + 1) == ":")
+                return reject("不支持计算属性名。");
+            const bool access = !prev.isEmpty() && prev != "return" && prev != "throw" && prev != "case"
+                && (wordChar(prev.front()) || tokens.at(i - 1).literal || prev == ")" || prev == "]"
+                    || prev == "}" || prev == ".");
+            const auto& key = tokens.at(i + 1);
+            if (key.literal) {
+                const auto name = key.text.mid(1, key.text.size() - 2);
+                if (forbidden.contains(name) || name.contains("\\u") || name.contains("\\x")
+                    || (access && name.contains('\\'))) return reject("脚本不能访问该属性或使用转义属性名。");
+            }
+            if (access) {
+                if (token.pair != i + 2) return reject("下标只支持固定属性或单个数字索引。");
+                if (!key.literal) {
+                    if (!wordChar(key.text.front())) return reject("请使用数字索引。");
+                    if (!key.text.front().isDigit()) {
+                        insertions[key.start] = "__step.index(";
+                        insertions[tokens.at(token.pair).start] = ")";
+                    }
+                }
+            }
+        }
+        qsizetype body = -1;
+        if (word == "do") {
+            body = i + 1;
+            if (at(body) == "{") {
+                const auto tail = tokens.at(body).pair + 1;
+                if (at(tail) != "while" || at(tail + 1) != "(") return reject("do 循环缺少 while 条件。");
+                tails.insert(tail);
+            }
+        } else if (word == "for" || word == "while") {
+            if (tails.contains(i)) continue;
+            if (at(i + 1) != "(") return reject("循环条件必须使用圆括号。");
+            body = tokens.at(i + 1).pair + 1;
+        } else if (word == "function") {
+            const auto args = i + (at(i + 1) == "(" ? 1 : 2);
+            if (at(i + 1) == "*" || at(args) != "(") return reject("请使用普通同步函数。");
+            body = tokens.at(args).pair + 1;
+            if (at(body) != "{") return reject("函数必须使用大括号 { }。");
+        } else if (word == "=>" && at(i + 1) == "{") {
+            body = i + 1;
+        }
+        if (body < 0) continue;
+        if (at(body) != "{") return reject("循环必须使用大括号 { }。");
+        insertions[tokens.at(body).start + 1] = "__step();";
+    }
+    if (instrumented) {
+        QString output;
+        qsizetype start = 0;
+        for (auto it = insertions.cbegin(); it != insertions.cend(); ++it) {
+            output += QStringView(code).mid(start, it.key() - start);
+            output += it.value();
+            start = it.key();
+        }
+        output += QStringView(code).mid(start);
+        *instrumented = output;
+    }
+    return true;
+}
+
 CommandOutcome validateCommand(const AssistantCommand& command)
 {
     const CommandSpec* spec = command.source == CommandSource::External ? externalCommand(command.name) : findCommand(command.name);
@@ -708,6 +899,11 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             return failure("invalid_argument", QStringLiteral("参数 %1 只能是 %2。").arg(argument.name, argument.choices.join(QStringLiteral("、"))));
     }
     const auto& args = command.arguments;
+    if (command.name == "editor.runApi") {
+        if (args["summary"].toString().trimmed().isEmpty()) return failure("invalid_argument", "请填写改动摘要。");
+        QString error;
+        if (!prepareRunApiScript(args["code"].toString(), nullptr, &error)) return failure("invalid_argument", error);
+    }
     if (command.name == "slides.theme" && args.contains("slides")) {
         static const QRegularExpression pages("^(?:all|[1-9][0-9]*(?:-[1-9][0-9]*)?(?:,[1-9][0-9]*(?:-[1-9][0-9]*)?)*)$");
         const auto range = args["slides"].toString();
@@ -894,6 +1090,8 @@ QString formatWords(const QJsonObject& arguments)
 
 QString describeCommand(const AssistantCommand& command)
 {
+    if (command.name == "editor.runApi")
+        return command.arguments["summary"].toString() + "\n（将在隔离沙盒内执行，支持一步撤销）";
     if (command.name == QStringLiteral("sheet.freeze")) {
         const auto a = command.arguments;
         const auto unfreeze = a.value(QStringLiteral("unfreeze"));

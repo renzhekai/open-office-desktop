@@ -329,7 +329,7 @@ private:
     void offerDiagnosis(const QString& request, const QString& text, const QJsonObject& outline, bool truncated);
     void confirmDraft(const QString& request, const QString& genre);
     void rememberPreview(const QString& kind, const QString& fact);
-    void rememberEdit(const AssistantCommand& command, bool replaceAll);
+    void rememberEdit(const AssistantCommand& command, bool replaceAll, const QJsonObject& value = {});
     bool m_replacingDocument = false;
     bool m_speedAdviceShown = false;  // the "slow model" card appears once per session
     bool setMcpEnabled(bool enabled);

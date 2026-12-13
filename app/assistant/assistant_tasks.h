@@ -43,6 +43,7 @@ struct TaskSpec {
 };
 
 const QList<TaskSpec>& taskCatalog();
+QString cloudEditorInstructions();
 const TaskSpec* findTask(const QString& id);
 QList<const TaskSpec*> tasksFor(TaskScope scope); // the quick actions of a scope
 

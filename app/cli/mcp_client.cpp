@@ -62,6 +62,10 @@ QJsonObject example(const CommandSpec& s)
         if ((a.name=="paragraphs" || a.name=="columns" || a.name=="rows") && a.type==ArgumentType::String) v="1";
         values[a.name]=v;
     }
+    if (s.name=="editor.runApi") {
+        values["summary"]="将文字文档的首段居中";
+        values["code"]="if (kind === 'text') { doc.GetElement(0).SetJc('center'); }";
+    }
     if (s.name=="page.setup") values["columns"]=2;
     if (s.name=="document.headerFooter") values["pageNumbers"]=true;
     if (s.name=="table.style") values["preset"]="threeLine";

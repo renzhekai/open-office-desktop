@@ -588,6 +588,8 @@ private slots:
         QCOMPARE(fake.requests.last().first, QStringLiteral("/v1/chat/completions"));
         QCOMPARE(fake.requestHeaders.last().value("authorization"), QByteArray("Bearer test-key"));
         const QJsonObject sent = fake.chatRequests().last();
+        QVERIFY(QJsonDocument(sent["tools"].toArray()).toJson().contains("editor_runApi"));
+        QVERIFY(sent["messages"].toArray().first().toObject()["content"].toString().contains("第一层标准命令"));
         QCOMPARE(sent.value(QStringLiteral("model")).toString(), QStringLiteral("fake-model"));
         QVERIFY(sent.value(QStringLiteral("messages")).toArray().first().toObject().value(QStringLiteral("content")).toString()
                     .contains(QStringLiteral("云端服务")));
@@ -1005,13 +1007,67 @@ private slots:
         QVERIFY(assistant.state() == LocalAiState::Ready);
     }
 
+    void runApiGuards()
+    {
+        QString error, script;
+        const QStringList unsafe{
+            "fetch('x')", "window", "document.cookie", "eval('x')", "Function('')",
+            "({}).constructor.constructor", "x.__proto__", "x[\"constructor\"]", "x['eval']",
+            "AscDesktopEditor", "Asc.editor", "XMLHttpRequest", "WebSocket", "localStorage",
+            "\\u0065val", "x['\\x65val']", "setTimeout()", "`${eval(1)}`",
+            "while(true) x++;", "for(;;);", "do x++; while(true)", "while (true) {",
+            "var s='", "/*", "(]", "  ", "__step()", "arguments", "try {} catch(e) {}",
+            "x['con'+'structor']", "x[ /* 注释 */ 'fetch']", "x['__proto__']", "x['window']",
+            "x['\\u0065val']", "const { [key]: value } = doc;", "({ 'constructor': 1 })",
+            QString(8193, 'x')
+        };
+        for (const auto& code : unsafe) {
+            QVERIFY2(!prepareRunApiScript(code, &script, &error), qPrintable(code.left(80)));
+            QVERIFY(!error.isEmpty());
+            QVERIFY(!validateCommand({"editor.runApi", {{"summary","修改首段"}, {"code", code}}, CommandSource::External}).ok);
+        }
+        for (const QString& summary : QStringList{"", "  ", QString(301, QChar(0x5b57))})
+            QVERIFY(!validateCommand({"editor.runApi", {{"summary", summary}, {"code","doc.GetElement(0);"}}}).ok);
+        const QString text = "doc.GetElement(0).AddText(\"Windows 11 兼容性报告\");"
+                             "/* for (;;) { fetch */ // eval\nvar s='while (true) {}'; var t=`window`;";
+        QVERIFY2(prepareRunApiScript(text, &script, &error), qPrintable(error));
+        QCOMPARE(script, text);
+        const QString loops = "while (true) { x++; } for (var i=0;i<10;i++) { doc.GetElement(i); }";
+        QVERIFY(prepareRunApiScript(loops, &script, &error));
+        QCOMPARE(script, "while (true) {__step(); x++; } for (var i=0;i<10;i++) {__step(); doc.GetElement(i); }");
+        QVERIFY(prepareRunApiScript("do {function f(x){return x;} [1].map(x=>{return x;});} while(false);", &script, &error));
+        QCOMPARE(script, "do {__step();function f(x){__step();return x;} [1].map(x=>{__step();return x;});} while(false);");
+        QVERIFY(prepareRunApiScript("var list = [1, 2]; return list[i];", &script, &error));
+        QCOMPARE(script, "var list = [1, 2]; return list[__step.index(i)];");
+        QVERIFY(prepareRunApiScript("for (;;) {}", &script, &error));
+        QCOMPARE(script, "for (;;) {__step();}");
+        QVERIFY(prepareRunApiScript(QString(8192, 'x'), nullptr, &error));
+        const AssistantCommand cmd{"editor.runApi", {{"summary","修改首段"}, {"code",text}}, CommandSource::External};
+        QVERIFY(validateCommand(cmd).ok);
+        QVERIFY(describeCommand(cmd).startsWith("修改首段\n"));
+        for (const auto* kind : {"text", "spreadsheet", "presentation"})
+            QVERIFY(commandFitsDocument(*externalCommand(cmd.name), kind));
+    }
+
+    void runApiExcludedFromLocalModel()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("qwen3:4b", 2.5, "qwen3", {"completion", "tools"})});
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        LocalAssistant assistant;
+        assistant.refresh();
+        QTRY_COMPARE(assistant.model(), QString("qwen3:4b"));
+        QVERIFY(!assistant.tools().isEmpty());
+        QVERIFY(!QJsonDocument(assistant.tools()).toJson().contains("editor_runApi"));
+    }
+
     void toolsMirrorTheCommandCatalog()
     {
         LocalAssistant assistant;
         const QJsonArray tools = assistant.tools();
         int forText = 0;
         for (const CommandSpec& spec : commandCatalog()) forText += commandFitsDocument(spec, QStringLiteral("text")) ? 1 : 0;
-        QCOMPARE(tools.size(), forText - 1); // listing commands means nothing to a model
+        QCOMPARE(tools.size(), forText - 2); // 本地模型排除命令列表和高级脚本
         // Each kind of document gets the commands written for it, and the ones for any document.
         const auto names = [&assistant] {
             QStringList list;

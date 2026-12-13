@@ -19,6 +19,15 @@
 #include <functional>
 
 namespace openoffice {
+
+QString cloudEditorInstructions()
+{
+    return QStringLiteral("\n优先使用第一层标准命令。仅当第一层标准命令无法实现复杂定制版式或元素时才调用 "
+                          "editor_runApi（editor.runApi）。summary 必须用通俗简体中文描述改动及范围，等待用户确认。"
+                          "脚本仅使用 Api 和 doc 的公开方法，所有 for/while/do 循环必须带 { }，仅支持同步操作，"
+                          "不要使用异常捕获、动态属性名或模板插值。\n");
+}
+
 namespace {
 
 QList<TaskSpec> buildTasks()

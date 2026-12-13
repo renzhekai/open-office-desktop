@@ -39,7 +39,7 @@ void saveModel(const QString& name)
 
 QString systemPrompt(const QString& context, bool cloud, const QString& kind)
 {
-    const QString intro = QStringLiteral("你通过云端服务运行，用户已同意把提问和文档内容发给这个服务。");
+    const QString intro = QStringLiteral("你通过云端服务运行，用户已同意把提问和文档内容发给这个服务。") + cloudEditorInstructions();
     if (kind == QStringLiteral("spreadsheet") || kind == QStringLiteral("presentation")) {
         const bool sheet = kind == QStringLiteral("spreadsheet");
         QString prompt = QStringLiteral("你是 Open Office 里的办公助手，现在打开的是%1。").arg(sheet ? QStringLiteral("表格") : QStringLiteral("演示文稿"))
@@ -75,7 +75,7 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
         return prompt;
     }
     QString prompt = QStringLiteral("你是 Open Office 文字处理软件里的办公助手。") + (cloud
-        ? QStringLiteral("你通过云端服务运行，用户已同意把提问和文档内容发给这个服务。")
+        ? intro
         : QStringLiteral("你运行在用户自己的电脑上，不联网。")) + QStringLiteral(
         "用简体中文回答，简洁、友好，面向不熟悉电脑的人；可以用 Markdown 列表和表格。\n"
         "审阅和评价必须逐项引用具体段落号或原文短句，说明问题和可直接采用的改法。禁止只说整体不错、丰富论据、增强逻辑性。\n"
@@ -697,7 +697,12 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
         m_pendingTool = function.value(QStringLiteral("name")).toString();
         ++m_rounds;
         emit replyFinished(content, true);
-        emit commandProposed({commandName(m_pendingTool), arguments.toObject(), CommandSource::Assistant});
+        const AssistantCommand proposal{commandName(m_pendingTool), arguments.toObject(), CommandSource::Assistant};
+        if (!cloud() && proposal.name == "editor.runApi") {
+            commandFinished(proposal, {false, "unsupported_command", "请使用本地模型可用的标准命令。", {}});
+            return;
+        }
+        emit commandProposed(proposal);
         return;
     }
     setState(LocalAiState::Ready);
@@ -1005,6 +1010,7 @@ QJsonArray LocalAssistant::tools() const
     for (const QJsonValue& value : commandCatalogJson()) {
         const QJsonObject tool = value.toObject();
         const QString name = tool.value(QStringLiteral("name")).toString();
+        if (!cloud() && name == "editor.runApi") continue;
         if (name == QStringLiteral("assistant.listCommands")) continue; // meaningless to a model
         // Only what works in the open document: a spreadsheet gets the sheet commands, and so on.
         const CommandSpec* spec = findCommand(name);

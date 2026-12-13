@@ -24,6 +24,7 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -1790,6 +1791,47 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
             finishNow({false, QStringLiteral("unsupported_command"), QStringLiteral("当前编辑引擎不支持这个命令。"), {}});
             return;
         }
+        const auto submit = [this, command, done, quiet, replaceAll](const QJsonObject& args) {
+            const quint64 requestId = ++m_nextRequestId;
+            const EngineResult accepted = m_engine->requestEditorCommand(requestId, command.name, args);
+            if (!accepted.ok) {
+                finishAssistantCommand(command, {false, accepted.code, accepted.message, {}}, done, quiet);
+                return;
+            }
+            m_replacingDocument = replaceAll;
+            m_assistantEditorRequest = requestId;
+            m_assistantCommand = command;
+            m_assistantDone = done;
+            m_assistantQuiet = quiet;
+            m_assistantBall->setWorking(true);
+        };
+        // 所有来源共用这一处确认。按钮只绑定已展示的命令，外部参数无法指定已确认。
+        if (command.name == "editor.runApi") {
+            const auto key = documentKey();
+            const auto conversation = m_conversation.id;
+            const QDeadlineTimer deadline(command.source == CommandSource::External ? 120000 : -1);
+            const auto decline = [this, command, done, quiet](const QString& reason) {
+                finishAssistantCommand(command, {false, "declined", reason, {}}, done, quiet);
+            };
+            m_assistantAction->setChecked(true);
+            updateAssistantVisibility();
+            m_assistantBall->showCard(spec->title, describeCommand(command), {
+                {"确认执行", [this, command, key, conversation, deadline, submit, decline] {
+                    if (!m_documentOpened || key != documentKey() || conversation != m_conversation.id
+                        || deadline.hasExpired() || m_pendingRequestId || m_waitingForSavedState || m_pdfTemp
+                        || m_assistantEditorRequest || m_assistantHostRequest || !m_engine
+                        || !m_engine->supportsEditorCommand(command.name))
+                        return decline("文档状态已变化或确认已过期，请重新发起。");
+                    auto args = command.arguments;
+                    QString script, error;
+                    if (!prepareRunApiScript(args["code"].toString(), &script, &error)) return decline(error);
+                    args["instrumented"] = script;
+                    submit(args);
+                }},
+                {"取消", [decline] { decline("已取消执行高级文档脚本。"); }}
+            }, true);
+            return;
+        }
         QJsonObject engineArguments = command.arguments;
         // Markdown becomes real formatting: the editor pastes the converted HTML.
         // A model that wrote Markdown without saying so gets formatting too, not "###" in the text.
@@ -1802,19 +1844,7 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
         // 仅由用户点击“替换全文”进入。公开命令和模型参数中不提供该位置。
         if (replaceAll) engineArguments.insert("position", "replaceDocument");
         for (auto it = bodyFormat.begin(); it != bodyFormat.end(); ++it) engineArguments.insert(it.key(), it.value());
-        const quint64 requestId = ++m_nextRequestId;
-        const EngineResult accepted = m_engine->requestEditorCommand(requestId, command.name, engineArguments);
-        if (!accepted.ok) {
-            finishNow({false, accepted.code, accepted.message, {}});
-            return;
-        }
-        // Accepted is not done: the panel waits for the editor's own report.
-        m_replacingDocument = replaceAll;
-        m_assistantEditorRequest = requestId;
-        m_assistantCommand = command;
-        m_assistantDone = std::move(done);
-        m_assistantQuiet = quiet;
-        m_assistantBall->setWorking(true);
+        submit(engineArguments);
         return;
     }
     if (command.name == "document.open" || command.name == "document.close" || command.name == "document.exportPdf") {
@@ -1928,7 +1958,9 @@ void MainWindow::handleEditorCommandFinished(quint64 requestId, const EngineResu
     const bool quiet = m_assistantQuiet;
     m_assistantQuiet = false;
     const AssistantCommand command = m_assistantCommand;
-    const CommandOutcome outcome{result.ok, result.code, result.message, value};
+    CommandOutcome outcome{result.ok, result.code, result.message, value};
+    if (result.ok && command.name == "editor.runApi")
+        outcome.value["summary"] = command.arguments["summary"];
     const bool replaced = m_replacingDocument;
     m_replacingDocument = false;
     // A table written into the document is read back and compared with what was meant, so a
@@ -1955,21 +1987,23 @@ void MainWindow::handleEditorCommandFinished(quint64 requestId, const EngineResu
         });
         return;
     }
-    if (outcome.ok) rememberEdit(command, replaced);
+    if (outcome.ok) rememberEdit(command, replaced, outcome.value);
     finishAssistantCommand(command, outcome, done, quiet);
 }
 
-void MainWindow::rememberEdit(const AssistantCommand& command, bool replaceAll)
+void MainWindow::rememberEdit(const AssistantCommand& command, bool replaceAll, const QJsonObject& value)
 {
     const auto* spec = findCommand(command.name);
     if (!spec || !spec->changesDocument || m_conversation.messages.isEmpty()
-        || (command.source == CommandSource::External && command.name != "edit.undo")) return;
+        || (command.source == CommandSource::External && command.name != "edit.undo" && command.name != "editor.runApi")) return;
     auto& focus = m_localAi->focus();
     focus.documentKey = documentKey();
     focus.lastActionKind = command.name;
     const auto text = command.arguments["text"].toString();
     QString fact = describeCommand(command);
-    if (command.name == "text.insert") {
+    if (command.name == "editor.runApi") {
+        fact = QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
+    } else if (command.name == "text.insert") {
         focus.lastParagraph = 0;
         focus.lastDraftText = text;
         focus.lastActionKind = replaceAll ? "replaceDocument" : "insert";
@@ -3807,6 +3841,10 @@ void MainWindow::handleProposedCommand(const AssistantCommand& proposed)
 {
     // "放在文末": the end of the document, whatever position the model chose.
     AssistantCommand command = proposed;
+    if (command.name == "editor.runApi") {
+        runAssistantCommand(command, {}, !validateCommand(command).ok);
+        return;
+    }
     if (m_designing) {
         if (!m_styleTargets.isEmpty() && command.name.startsWith("format.")) {
             // 以大纲核准明确指令的范围，尤其防止小模型把全部小标题缩成选区。

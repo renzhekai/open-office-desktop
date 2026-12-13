@@ -1524,6 +1524,57 @@ private slots:
         }
     }
 
+    void runApiRequiresExplicitConfirmation()
+    {
+        FakeOllama server;
+        QString error;
+        QVERIFY(openoffice::saveCloudProvider({"script", "模拟云端", QString::fromLatin1(server.url()+"/v1"), {"model"}}, "mock", &error));
+        ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "cloud:script/model");
+        const QJsonObject args{{"summary","将首段居中"}, {"code","for(var i=0;i<1;i++){doc.GetElement(i).SetJc('center');}"}};
+        server.chats = {FakeOllama::sse({}, "editor_runApi", args), FakeOllama::sse({"操作完成"})};
+        ControlledEngine engine;
+        engine.editorCommands << "editor.runApi";
+        engine.answerReads = true;
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        openFixture(window, engine, "text-table.docx");
+        panel->expand();
+        QTRY_VERIFY(window.localAssistant()->cloud());
+        QTRY_VERIFY(engine.readCalls > 0);
+        QTRY_VERIFY(!panel->working());
+        auto button = [panel](const QString& label) -> QPushButton* {
+            for (auto* b : panel->findChildren<QPushButton*>())
+                if (b->isEnabled() && b->text() == label) return b;
+            return nullptr;
+        };
+        QSignalSpy cards(panel, &openoffice::AssistantBall::cardShown);
+        panel->submitText("优化样式");
+        QTRY_VERIFY(button("确认执行"));
+        QVERIFY(button("取消"));
+        QCOMPARE(cards.last().first().toString(), QString("执行高级文档脚本"));
+        QVERIFY(panel->lastMessageText().contains("将首段居中"));
+        QVERIFY(panel->lastMessageText().contains("将在隔离沙盒内执行，支持一步撤销"));
+        QCOMPARE(engine.editorCommandCalls, 0);
+        button("确认执行")->click();
+        QCOMPARE(engine.editorCommandCalls, 1);
+        QCOMPARE(engine.lastCommandName, QString("editor.runApi"));
+        QCOMPARE(engine.lastCommandArguments["instrumented"].toString(),
+                 QString("for(var i=0;i<1;i++){__step();doc.GetElement(i).SetJc('center');}"));
+        engine.completeCommand(engine.lastCommandId, true, "已完成", {{"result","首段已处理"}});
+        QTRY_COMPARE(panel->lastMessageText(), QString("操作完成"));
+        const auto history = QJsonDocument(window.conversation().modelHistory).toJson();
+        QVERIFY(history.contains("首段已处理") && history.contains("将首段居中"));
+        bool declined = false;
+        window.runExternalCommand({"editor.runApi", args, openoffice::CommandSource::External},
+                                  [&](const openoffice::CommandOutcome& result) { declined = result.code == "declined"; });
+        // 模型回复后可能还在异步刷新选区。等待排队的外部命令实际展示卡片。
+        QTRY_VERIFY(button("确认执行") && button("取消"));
+        QCOMPARE(engine.editorCommandCalls, 1);
+        button("取消")->click();
+        QVERIFY(declined);
+        QCOMPARE(engine.editorCommandCalls, 1);
+    }
+
     void cloudStyleToolsAndTitles()
     {
         FakeOllama server;

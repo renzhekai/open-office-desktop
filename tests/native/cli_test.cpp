@@ -93,6 +93,20 @@ private slots:
         QVERIFY(names.contains("cells.conditionalFormat"));
         QVERIFY(invoke({"tool-help", "cells.conditionalFormat"})["inputSchema"].isObject());
     }
+    void runApiTool()
+    {
+        for (const auto* kind : {"text", "spreadsheet", "presentation"}) {
+            bool found = false;
+            for (const auto& item : run({"tools", "--kind", kind}, RUNTIME).toArray())
+                if (item.toObject()["name"] == "editor.runApi") found = true;
+            QVERIFY(found);
+        }
+        const auto help = invoke({"tool-help", "editor.runApi"});
+        QCOMPARE(help["title"].toString(), QString("执行高级文档脚本"));
+        const auto example = help["example"].toObject();
+        QVERIFY(example["code"].toString().contains("doc.GetElement"));
+        QVERIFY(validateCommand({"editor.runApi", example, CommandSource::External}).ok);
+    }
     void catalog()
     {
         const auto tools=run({"tools"},RUNTIME).toArray();

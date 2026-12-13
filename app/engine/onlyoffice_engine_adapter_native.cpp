@@ -287,7 +287,7 @@ const QStringList& editorCommandNames()
 {
     static const QStringList names{QStringLiteral("text.insert"), QStringLiteral("selection.getText"),
                                    QStringLiteral("selection.replace"), QStringLiteral("document.getText"),
-                                   QStringLiteral("document.replaceText"), QStringLiteral("edit.undo"),
+                                   QStringLiteral("document.replaceText"), QStringLiteral("edit.undo"), "editor.runApi",
                                    QStringLiteral("edit.redo"), QStringLiteral("document.outline"),
                                    QStringLiteral("table.read"), QStringLiteral("table.setCell"),
                                    "page.setup", "document.headerFooter", "document.insertBreak",
@@ -306,6 +306,8 @@ const QStringList& editorCommandNames()
 // The commands that fit the open document: those written for its editor, and undo/redo.
 bool commandFitsKind(const QString& name, DocumentKind kind)
 {
+    if (name == "editor.runApi")
+        return kind == DocumentKind::Text || kind == DocumentKind::Spreadsheet || kind == DocumentKind::Presentation;
     if (name == QStringLiteral("edit.undo") || name == QStringLiteral("edit.redo")) return true;
     if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
         || name == "table.style" || name == "format.paragraphs") return kind == DocumentKind::Text;
@@ -410,6 +412,7 @@ bool engineValueValid(const EngineArgument& argument, const QJsonValue& value)
 const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
 {
     static const QHash<QString, QList<EngineArgument>> arguments{
+        {"editor.runApi", {{"summary", true, 300, {}}, {"code", true, 8192, {}}}},
         {QStringLiteral("text.insert"),
          {{"text", true, 20000, {}},
           {"format", false, 0, {QStringLiteral("plain"), QStringLiteral("markdown")}},
@@ -509,6 +512,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
 // Formatting commands must say what to change; selection.select needs exactly one target.
 bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 {
+    if (name == "editor.runApi") return !arguments["summary"].toString().trimmed().isEmpty();
     // 复用命令层的跨字段约束，例如 afterParagraph、列宽总和及互斥缩进。
     if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
         || name == "table.style" || name == "format.paragraphs") return validateCommand({name, arguments}).ok;
@@ -933,7 +937,10 @@ var has=function(v){return v!==undefined&&v!==null&&v!=='';};
 var edit=function(change,code){var settled=false,finish=function(ok,c,v){if(settled)return;settled=true;reply(ok,c,v);};
   var guard=setTimeout(function(){finish(false,'editor_locked',null);},10000);
   api.runBuilderScript(function(){var value=null,error=null;api._beforeEvalCommand();
-    try{value=change();}catch(e){error=String((e&&e.message)||e).slice(0,200);}
+    try{value=change();}catch(e){
+      error='脚本执行失败';
+      try{error=String((e&&e.message)||e).slice(0,200)||error;}catch(ignored){}
+    }
     var end=function(){api.onEndBuilderScript(function(){clearTimeout(guard);
       if(error)finish(false,'edit_failed',error);
       else if(value&&value.refused)finish(false,value.refused,value);
@@ -1420,6 +1427,73 @@ edit(function(){var p=S.GetPresentation(),slide=p.GetSlideByIndex(+args.slide-1)
   return {slide:+args.slide,part:args.part,lines:lines.length};},'slide_text_set');
 )JS";
 
+// 仅宿主编译脚本，源码以转义字符串传递。外层拒绝解析未授权的全局名称，
+// 内层严格模式函数只接收四个实参。Builder 对象只开放公开方法，不透传内部字段。
+const char* const kRunApiScript = R"JS(
+var builder=window.AscBuilder && window.AscBuilder[args.family];
+if(!builder || !builder.Api){reply(false,'editor_not_ready',null);return;}
+edit(function(){
+  var __steps=0, __t0=Date.now();
+  function __step(){
+    if(++__steps>5000 || (Date.now()-__t0)>3000)
+      throw new Error('脚本步数或耗时超过安全上限，已中止执行');
+  }
+  __step.index=function(index){
+    if(!Number.isSafeInteger(index))throw new Error('脚本下标必须是整数');
+    return index;
+  };
+  var raw=new WeakMap(), views=new WeakMap();
+  function unwrap(v){
+    if(typeof v==='function')throw new Error('不支持向编辑器传递回调');
+    if(!v || typeof v!=='object')return v;
+    if(raw.has(v))return raw.get(v);
+    var copy=Array.isArray(v)?[]:Object.create(null);
+    Object.keys(v).forEach(function(k){copy[k]=unwrap(v[k]);});
+    return copy;
+  }
+  function expose(v){
+    if(typeof v==='function')return undefined;
+    if(!v || typeof v!=='object')return v;
+    if(Array.isArray(v))return v.map(expose);
+    if(views.has(v))return views.get(v);
+    var view=new Proxy(Object.create(null),{
+      get:function(_,k){
+        if(typeof k!=='string'||!/^[A-Z][A-Za-z0-9_]*$/.test(k)||typeof v[k]!=='function')return undefined;
+        return function(){return expose(v[k].apply(v,Array.prototype.map.call(arguments,unwrap)));};
+      },
+      set:function(){return false;}
+    });
+    raw.set(view,v); views.set(v,view);
+    return view;
+  }
+  var scope=new Proxy(Object.create(null),{
+    has:function(){return true;},
+    set:function(){return false;}
+  });
+  var source='"use strict";\n'+args.script+'\n';
+  var params='Api,doc,kind,__step,'+args.shadow;
+  // 先独立校验函数体语法，确保用户代码不能改变外层词法作用域。
+  Function(params,source);
+  var run=Function('scope','with(scope){return function('+params+'){'+source+'};}')(scope);
+  var Api=builder.Api;
+  var doc=args.kind==='text'?Api.GetDocument():args.kind==='spreadsheet'?Api.GetActiveSheet():Api.GetPresentation();
+  if(!doc)throw new Error('当前文档尚未就绪');
+  var result=run(expose(Api),expose(doc),args.kind,__step);
+  if(Date.now()-__t0>3000)throw new Error('脚本步数或耗时超过安全上限，已中止执行');
+  var value={summary:args.summary};
+  if(typeof result==='string')value.result=result.slice(0,4096);
+  else if(result && typeof result==='object' && !raw.has(result)){
+    var count=0;
+    var json=JSON.stringify(result,function(k,v){
+      if(++count>256 || raw.has(v))throw new Error('请仅返回简短文本或简单对象');
+      return typeof v==='string'?v.slice(0,4096):v;
+    });
+    if(json && json.length<=8192)value.result=JSON.parse(json);
+  }
+  return value;
+},'run_api');
+)JS";
+
 QString officeScript(const char* helpers, const char* script, const QJsonObject& arguments)
 {
     return QStringLiteral("var args=") + QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact))
@@ -1437,7 +1511,9 @@ QString structureScript(const char* script, const QJsonObject& arguments)
 QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& arguments)
 {
     QString body;
-    if (name == QStringLiteral("text.insert")) {
+    if (name == "editor.runApi") {
+        body = officeScript("", kRunApiScript, arguments);
+    } else if (name == QStringLiteral("text.insert")) {
         // Plain text at the cursor uses the editor's text paste. HTML (converted
         // Markdown) and "after" use the editor's HTML paste; "after" moves to the
         // end of the current paragraph (or of the selection's last paragraph)
@@ -1730,6 +1806,7 @@ QString writingFeelScript(const WritingFeel& feel, bool dark, bool install)
 
 QString commandMessage(const QString& code, const QJsonObject& value, const QString& detail)
 {
+    if (code == "run_api") return "高级文档脚本执行完成。" + value["summary"].toString();
     if (code == QStringLiteral("inserted"))
         return QStringLiteral("已插入 %1 个字符。").arg(value.value(QStringLiteral("length")).toInt());
     if (code == QStringLiteral("ok")) {
@@ -3318,8 +3395,6 @@ void NativeAdapter::stopSlideshow()
 
 bool NativeAdapter::supportsEditorCommand(const QString& name) const noexcept
 {
-    // The commands are written for the text editor's API; spreadsheets and presentations
-    // have their own, not wired yet.
     return capabilities().edit && editorCommandNames().contains(name) && commandFitsKind(name, native_->currentKind);
 }
 
@@ -3338,13 +3413,27 @@ EngineResult NativeAdapter::requestEditorCommand(quint64 requestId, const QStrin
     if (state.editor()->IsBuilding() || state.editor()->IsSaveLocked())
         return refused("engine_busy", QStringLiteral("引擎仍在转换或保存文档。"));
     // The engine re-checks what it executes; it does not rely on the caller.
-    if (!editorArgumentsValid(name, arguments))
+    auto checked = arguments;
+    const auto preview = name == "editor.runApi" ? checked.take("instrumented") : QJsonValue(QJsonValue::Undefined);
+    if (!editorArgumentsValid(name, checked))
         return refused("invalid_argument", QStringLiteral("命令参数无效。"));
+    if (name == "editor.runApi") {
+        QString script, error;
+        if (!prepareRunApiScript(checked.take("code").toString(), &script, &error))
+            return refused("invalid_argument", error);
+        if (!preview.isUndefined() && preview != script)
+            return refused("invalid_argument", "脚本与确认内容不一致。");
+        const auto kind = state.currentKind;
+        checked["family"] = kind == DocumentKind::Text ? "Word" : kind == DocumentKind::Spreadsheet ? "Cell" : "Slide";
+        checked["kind"] = kind == DocumentKind::Text ? "text" : kind == DocumentKind::Spreadsheet ? "spreadsheet" : "presentation";
+        checked["script"] = script;
+        checked["shadow"] = runApiShadowNames().join(',');
+    }
     state.acceptedIds.insert(requestId);
     state.command = {true, requestId, name};
     state.commandTimer->start(15000);
     state.logCommand("editor_command_accepted", requestId);
-    state.editor()->ExecuteEditorScript(editorCommandScript(requestId, name, arguments).toStdString());
+    state.editor()->ExecuteEditorScript(editorCommandScript(requestId, name, checked).toStdString());
     return {true, QStringLiteral("accepted"), QStringLiteral("命令已交给编辑器，等待它回报结果。")};
 }
 
