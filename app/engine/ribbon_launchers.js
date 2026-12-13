@@ -128,6 +128,81 @@
     } : {'slot-btn-select-all':'全选', [slides ? 'slot-btn-arrange-shape' : 'slot-btn-clearstyle']:slides ? '排列' : '清除格式'};
     micro['slot-btn-replace'] = '查找替换';
 
+    function toolbox() {
+        const ribbon = toolbar.toolbar;
+        const view = bar.querySelector('a[data-tab=view]')?.parentElement;
+        if (!view || !ribbon?.$panels || bar.querySelector('a[data-tab=toolbox]')) return;
+        const tab = document.createElement('li');
+        tab.className = 'ribtab';
+        tab.innerHTML = '<a role="tab" id="toolbox" data-tab="toolbox" data-title="工具箱">工具箱</a>';
+        view.after(tab);
+        const panel = document.createElement('section');
+        panel.className = 'panel oo-tools';
+        panel.dataset.tab = 'toolbox';
+        panel.setAttribute('role','tabpanel');
+        panel.setAttribute('aria-labelledby','toolbox');
+        bar.querySelector('.box-panels').append(panel);
+        ribbon.$tabs = ribbon.$tabs.add(tab);
+        ribbon.$panels = ribbon.$panels.add(panel);
+        ribbon.on('tab:active', active => bar.classList.toggle('oo-toolbox-active', active === 'toolbox'));
+        const groups = [
+            ['PDF 工具','#d85a50',[
+                ['convert','PDF 转 Office','M5 4h13l-3-3m3 3-3 3M19 20H6l3 3m-3-3 3-3M4 9v6h2a3 3 0 0 0 0-6H4m8 0v6m4 0V9h5m-5 3h4'],
+                ['merge','PDF 合并','M3 3h10v5M3 3v14h4M10 10h11v12H10zM13 16h5m-2.5-2.5v5'],
+                ['extract','PDF 拆分','M4 9V3h16v6M4 15v6h16v-6M2 12h3m3 0h3m3 0h3m3 0h2'],
+                ['rotate','旋转删页','M4 9V4m0 5h5M4 9a9 9 0 1 1-1 6M10 9h5v7h-5z'],
+                ['encrypt','PDF 加解密','M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3']]],
+            ['图片与长图','#3586cc',[
+                ['long','输出长图','M5 2h14v20H5zM5 11l4-4 5 5 5-4M5 18l6-5 8 6'],
+                ['pages','逐页高清图','M3 5h18v14H3zM4 17l5-6 4 4 3-3 5 5M16 8v1'],
+                ['image','PDF 转图片','M4 17H2V3h13v3M7 9h15v12H7zM8 19l5-5 3 3 2-2 4 4']]],
+            ['批量与瘦身','#169983',[
+                ['batch','批量转换','M2 6l10-4 10 4-10 5zM2 12l10 5 10-5M2 17l10 5 10-5'],
+                ['slim','文档瘦身','M3 3l6 6M4 9h5V4m12 17-6-6m0 5v-5h5M3 15v6h6M15 3h6v6'],
+                ['diff','文档对比','M3 4h7v16H3zM14 4h7v16h-7zM5 9h3m8 5h3m-1.5-1.5v3']]],
+            ['效率工具','#8c76d0',sheet ? [
+                ['duplicate','标出重复值','M3 4h18v16H3zM3 9h18M3 15h18M12 4v16M6 12h3m6 5h3'],
+                ['combine','合并工作表','M3 4h18v6H3zM3 14h18v6H3zM9 4v6m0 4v6']] : slides ?
+                [['font','统一字体','M3 19 9 4l6 15M5 14h8m3-4h6m-3 0v9']] : [
+                ['cleanup','智能整理','M3 20 16 7l3 3L6 23zM5 2v6m-3-3h6m10 10v6m-3-3h6m-3-17v3'],
+                ['watermark','水印/去水印','M12 2Q5 11 5 15a7 7 0 0 0 14 0Q19 11 12 2M9 15q0 3 3 3']]],
+            ['免费模板','#3884ca',[['templates','免费模板中心','M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z']]]
+        ];
+        for (const [title,color,items] of groups) {
+            if (panel.childElementCount) panel.insertAdjacentHTML('beforeend','<div class="separator long"></div>');
+            const group = document.createElement('div');
+            group.className = 'group';
+            for (const [action,text,path] of items) {
+                const b = document.createElement('button');
+                b.className = 'btn btn-toolbar';
+                b.dataset.action = action;
+                b.innerHTML = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="'+color+
+                    '" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="'+path+'"/></svg><span>'+text+'</span>';
+                b.onclick = () => window.AscDesktopEditor.execCommand("openoffice:toolbox", JSON.stringify({action}));
+                group.appendChild(b);
+            }
+            label(group,title);
+            panel.appendChild(group);
+        }
+        css.textContent += `
+            .oo-tools .group button.btn { display:inline-flex; flex-direction:column; align-items:center;
+                justify-content:center; gap:4px; padding:2px clamp(4px,.75vw,14px); height:52px; width:auto;
+                font-size:12px; color:var(--text-normal); border-radius:4px; vertical-align:top; }
+            .oo-tools .group button:hover { background:var(--highlight-button-hover,rgba(123,135,152,.18)); }
+            .oo-tools .group { white-space:nowrap; display:inline-grid!important;
+                grid-auto-flow:column; grid-template-rows:26px 26px; column-gap:1px; row-gap:1px; }
+            .oo-tools .group button.btn { flex-direction:row; justify-content:flex-start;
+                padding:2px 8px; gap:5px; height:25px; font-size:12px; }
+            .oo-tools .group button svg { width:18px; height:18px; flex-shrink:0; }
+            .box-panels:has(>.oo-tools.active)~.panel.static,
+#toolbar .toolbar.oo-toolbox-active .panel.static { display:none!important; }
+            .oo-tools.active { max-width:calc(100vw - 120px); overflow-x:auto; overflow-y:hidden; }
+            .oo-tools::-webkit-scrollbar { height:4px; }
+            .oo-tools::-webkit-scrollbar-thumb { background:#8995a8; }
+        `;
+    }
+    toolbox();
+
     function decorate() {
         for (const tab of bar.querySelectorAll('a[role=tab]')) {
             if (!slides && tab.dataset.tab === 'layout' && tab.textContent.trim() === '布局')

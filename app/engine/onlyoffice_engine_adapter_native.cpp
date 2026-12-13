@@ -290,12 +290,12 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("document.replaceText"), QStringLiteral("edit.undo"), "editor.runApi",
                                    QStringLiteral("edit.redo"), QStringLiteral("document.outline"),
                                    QStringLiteral("table.read"), QStringLiteral("table.setCell"),
-                                   "page.setup", "document.headerFooter", "document.insertBreak",
+                                   "document.cleanup", "page.setup", "document.headerFooter", "document.insertBreak",
                                    "document.insertToc", "document.insertRule", "table.style",
                                    QStringLiteral("format.cells"), QStringLiteral("format.paragraphs"),
                                    QStringLiteral("format.text"), QStringLiteral("selection.select"),
                                    QStringLiteral("format.read"), QStringLiteral("format.selection"),
-                                   QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
+                                   "sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze"),
@@ -311,7 +311,7 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
     if (name == QStringLiteral("edit.undo") || name == QStringLiteral("edit.redo")) return true;
     if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
         || name == "table.style" || name == "format.paragraphs") return kind == DocumentKind::Text;
-    static const QStringList sheet{QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
+    static const QStringList sheet{"sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze")};
@@ -427,6 +427,9 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
         {QStringLiteral("format.cells"), {table(true), {"rows", false, 40, {}}, {"columns", false, 40, {}}, flag("bold"),
                                           flag("italic"), fontSize(), {"color", false, 0, {}, 'c'}, {"fill", false, 0, {}, 'n'},
                                           align()}},
+        {"document.cleanup", {flag("halfWidth")}},
+        {"sheet.combine", {}},
+        {"cells.highlightDuplicates", {{"range", false, 20, {}, 'a'}}},
         {"page.setup", {{"paperSize", false, 0, {"A4", "A3", "B5", "Letter"}},
                         {"orientation", false, 0, {"portrait", "landscape"}},
                         {"marginTopCm", false, 0, {}, 'd', 0.5, 10}, {"marginBottomCm", false, 0, {}, 'd', 0.5, 10},
@@ -1356,6 +1359,18 @@ edit(function(){
     var palettes={businessBlue:['#F8FAFC','#0F2942','#334155','#1D4ED8'],darkTech:['#0F172A','#F8FAFC','#CBD5E1','#38BDF8'],warmEditorial:['#FAF7F2','#292524','#57534E','#B45309'],emeraldClean:['#F4FAF7','#064E3B','#334155','#059669']};
     var colors=palettes[args.palette||'businessBlue']||palettes.businessBlue;
     var v=args.visual;
+    var fontOnly=args.fontFamily&&!args.palette&&!args.backgroundColor&&!args.titleColor&&!args.bodyColor&&!args.accentColor;
+    if(fontOnly){
+      pages.forEach(function(i){
+        var sl=p.GetSlideByIndex(i);
+        sl.GetAllShapes().forEach(function(sh){styleShape(sh,{fontFamily:args.fontFamily});});
+        sl.GetAllTables().forEach(function(t){
+          for(var r=0;r<t.GetRowsCount();r++)for(var c=0;c<t.GetRow(r).GetCellsCount();c++)
+            t.GetRow(r).GetCell(c).GetContent().GetRange().SetFontFamily(args.fontFamily);
+        });
+      });
+      return {slides:pages.length,fontFamily:args.fontFamily};
+    }
     pages.forEach(function(i){
       var sl=p.GetSlideByIndex(i),parts=partsOf(sl),cover=i===0;
       sl.SetBackground(fillOf(args.backgroundColor||(v?v.canvas:colors[0])));
@@ -1986,6 +2001,77 @@ edit(function(){if(has(args.sheet))sh.SetActive();var fc=sh.GetRange(args.range)
         body = structureScript(kSetCellScript, arguments);
     } else if (name == QStringLiteral("format.cells")) {
         body = structureScript(kFormatCellsScript, arguments);
+    } else if (name == "document.cleanup") {
+        body = structureScript(R"JS(
+edit(function(){
+  var doc=B.GetDocument(),empty=false,removed=0,spaces=0,converted=0,drop=[];
+  blocks().forEach(function(p,index){
+    if(p.GetClassType()!=='paragraph'||p.Paragraph.SectPr||p.Paragraph.GetNumPr()){
+      empty=false;return;
+    }
+    var runs=[],text='';
+    for(var i=0;i<p.GetElementsCount();i++){
+      var r=p.GetElement(i);
+      if(!r||r.GetClassType()!=='run'||!r.Run.Content.every(function(e){return e.IsText()||e.IsSpace();})){
+        empty=false;return;
+      }
+      var s=r.GetText();runs.push({r:r,start:text.length,s:s});text+=s;
+    }
+    var first=text.search(/[^ 　]/),last=text.replace(/[ 　]+$/,'').length;
+    if(first<0&&empty){drop.push(index);return;}
+    empty=first<0;
+    runs.forEach(function(a){
+      var s=a.s.slice(Math.max(0,first-a.start),Math.max(0,last-a.start));
+      spaces+=a.s.length-s.length;
+      if(bool(args.halfWidth))s=s.replace(/[Ａ-Ｚａ-ｚ０-９]/g,function(c){converted++;return String.fromCharCode(c.charCodeAt(0)-65248);});
+      if(s!==a.s){a.r.ClearContent();if(s)a.r.AddText(s);}
+    });
+  });
+  drop.reverse().forEach(function(i){if(doc.RemoveElement(i))removed++;});
+  return {removed:removed,spaces:spaces,converted:converted};
+},'cleaned');
+)JS", arguments);
+    } else if (name == "cells.highlightDuplicates") {
+        body = officeScript(kSheetHelpers, R"JS(
+var box=rangeOf(api.wbModel.getActiveWs(),args.range);
+if(has(args.range))box=area(args.range);
+if(!box){reply(false,'bad_address',null);return;}
+edit(function(){
+ var range=boxName(box),rule=C.GetActiveSheet().GetRange(range).GetFormatConditions().AddUniqueValues();
+ rule.SetDupeUnique('xlDuplicate');rule.SetFillColor(C.CreateColorFromRGB(255,209,204));
+ return {range:range};
+},'conditional_format');
+)JS", arguments);
+    } else if (name == "sheet.combine") {
+        body = officeScript(kSheetHelpers, R"JS(
+var title='合并汇总',data=[],header='',count=0,budget=500000;
+if(C.GetSheet(title)){reply(false,'sheet_exists',{name:title});return;}
+for(var i=0;i<api.wbModel.getWorksheetCount();++i){
+ var ws=api.wbModel.getWorksheet(i),box=usedOf(ws),rows=[],width=0;
+ budget-=(1+box.r2)*(1+box.c2);
+ if(budget<0){reply(false,'too_many_cells',null);return;}
+ for(var r=0;r<=box.r2;r++){
+   var row=[];
+   for(var c=0;c<=box.c2;c++){
+     var v=ws.getCell3(r,c).getValue();
+     row.push(typeof v==='string'&&v.charAt(0)==='='?"'"+v:v);
+   }
+   while(row.length&&String(row[row.length-1])==='')row.pop();
+   if(row.length){width=Math.max(width,row.length);rows.push(row);}
+ }
+ if(!rows.length)continue;
+ var key=JSON.stringify(rows[0]);
+ if(width!==rows[0].length||(count&&header!==key)){reply(false,'incompatible',null);return;}
+ if(count++)rows.shift();header=key;
+ rows.forEach(function(row){while(row.length<width)row.push('');data.push(row);});
+}
+if(count<2){reply(false,'incompatible',null);return;}
+edit(function(){
+ C.AddSheet(title);var made=C.GetSheet(title);made.SetActive();
+ made.GetRange('A1:'+name(data.length-1,data[0].length-1)).SetValue(data);
+ return {sheets:count,rows:data.length};
+},'combined');
+)JS", arguments);
     } else if (name == "page.setup") {
         body = structureScript(kPageSetupScript, arguments);
     } else if (name == "document.headerFooter") {
@@ -2142,6 +2228,9 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
         return QStringLiteral("已修改第 %1 张表格第 %2 行第 %3 列，可以撤销。").arg(value.value(QStringLiteral("table")).toInt())
             .arg(value.value(QStringLiteral("row")).toInt()).arg(value.value(QStringLiteral("column")).toInt());
     if (code == QStringLiteral("unchanged")) return QStringLiteral("这一格本来就是这些文字，没有改动。");
+    if (code == "cleaned") return QString("已移除 %1 个多余空段，清理 %2 个空格，转换 %3 个全角字符。").arg(value["removed"].toInt()).arg(value["spaces"].toInt()).arg(value["converted"].toInt());
+    if (code == "combined") return QString("已合并 %1 张表，共 %2 行。").arg(value["sheets"].toInt()).arg(value["rows"].toInt());
+    if (code == "incompatible") return "至少需要两张表头相同的非空工作表，请检查表头。";
     if (code == "page_setup") return "已更新页面设置，可以撤销。";
     if (code == "sheet_view") return value["gridlines"].toBool() ? "已显示默认网格线。" : "已隐藏默认网格线。";
     if (code == "frozen") return value["rows"].toInt() || value["columns"].toInt()
@@ -3091,6 +3180,7 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
                 snapshot.command = QString::fromStdWString(data->get_Command());
                 if (snapshot.command == QStringLiteral("error:page")
                     || snapshot.command == QStringLiteral("openoffice:command")
+                    || snapshot.command == QStringLiteral("openoffice:toolbox")
                     || snapshot.command == QStringLiteral("openoffice:feel"))
                     snapshot.detail = QString::fromStdWString(data->get_Param());
                 break;
@@ -3305,6 +3395,9 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
         case ASC_MENU_EVENT_TYPE_CEF_EXECUTE_COMMAND:
             if (event.command == QStringLiteral("openoffice:command")) {
                 handleCommandReply(event.detail);
+            } else if (event.command == QStringLiteral("openoffice:toolbox")) {
+                const auto action = QJsonDocument::fromJson(event.detail.left(256).toUtf8()).object()["action"].toString();
+                if (ready && !action.isEmpty()) emit owner->toolboxActionRequested(action);
             } else if (event.command == QStringLiteral("openoffice:feel")) {
                 // Only the one known request; anything else from the page is ignored.
                 const QJsonObject request = QJsonDocument::fromJson(event.detail.left(256).toUtf8()).object();

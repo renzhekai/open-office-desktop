@@ -219,6 +219,7 @@ signals:
     // The person asked for the assistant from inside the editor (问 AI on the
     // selection toolbar). The selection stays as it was.
     void assistantRequested();
+    void toolboxActionRequested(QString action);
 };
 
 } // namespace openoffice

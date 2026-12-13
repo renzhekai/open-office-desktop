@@ -106,6 +106,7 @@ EngineResult OnlyOfficeEngineAdapter::ensureLoaded()
     connect(backend, &OfficeEngine::printFinished, this, &OfficeEngine::printFinished);
     connect(backend, &OfficeEngine::slideshowChanged, this, &OfficeEngine::slideshowChanged);
     connect(backend, &OfficeEngine::linkActivated, this, &OfficeEngine::linkActivated);
+    connect(backend, &OfficeEngine::toolboxActionRequested, this, &OfficeEngine::toolboxActionRequested);
     connect(backend, &OfficeEngine::assistantRequested, this, &OfficeEngine::assistantRequested);
     std::vector<char*> argv;
     for (auto& arg : n.arguments) argv.push_back(arg.data());

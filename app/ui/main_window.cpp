@@ -17,6 +17,8 @@
 #include "ui/assistant_ball.h"
 #include "ui/brand_icon.h"
 #include "ui/home_widgets.h"
+#include "toolbox/tools.h"
+#include <QInputDialog>
 #include "ui/theme_tokens.h"
 
 #include <QAction>
@@ -454,6 +456,7 @@ MainWindow::MainWindow(OfficeEngine* engine, QWidget* parent)
         connect(m_engine, &OfficeEngine::printFinished, this, &MainWindow::handlePrintFinished, Qt::QueuedConnection);
         connect(m_engine, &OfficeEngine::slideshowChanged, this, &MainWindow::setSlideshow, Qt::QueuedConnection);
         connect(m_engine, &OfficeEngine::linkActivated, this, &MainWindow::openLink, Qt::QueuedConnection);
+        connect(m_engine, &OfficeEngine::toolboxActionRequested, this, &MainWindow::openToolbox, Qt::QueuedConnection);
         connect(m_engine, &OfficeEngine::assistantRequested, this, &MainWindow::openAssistantFromEditor,
                 Qt::QueuedConnection);
     }
@@ -853,6 +856,12 @@ void MainWindow::buildInterface()
     m_railButtons.last()->setProperty("navActive", true); // the home page shows first
     sideLayout->addWidget(railButton(m_selectFileAction, QStringLiteral("打开文件"), Glyph::Folder, "localFilesNavButton"));
     sideLayout->addWidget(railButton(m_editorPageAction, QStringLiteral("编辑器"), Glyph::Document, "editorNavButton"));
+    auto* toolsButton = railButton(nullptr, "免费工具箱", Glyph::Grid, "toolboxNavButton");
+    auto* templatesButton = railButton(nullptr, "免费模板", Glyph::Slides, "templatesNavButton");
+    sideLayout->addWidget(toolsButton);
+    sideLayout->addWidget(templatesButton);
+    connect(toolsButton, &QPushButton::clicked, this, [this] { openToolbox("convert"); });
+    connect(templatesButton, &QPushButton::clicked, this, [this] { openToolbox("templates"); });
     auto* section = textLabel(QStringLiteral("扩展与偏好"), "railSectionLabel", sidebar);
     section->setContentsMargins(10, 10, 0, 2);
     sideLayout->addWidget(section);
@@ -1776,6 +1785,67 @@ void MainWindow::applyWritingFeel()
 }
 
 // The selection stays in the document: the assistant opens with the actions for it.
+void MainWindow::openToolbox(QString action)
+{
+    if (documentBusy()) return;
+    if (action == "templates") {
+        const auto path = tools::templateCenter(this, m_darkTheme);
+        if (!path.isEmpty()) {
+            selectDocument(path);
+            if (selectedDocumentPath() == path) openSelectedDocument();
+        }
+        return;
+    }
+    bool ok = false;
+    QString command;
+    QJsonObject args;
+    if (action == "font") {
+        const auto font = QInputDialog::getItem(this, "统一字体", "整套演示文稿的字体",
+            {"微软雅黑", "等线", "黑体", "宋体", "楷体"}, 0, true, &ok).trimmed();
+        if (!ok || font.isEmpty()) return;
+        command = "slides.theme";
+        args["fontFamily"] = font;
+    } else if (action == "watermark") {
+        QInputDialog input(this);
+        input.setWindowTitle("文档水印");
+        input.setLabelText("水印文字");
+        input.setOkButtonText("设置水印");
+        input.setCancelButtonText("取消");
+        auto* clear = new QPushButton("一键去除水印", &input);
+        input.layout()->addWidget(clear);
+        bool remove = false;
+        connect(clear, &QPushButton::clicked, &input, [&] { remove = true; input.accept(); });
+        if (!input.exec() || (!remove && input.textValue().trimmed().isEmpty())) return;
+        command = "page.setup";
+        args["watermark"] = remove ? QString("none") : input.textValue();
+    } else if (action == "cleanup") {
+        const auto choice = QInputDialog::getItem(this, "智能整理", "清理正文多余空行与段首尾空格",
+            {"同时转换全角字母和数字", "仅清理空行和空格"}, 0, false, &ok);
+        if (!ok) return;
+        command = "document.cleanup";
+        args["halfWidth"] = choice.startsWith("同时");
+    } else if (action == "combine") {
+        command = "sheet.combine";
+    } else if (action == "duplicate") {
+        auto range = QInputDialog::getText(this, "标出重复值", "输入区域（如 A2:A100），留空使用当前数据区",
+            QLineEdit::Normal, {}, &ok).trimmed().toUpper();
+        if (!ok) return;
+        command = "cells.highlightDuplicates";
+        if (!range.isEmpty()) args["range"] = range;
+    } else {
+        const bool unsaved = m_documentModified || (m_engine && m_engine->documentModified());
+        if ((action == "long" || action == "pages") && (unsaved || !QFileInfo(m_openedPath).isFile())) {
+            showFeedback("请先保存当前文档，再导出图片。", true);
+            return;
+        }
+        tools::showTools(this, action, unsaved ? QString() : m_openedPath, m_darkTheme);
+        return;
+    }
+    runAssistantCommand({command, args, CommandSource::User}, [this](const CommandOutcome& result) {
+        showFeedback(result.message, !result.ok);
+    }, true);
+}
+
 void MainWindow::openAssistantFromEditor()
 {
     logEditorRequest({{QStringLiteral("event"), QStringLiteral("assistant.fromEditor")}});
@@ -4720,11 +4790,11 @@ void MainWindow::applyTheme()
         QPushButton[primary="true"] { background: @accent; color: #FFFFFF; }
         QPushButton[primary="true"]:hover { background: @accentHover; }
         QPushButton[primary="true"]:disabled { background: @surface3; color: @muted; }
-        QPushButton#homeNavButton, QPushButton#localFilesNavButton, QPushButton#editorNavButton,
+        QPushButton#toolboxNavButton, QPushButton#templatesNavButton, QPushButton#homeNavButton, QPushButton#localFilesNavButton, QPushButton#editorNavButton,
         QPushButton#aiSettingsNavButton, QPushButton#railToggleButton {
             text-align: left; padding: 8px 10px; min-height: 20px; border: none; background: transparent; color: @secondary; border-radius: 8px; }
         QPushButton[railCollapsed="true"] { text-align: center; padding: 8px 0px; }
-        QPushButton#homeNavButton:hover, QPushButton#localFilesNavButton:hover, QPushButton#editorNavButton:hover,
+        QPushButton#toolboxNavButton:hover, QPushButton#templatesNavButton:hover, QPushButton#homeNavButton:hover, QPushButton#localFilesNavButton:hover, QPushButton#editorNavButton:hover,
         QPushButton#aiSettingsNavButton:hover, QPushButton#railToggleButton:hover { background: @surface3; color: @ink; }
         QPushButton#homeNavButton[navActive="true"], QPushButton#editorNavButton[navActive="true"] { background: transparent; color: @ink; }
         QPushButton#editorNavButton:disabled { color: @muted; background: transparent; }

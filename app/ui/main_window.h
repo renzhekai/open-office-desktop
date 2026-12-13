@@ -176,6 +176,7 @@ private:
     void setSlideshow(bool active);
     void openLink(const QString& text);
     void logEditorRequest(QJsonObject entry);
+    void openToolbox(QString action);
     void openAssistantFromEditor(); // 问 AI on the editor's selection toolbar
     QString chooseSaveDestination(const QString& suggestedPath, DocumentKind kind, const QString& caption);
     bool attachEditorView();

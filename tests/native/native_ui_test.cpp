@@ -1,4 +1,5 @@
 #include "ui/single_instance.h"
+void toolboxChecks();
 #include "engine/onlyoffice_engine_adapter.h"
 #include <QThread>
 #ifdef Q_OS_WIN
@@ -381,6 +382,7 @@ private:
     }
 
 private slots:
+    void toolbox() { toolboxChecks(); }
     void ribbonLaunchersHaveNativeAnchorsAndFineBottomCornerControls()
     {
         QFile file(QStringLiteral(":/ribbon_launchers.js"));
