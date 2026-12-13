@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-13，Codex。第 104 条已完成阶段 5 批次三（phase5-b3c-6）及瘦身安装包验收，待监理复审。
+最后更新于 2026-12-13，Codex。第 105 条已完成阶段 7 批次 3B-2 瘦身安装包隔离验收及双交接文档同步，待监理复核。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -17,7 +17,7 @@
 
 ## 0. 当前速览
 
-2026-12-13，Codex，第 104 条。阶段 5 批次三最终构建 `phase5-b3c-6` 已通过真机和安装验收，默认打包源及稳定版入口为 `build/full-source-run-phase5-b3`，安装包为 `dist/OpenOffice-Setup-0.1.0-dev-20261213-win64.exe`，待监理复审后统一提交并推送 GitHub。
+2026-12-13，Codex，第 105 条。阶段 7 批次 3B-2 已完成，默认打包源为 `build/full-source-run-stage7-final`，验收包 `dist/OpenOffice-Setup-0.1.0-dev-20261213-2-win64.exe`（364,318,655 字节，SHA-256 `9f41ce49426263c629c5233be1799762051403020efc7a0ea5d3a29cce05bfbb`），`test_ok: true`。待监理复核后提交。
 
 2026-12-12，Codex，第 103 条。阶段 5 批次 2 的独立运行目录为 `build/full-source-run-phase5-b2`。最终构建 `phase5-b2-7`，177 项通过，五组连续真机检查见 `build/assistant-live/phase5-batch2/live-7/`。起草字数可能需要点击再扩写，仍需人工核稿。
 
@@ -1739,6 +1739,15 @@ python -B scripts/verify_full_source_docx_sample.py
 - 原文字节：14275
 - 行数：212
 - SHA256：`1e7d43e339deb30766561fb315e87585ea3bb06c32cb11678f84059d379c19ff`
+
+### 第 105 条（2026-12-13，Codex (gpt-6.3-astra) + Antigravity 监理）阶段 7 批次 3B-2 最终瘦身安装包与双交接文档
+
+- **阶段 6。** 完成全三件套界面减负、傻瓜许愿式交互、Word/Excel/PPT 旗舰标杆审美和 10 组实测验收。提交 `e338684`、`1152970`、`dc5cd5c`、`0394c53`。
+- **阶段 7 批次一。** 三件套实现微软 Office/WPS 零门槛 Ribbon，增加「页面布局」「审阅」页签、18px 底部居中分组名、10×10 `1.05px` 右下角箭头精修、宽屏中文标签和窄屏自动折叠。提交 `0f080e7`。
+- **阶段 7 批次二。** 三件套「视图」右侧新增原生「工具箱」页签，按需懒加载 31 KB `openoffice_pdf_tools.dll`，提供全套免费本地零水印会员功能平替和 11 套零假数据模板，新增 `WPS与微软Office高频功能对比清单.md`。提交 `50d8e8f`。
+- **阶段 7 批次三。** 完成云端 `editor.runApi` ONLYOFFICE v10.0.0 API 速查和 `is not a function` 自动自纠 2 轮闭环，补齐 5 项第一层 AI 命令；三件套快捷键含差异化 `Ctrl+D`/`F1`，以及自动保存恢复、护眼模式、聚光灯、简繁互转。61/61 全链路压测与 9 张关键截图实测修复通过。提交 `330b4fa`、`8b9b602`。
+- **最终瘦身包。** 最终运行目录及默认 `SOURCE` 为 `build/full-source-run-stage7-final`。新包 `dist/OpenOffice-Setup-0.1.0-dev-20261213-2-win64.exe`，364,318,655 字节（约 364.3 MB），SHA-256 `9f41ce49426263c629c5233be1799762051403020efc7a0ea5d3a29cce05bfbb`。JSON 证据为 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261213-2-win64.json`，`test_ok: true`。安装清单含 `openoffice_pdf_tools.dll`、`OpenOffice.exe`、`openoffice_native_engine.dll`、`openoffice-cli.exe`，各自 SHA-256 与最终源目录一致；6,545 个载荷校验一致。独立测试安装及启动通过，卸载后零文件残留、卸载注册表项移除、PATH 恢复，既有安装登记不变。测试目录仅位于 `build/installer-check/`，未触碰运行中的 `D:\OpenOffice`。
+- **本轮边界和状态。** 保留既有 `dist/` 包与旧 `build/full-source-run-*` 目录；未修改 `upstream/` 或个人设置；未提交、未推送。两份交接文档同步至第 105 条，附录 A 原文副本未改，`python -I scripts/check_handoff_doc.py` 退出码 0。下一阶段为 Google Colab 三档 `Qwen3-1.7B`/`4B`/`8B` 本地模型专项微调和本机 A/B 盲测验收，尚未开始。
 
 <!-- BEGIN REQUIREMENTS ORIGINAL BYTES -->
 ````markdown
