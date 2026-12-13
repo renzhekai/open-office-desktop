@@ -90,6 +90,15 @@ private slots:
     {
         QSet<QString> names;
         for (const auto& tool : run({"tools", "--kind", "spreadsheet"}, RUNTIME).toArray()) names.insert(tool.toObject()["name"].toString());
+        QVERIFY(names.contains("sheet.view"));
+        const auto view = invoke({"tool-help", "sheet.view"});
+        const auto schema = view["inputSchema"].toObject();
+        QCOMPARE(schema["required"].toArray(), QJsonArray{"gridlines"});
+        QCOMPARE(schema["properties"].toObject()["gridlines"].toObject()["type"].toString(), "boolean");
+        QCOMPARE(view["example"].toObject()["gridlines"].toBool(true), false);
+        const auto chart = invoke({"tool-help", "chart.add"})["inputSchema"].toObject()["properties"].toObject();
+        QVERIFY(chart["placement"].toObject()["enum"].toArray().contains("below"));
+        QCOMPARE(chart["colors"].toObject()["items"].toObject()["pattern"].toString(), "^#[0-9A-Fa-f]{6}$");
         QVERIFY(names.contains("cells.conditionalFormat"));
         QVERIFY(invoke({"tool-help", "cells.conditionalFormat"})["inputSchema"].isObject());
     }

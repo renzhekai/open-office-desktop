@@ -819,6 +819,157 @@ private slots:
         QVERIFY(defaultDocumentStyle(done).isEmpty());
     }
 
+    void sheetViewAndChartCommands()
+    {
+        const AssistantCommand hide{"sheet.view", {{"gridlines", false}}, CommandSource::External};
+        QVERIFY(validateCommand(hide).ok);
+        QVERIFY(describeCommand(hide).contains("隐藏默认网格线"));
+        QVERIFY(describeCommand({"sheet.view", {{"gridlines", true}, {"sheet", "明细"}}}).contains("显示默认网格线"));
+        QVERIFY(!validateCommand({"sheet.view", {}}).ok);
+        QVERIFY(!validateCommand({"sheet.view", {{"gridlines", 1}}}).ok);
+        QVERIFY(!commandFitsDocument(*findCommand("sheet.view"), "text"));
+        QVERIFY(validateCommand({"cells.format", {{"range", "A1:B1"}, {"borderBottom", "double"}, {"fontSize", 9.5}}}).ok);
+        QVERIFY(describeCommand({"cells.format", {{"range", "A1:B1"}, {"borderBottom", "double"}}}).contains("双线"));
+        for (auto side : {"below", "right"})
+            QVERIFY(validateCommand({"chart.add", {{"range", "A1:B3"}, {"placement", side}, {"colors", QJsonArray{"#AABBCC", "#112233"}}}}).ok);
+        QVERIFY(!validateCommand({"chart.add", {{"range", "A1:B3"}, {"placement", "top"}}}).ok);
+        QVERIFY(!validateCommand({"chart.add", {{"range", "A1:B3"}, {"colors", QJsonArray{"#AABBCC", "112233"}}}}).ok);
+        QVERIFY(!validateCommand({"chart.add", {{"range", "A1:B3"}, {"colors", QJsonArray{}}}}).ok);
+    }
+
+    void blankSheetWishesOnlyWriteStructureAndFormulas()
+    {
+        const auto& pack = *findStylePack("steady-blue");
+        const QStringList requests{"帮我做个部门预算执行表", "建个项目进度追踪表", "做个月度财务利润表", "建个销售明细汇总表"};
+        for (int i = 0; i < requests.size(); ++i) {
+            const auto plan = planSheetWish(requests[i], {{"used", "A1:A1"}, {"rows", QJsonArray{QJsonValue(QJsonArray{""})}}}, pack);
+            QVERIFY(plan && !plan->edits.isEmpty());
+            const auto first = plan->edits.first().command;
+            QCOMPARE(first.name, "cells.set");
+            QCOMPARE(first.arguments["start"].toString(), "A1");
+            const auto rows = first.arguments["rows"].toArray();
+            const auto cell = [&](int row, int col) { return rows.at(row - 1).toArray().at(col - 1).toString(); };
+            QCOMPARE(cell(1, 1), plan->title);
+            QVERIFY(cell(2, 1).contains("【待填】"));
+            const int header = i == 1 ? 5 : 4;
+            const int end = i == 0 ? 10 : i == 1 ? 13 : 12;
+            QCOMPARE(rows.size(), end + int(i == 0 || i == 3));
+            const QStringList accounts{"营业收入", "营业成本", "营业毛利", "期间费用", "营业利润", "营业外收支净额", "所得税费用", "净利润"};
+            for (int r = header + 1; r <= end; ++r) {
+                for (int c = 1; c <= (i == 1 ? 8 : 7); ++c) {
+                    const auto v = cell(r, c);
+                    if (i == 2 && c == 1) { QCOMPARE(v, accounts.at(r - 5)); continue; }
+                    const bool calculated = (i == 0 && (c == 5 || c == 6)) || (i == 3 && c == 6)
+                        || (i == 2 && (c >= 6 || r == 7 || r == 9 || r == 12));
+                    if (calculated) QVERIFY(v.startsWith('='));
+                    else QVERIFY(v.isEmpty());
+                    if (v.contains('/')) QVERIFY(v.startsWith("=IF("));
+                }
+            }
+            if (i == 0) {
+                QCOMPARE(cell(5, 5), "=IF(C5=\"\",\"\",C5-D5)");
+                QCOMPARE(cell(10, 6), "=IF(C10>0,D10/C10,\"\")");
+                QCOMPARE(cell(11, 3), "=SUM(C5:C10)");
+            } else if (i == 1) {
+                QCOMPARE(cell(3, 2), "=COUNTIF(G6:G13,\"已完成\")&\" / \"&COUNTA(B6:B13)");
+                QCOMPARE(cell(3, 6), "=IF(COUNT(F6:F13),AVERAGE(F6:F13),\"\")");
+                QCOMPARE(plan->styleId, "slate-minimal");
+            } else if (i == 2) {
+                QCOMPARE(cell(7, 2), "=B5-B6");
+                QCOMPARE(cell(12, 5), "=E9+E10-E11");
+                QCOMPARE(cell(12, 6), "=SUM(B12:E12)");
+                QCOMPARE(plan->styleId, "finance-pine");
+            } else {
+                QCOMPARE(cell(5, 6), "=IF(OR(D5=\"\",E5=\"\"),\"\",D5*E5)");
+                QCOMPARE(cell(13, 6), "=SUM(F5:F12)");
+            }
+            bool hidden = false, frozen = false, accounting = false;
+            for (const auto& step : plan->edits) {
+                const auto cmd = step.command;
+                QVERIFY2(validateCommand(cmd).ok, qPrintable(step.place + validateCommand(cmd).message));
+                if (cmd.name == "sheet.view") hidden = !cmd.arguments["gridlines"].toBool(true);
+                if (cmd.name == "sheet.freeze") frozen = cmd.arguments["rows"].toInt() == header;
+                if (cmd.arguments["borderBottom"] == "double") accounting = true;
+            }
+            QVERIFY(hidden && frozen);
+            if (i == 2) QVERIFY(accounting);
+            QCOMPARE(plan->edits.last().command.arguments["pagesWide"].toInt(), 1);
+        }
+        for (const auto& read : QList<QJsonObject>{
+                 {{"used", "A1:A1"}, {"formulas", QJsonObject{{"A1", "=IFERROR(A2,\"\")"}}}},
+                 {{"used", "A1:A1"}, {"rows", QJsonArray{QJsonValue(QJsonArray{"部门"})}}},
+                 {{"truncated", true}}}) {
+            const auto blocked = planSheetWish(requests.first(), read, pack);
+            QVERIFY(blocked && blocked->edits.isEmpty() && !blocked->notes.isEmpty());
+        }
+    }
+
+    void sheetWishColumnsAndOrder()
+    {
+        const auto& pack = *findStylePack("steady-blue");
+        QJsonArray rows{QJsonArray{"执行表"}, QJsonArray{"单位：万元"}, QJsonArray{"部门", "销售额", "预算金额", "完成率", "当前状态"},
+            QJsonArray{"部门", "1.25", "2", "0.5", "已完成"}, QJsonArray{"", "2", "3", "0.6", "审核中"},
+            QJsonArray{"", "3", "4", "0.7", "延期"}, QJsonArray{"", "4", "5", "0.8", "暂停"}, QJsonArray{"合计"}};
+        QJsonObject read{{"used", "A1:E8"}, {"rows", rows}};
+        for (const auto id : {"academic-three-line", "finance-pine"}) {
+            QHash<QString, QJsonObject> byRange;
+            for (const auto& step : defaultSheetStyle(read, documentStyle(*findStylePack(id)))) {
+                const auto args = step.command.arguments;
+                if (step.command.name == "cells.format") byRange.insert(args["range"].toString(), args);
+            }
+            QCOMPARE(byRange["A2:E2"]["fontSize"].toDouble(), 9.5);
+            QCOMPARE(byRange["A2:E2"]["rowHeight"].toInt(), 20);
+            QCOMPARE(byRange["B4:C8"]["numberFormat"].toString(), "#,##0.00");
+            QCOMPARE(byRange["A8:E8"]["borderTop"].toString(), "thin");
+            QCOMPARE(byRange["A8:E8"]["borderBottom"].toString(), "double");
+            QCOMPARE(byRange["E4"]["fill"].toString(), "#E6F6F0");
+            QCOMPARE(byRange["E5"]["color"].toString(), "#1D56B8");
+            QCOMPARE(byRange["E6"]["fill"].toString(), "#FEF3E2");
+            QCOMPARE(byRange["E7"]["color"].toString(), "#64748B");
+        }
+        const auto argsFor = [&](const QString& request, const QString& command) {
+            const auto plan = planSheetWish(request, read, pack);
+            if (plan) for (const auto& step : plan->edits) if (step.command.name == command) return step.command.arguments;
+            return QJsonObject();
+        };
+        const auto red = argsFor("把金额大于 10 万的标红", "cells.conditionalFormat");
+        QCOMPARE(red["range"].toString(), "C4:C7");
+        QCOMPARE(red["value"].toString(), "100000");
+        QCOMPARE(argsFor("给完成率加上数据条", "cells.conditionalFormat")["range"].toString(), "D4:D7");
+        QCOMPARE(argsFor("把预算低于60的标绿", "cells.conditionalFormat")["rule"].toString(), "lessThan");
+        QCOMPARE(argsFor("按部门升序、销售额降序排", "cells.sort")["keys"].toArray(), (QJsonArray{"A:asc", "B:desc"}));
+        QCOMPARE(argsFor("按金额从高到低排", "cells.sort")["range"].toString(), "A3:E7");
+        QCOMPARE(argsFor("画个折线图", "chart.add")["type"].toString(), "line");
+        QCOMPARE(argsFor("画个饼图", "chart.add")["type"].toString(), "pie");
+        QCOMPARE(argsFor("冻结表头", "sheet.freeze")["rows"].toInt(), 3);
+        QCOMPARE(argsFor("冻结前 2 行 1 列", "sheet.freeze")["columns"].toInt(), 1);
+        QVERIFY(argsFor("取消冻结", "sheet.freeze")["unfreeze"].toBool());
+        const auto duplicate = planSheetWish("一键汇总", read, pack);
+        QVERIFY(duplicate && duplicate->edits.isEmpty() && !duplicate->notes.isEmpty());
+        const auto compound = planSheetWish("帮我美化一下，冻结首行，把高于 80 的标红，再在下面加个柱状图", read, pack);
+        QVERIFY(compound);
+        QStringList steps;
+        for (const auto& edit : compound->edits) {
+            QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.place));
+            steps << edit.command.name;
+            if (edit.command.name == "sheet.freeze") QCOMPARE(edit.command.arguments["rows"].toInt(), 1);
+            if (edit.command.name == "chart.add") {
+                QCOMPARE(edit.command.arguments["placement"].toString(), "below");
+                QCOMPARE(edit.command.arguments["colors"].toArray().first().toString(), documentStyle(pack).palette.primary);
+                QCOMPARE(edit.command.arguments["range"].toString(), "A3:A7,B3:B7");
+            }
+        }
+        QCOMPARE(steps.count("sheet.freeze"), 1);
+        QCOMPARE(steps.last(6), (QStringList{"sheet.view", "sheet.freeze", "cells.conditionalFormat", "chart.add", "cells.fit", "sheet.printFit"}));
+        rows.removeLast();
+        read["rows"] = rows;
+        read["used"] = "A1:E7";
+        const auto total = argsFor("在最下面加一行合计", "cells.set");
+        QCOMPARE(total["start"].toString(), "A8");
+        QCOMPARE(total["rows"].toArray().first().toArray().at(1).toString(), "=SUM(B4:B7)");
+        QVERIFY(argsFor("在底部加一行平均", "cells.set")["rows"].toArray().first().toArray().at(2).toString().contains("AVERAGE(C4:C7)"));
+    }
+
     void catalogNamesAreUniqueAndDescribed()
     {
         QSet<QString> names;
@@ -1270,13 +1421,13 @@ private slots:
         QCOMPARE(said("sheet.printFit", {}), QStringLiteral("打印时把所有列缩到 1 页宽"));
         QCOMPARE(said("sheet.printFit", {{QStringLiteral("pagesWide"), 0}}), QStringLiteral("取消打印缩放（按 100% 打印）"));
         // "美化表格": the program's plan in the look the weights chose.
-        QJsonArray bookRows{QJsonArray{QStringLiteral("名称"), QStringLiteral("内容")}};
+        QJsonArray bookRows{QJsonValue(QJsonArray{QStringLiteral("名称"), QStringLiteral("内容")})};
         for (int i = 0; i < 7; ++i) bookRows.append(QJsonArray{QStringLiteral("《书%1》").arg(i), QStringLiteral("说明")});
         const QJsonObject books{{QStringLiteral("sheet"), QStringLiteral("书目")}, {QStringLiteral("range"), QStringLiteral("A1:B8")},
                                 {QStringLiteral("used"), QStringLiteral("A1:B8")}, {QStringLiteral("rows"), bookRows}};
         const DocumentStyle blue = documentStyle(*findStylePack(QStringLiteral("steady-blue"))); // solid header, banded
         const QList<PlannedEdit> look = defaultSheetStyle(books, blue);
-        QCOMPARE(look.size(), 7); // no title, no total: lines, header, bands, two columns, widths, printing
+        QCOMPARE(look.size(), 9);
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B8"));
         QVERIFY(look[0].command.arguments.value(QStringLiteral("borders")).toBool());
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("borderColor")).toString(), blue.palette.border);
@@ -1297,13 +1448,17 @@ private slots:
         QCOMPARE(look[3].command.arguments.value(QStringLiteral("align")).toString(), QStringLiteral("center"));
         QCOMPARE(look[4].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:A8")); // the first column: left
         QCOMPARE(look[4].command.arguments.value(QStringLiteral("align")).toString(), QStringLiteral("left"));
-        QCOMPARE(look[5].command.name, QStringLiteral("cells.fit"));
-        QCOMPARE(look[6].command.name, QStringLiteral("sheet.printFit"));
-        QCOMPARE(look[6].command.arguments.value(QStringLiteral("pagesWide")).toInt(), 1);
+        QCOMPARE(look[5].command.name, "sheet.view");
+        QCOMPARE(look[5].command.arguments["gridlines"].toBool(true), false);
+        QCOMPARE(look[6].command.name, "sheet.freeze");
+        QCOMPARE(look[6].command.arguments["rows"].toInt(), 1);
+        QCOMPARE(look[7].command.name, QStringLiteral("cells.fit"));
+        QCOMPARE(look[8].command.name, QStringLiteral("sheet.printFit"));
+        QCOMPARE(look[8].command.arguments.value(QStringLiteral("pagesWide")).toInt(), 1);
         for (const PlannedEdit& edit : look) QVERIFY2(validateCommand(edit.command).ok, qPrintable(edit.place));
         const DocumentStyle academicLook = documentStyle(*findStylePack(QStringLiteral("academic-three-line")));
         const QList<PlannedEdit> lines = defaultSheetStyle(books, academicLook);
-        QCOMPARE(lines.size(), 6); // no banding
+        QCOMPARE(lines.size(), 8); // no banding
         // A real three-line table: no lines but a thick one under the last row, a thick one
         // above the header and a thin one under it, no fill.
         QVERIFY(!lines[0].command.arguments.value(QStringLiteral("borders")).toBool() && lines[0].command.arguments.contains(QStringLiteral("borders")));
@@ -1356,7 +1511,7 @@ private slots:
                 if (edit.command.arguments.value(QStringLiteral("range")).toString() == range) return edit.command.arguments;
             return QJsonObject();
         };
-        QCOMPARE(costLook.size(), 14);
+        QCOMPARE(costLook.size(), 15);
         QCOMPARE(costLook.first().command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:G1")); // the title
         QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("fontSize")).toInt(), 14);
         QVERIFY(at(QStringLiteral("A1:G1")).value(QStringLiteral("merge")).toBool()); // across the table, placed as the pack's titles
@@ -1368,14 +1523,13 @@ private slots:
         QCOMPARE(at(QStringLiteral("A3:G6")).value(QStringLiteral("bandFill")).toString(), blue.palette.tint); // bands stop above the total
         QCOMPARE(at(QStringLiteral("F3:F7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("yyyy-mm-dd"));
         QCOMPARE(at(QStringLiteral("E3:E7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("0.0%"));
-        QCOMPARE(at(QStringLiteral("C3:C7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("#,##0"));
-        QCOMPARE(at(QStringLiteral("D3:D7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("#,##0.00"));
+        QCOMPARE(at(QStringLiteral("C3:D7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("#,##0.00"));
         QCOMPARE(at(QStringLiteral("B3:B7")).value(QStringLiteral("align")).toString(), QStringLiteral("center"));
         QCOMPARE(at(QStringLiteral("A3:A7")).value(QStringLiteral("align")).toString(), QStringLiteral("left"));
         QCOMPARE(at(QStringLiteral("G3:G7")).value(QStringLiteral("align")).toString(), QStringLiteral("left"));
         QVERIFY(at(QStringLiteral("A7:G7")).value(QStringLiteral("bold")).toBool()); // the total row
         QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("fill")).toString(), blue.palette.tintStrong);
-        QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("rowHeight")).toInt(), 24);
+        QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("rowHeight")).toInt(), 26);
         QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("borderTop")).toString(), QStringLiteral("medium"));
         QCOMPARE(costLook[costLook.size() - 2].command.name, QStringLiteral("cells.fit"));
         QCOMPARE(costLook[costLook.size() - 2].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:G7")); // the title left out
@@ -1398,7 +1552,7 @@ private slots:
         names[2] = QStringLiteral("年份");
         yearRows[1] = names;
         years.insert(QStringLiteral("rows"), yearRows);
-        QVERIFY(at(QStringLiteral("C3:C7")).contains(QStringLiteral("numberFormat")));
+        QVERIFY(at(QStringLiteral("C3:D7")).contains(QStringLiteral("numberFormat")));
         bool yearFormatted = false;
         for (const PlannedEdit& edit : defaultSheetStyle(years, blue))
             yearFormatted = yearFormatted || (edit.command.arguments.value(QStringLiteral("range")).toString().startsWith(QStringLiteral("C3"))

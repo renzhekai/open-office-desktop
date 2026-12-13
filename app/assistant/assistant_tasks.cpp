@@ -917,7 +917,10 @@ struct SheetCells {
     int originColumn = 0;
     QString text(int row, int column) const
     {
-        return rows.at(row - originRow).toArray().at(column - originColumn).toVariant().toString().trimmed();
+        const int r = row - originRow, c = column - originColumn;
+        if (r < 0 || r >= rows.size() || c < 0) return {};
+        const auto values = rows.at(r).toArray();
+        return c < values.size() ? values.at(c).toVariant().toString().trimmed() : QString();
     }
     QString formula(int row, int column) const
     {
@@ -937,23 +940,30 @@ bool wholeNumber(double value)
     return std::abs(value - std::round(value)) < 1e-9;
 }
 
-} // namespace
+bool blankSheet(const QJsonObject& read)
+{
+    if (read["truncated"].toBool() || !read["formulas"].toObject().isEmpty()) return false;
+    for (const auto& row : read["rows"].toArray()) {
+        if (!row.isArray() && !row.toVariant().toString().trimmed().isEmpty()) return false;
+        for (const auto& cell : row.toArray())
+            if (!cell.toVariant().toString().trimmed().isEmpty()) return false;
+    }
+    return true;
+}
 
-// "美化表格", the program's plan (round 2 of the aesthetic review, 2026-12-05, from the real
-// renders): a lone title above the table is a title, not the header; the header is the row
-// of names under it; a last row that sums up (合计, or SUM formulas) stands apart and is not
-// banded; dates, rates and amounts get their formats before the widths are fitted, and the
-// title is left out of the fit (it had made the first column so wide that two columns
-// printed on a second page).
-QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyle& style)
+struct SheetLayout {
+    SheetCells cells;
+    int left, right, bottom, title, subtitle, header, total;
+    bool hasHeader;
+};
+
+// 美化、汇总、排序和图表共用同一组表头与明细边界。
+std::optional<SheetLayout> sheetLayout(const QJsonObject& read)
 {
     static const QRegularExpression used(QStringLiteral("^([A-Z]{1,3})([0-9]+):([A-Z]{1,3})([0-9]+)$"));
     const QRegularExpressionMatch range = used.match(read.value(QStringLiteral("used")).toString());
     if (!range.hasMatch()) return {};
-    bool filled = false;
-    for (const QJsonValue& row : read.value(QStringLiteral("rows")).toArray())
-        for (const QJsonValue& cell : row.toArray()) filled = filled || !cell.toVariant().toString().trimmed().isEmpty();
-    if (!filled) return {};
+    if (blankSheet(read)) return {};
     const int left = columnIndex(range.captured(1));
     const int right = columnIndex(range.captured(3));
     const int top = range.captured(2).toInt();
@@ -965,39 +975,41 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
         cells.originRow = at.captured(2).toInt();
     }
     const int width = right - left + 1;
-    const auto letters = [](int column) { return columnLetters(column); };
-    const auto area = [&](int c1, int r1, int c2, int r2) {
-        return QStringLiteral("%1%2:%3%4").arg(letters(c1)).arg(r1).arg(letters(c2)).arg(r2);
-    };
+    if (width <= 0 || right >= 16384 || top <= 0 || top > bottom || bottom > 1048576) return {};
     const auto plainText = [&](int row, int column) {
         const QString text = cells.text(row, column);
         return !text.isEmpty() && cells.formula(row, column).isEmpty() && !cells.number(row, column);
     };
 
-    // 1. The title row: only its first cell filled, with text; the next filled row (one or two
-    //    below) has names in most columns.
-    int titleRow = 0, headerRow = top;
-    if (bottom - top + 1 >= 3 && width >= 3 && plainText(top, left)) {
-        bool alone = true;
-        for (int c = left + 1; c <= right && alone; ++c) alone = cells.text(top, c).isEmpty();
-        for (int r = top + 1; alone && r <= std::min(top + 2, bottom); ++r) {
-            int names = 0, any = 0;
-            for (int c = left; c <= right; ++c) {
-                if (!cells.text(r, c).isEmpty()) ++any;
-                if (plainText(r, c)) ++names;
-            }
-            if (any == 0) continue;
-            if (names >= std::max(2, int(std::ceil(width * 0.6)))) {
+    const auto namesIn = [&](int row) {
+        int count = 0;
+        for (int c = left; c <= right; ++c) if (plainText(row, c)) ++count;
+        return count;
+    };
+    const auto occupied = [&](int row) {
+        int count = 0;
+        for (int c = left; c <= right; ++c)
+            if (!cells.text(row, c).isEmpty() || !cells.formula(row, c).isEmpty()) ++count;
+        return count;
+    };
+    const int minimum = std::min(width, std::max(2, int(std::ceil(width * 0.6))));
+    int titleRow = 0, subtitle = 0, headerRow = top;
+    if (width >= 2 && plainText(top, left) && occupied(top) == 1) {
+        for (int r = top + 1; r <= std::min(top + 4, bottom); ++r) {
+            if (!occupied(r)) continue;
+            if (namesIn(r) >= minimum) {
                 titleRow = top;
                 headerRow = r;
+                break;
             }
-            break;
+            if (r == top + 1 && occupied(r) == 1 && plainText(r, left)) subtitle = r;
+            else if (cells.text(r, left) != "已完成 / 总任务") break;
         }
     }
     const int dataStart = headerRow + 1;
     // 4 (condition). The total row: the last row's first text says so, or it has two SUM
     //    (SUBTOTAL, AVERAGE) formulas and the row above has none.
-    static const QRegularExpression totalWord(QStringLiteral("^(合计|总计|小计|汇总|总额|Total|Subtotal)$"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression totalWord(QStringLiteral("^(合计|总计|小计|汇总|总额|平均值?|净利润|全年合计|Total|Subtotal|Average)$"), QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression sums(QStringLiteral("^=\\s*(SUM|SUBTOTAL|AVERAGE)\\("), QRegularExpression::CaseInsensitiveOption);
     const auto sumsIn = [&](int row) {
         int n = 0;
@@ -1005,13 +1017,44 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
         return n;
     };
     int totalRow = 0;
-    if (bottom > dataStart) {
+    if (bottom >= dataStart) {
         QString first;
         for (int c = left; c <= right && first.isEmpty(); ++c)
             if (plainText(bottom, c)) first = cells.text(bottom, c).remove(QRegularExpression(QStringLiteral("\\s")));
-        if (totalWord.match(first).hasMatch() || (sumsIn(bottom) >= 2 && sumsIn(bottom - 1) == 0)) totalRow = bottom;
+        static const QRegularExpression vertical(R"(^=\s*(?:SUM|SUBTOTAL|AVERAGE|IF\(COUNT)\([^)]*?([A-Z]+)\$?\d+:\$?\1\$?\d+)", QRegularExpression::CaseInsensitiveOption);
+        bool aggregate = false;
+        for (int c = left; c <= right; ++c) aggregate |= vertical.match(cells.formula(bottom, c)).hasMatch();
+        if (totalWord.match(first).hasMatch() || (first.isEmpty() && aggregate)
+            || (sumsIn(bottom) >= 2 && sumsIn(bottom - 1) == 0)) totalRow = bottom;
     }
-    const int dataEnd = totalRow ? bottom - 1 : bottom;
+    return SheetLayout{cells, left, right, bottom, titleRow, titleRow ? subtitle : 0, headerRow, totalRow, namesIn(headerRow) >= minimum};
+}
+
+bool moneyHeader(const QString& name)
+{
+    static const QRegularExpression money("金额|销售额|营收|预算|支出|收入|费用|成本|利润|价格|单价|总价|余额|节余|超支|元|季度|全年合计|毛利|净利|应收|应付");
+    return money.match(name).hasMatch() && !name.contains(QRegularExpression("率|比重|占比|编号|日期"));
+}
+
+PlannedEdit sheetStep(const QString& place, const AssistantCommand& command, const QString& description = {})
+{
+    return {place, {}, description.isEmpty() ? describeCommand(command) : description, {},
+            {command.name, command.arguments, CommandSource::Assistant}};
+}
+
+} // namespace
+
+QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyle& style)
+{
+    const auto layout = sheetLayout(read);
+    if (!layout) return {};
+    const auto& [cells, left, right, bottom, titleRow, subtitle, headerRow, totalRow, hasHeader] = *layout;
+    const int dataStart = headerRow + 1, dataEnd = totalRow ? bottom - 1 : bottom;
+    const auto letters = [](int column) { return columnLetters(column); };
+    const auto area = [&](int c1, int r1, int c2, int r2) {
+        return QStringLiteral("%1%2:%3%4").arg(letters(c1)).arg(r1).arg(letters(c2)).arg(r2);
+    };
+
 
     const auto format = [](const QJsonObject& arguments) {
         return AssistantCommand{QStringLiteral("cells.format"), arguments, CommandSource::Assistant};
@@ -1024,7 +1067,7 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
     // 2026-12-06): solid, a light grid and the header one dark band; tint, horizontal lines
     // only, the header and the end ruled in the primary colour; line, a real three-line table
     // (a thick rule above the header, a thin one under it, a thick one under the last row, no
-    // vertical lines). Rows 22pt (header 26, total 24, title 30), text centred top to bottom.
+    // vertical lines). Rows 22pt (header 26, total 26, title 30), text centred top to bottom.
     const QString ruleColour = line ? colours.text : colours.primary;
     QList<PlannedEdit> plan;
     const auto shown = [](const QString& text) {
@@ -1040,12 +1083,17 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
                              {QStringLiteral("color"), colours.ink}, {QStringLiteral("align"), QStringLiteral("left")},
                              {QStringLiteral("verticalAlign"), QStringLiteral("center")}, {QStringLiteral("rowHeight"), 30},
                              {QStringLiteral("wrap"), false}, {QStringLiteral("borders"), false}})});
+    if (subtitle)
+        plan.append(sheetStep("副标题", format({{"range", area(left, subtitle, right, subtitle)}, {"fontSize", 9.5},
+            {"font", style.pack.bodyFont}, {"color", "#64748B"}, {"rowHeight", 20}, {"borders", false},
+            {"align", "left"}, {"verticalAlign", "center"}, {"merge", true}, {"bold", false}}), "合并元信息行，灰字 9.5 磅，行高 20 磅"));
     // 2. The table: 10pt body text in the body font, rows 22pt, the pack's lines.
     const QString table = area(left, headerRow, right, bottom);
     QJsonObject tableLook{{QStringLiteral("range"), table}, {QStringLiteral("fontSize"), 10}, {QStringLiteral("font"), style.pack.bodyFont},
                           {QStringLiteral("color"), colours.text}, {QStringLiteral("verticalAlign"), QStringLiteral("center")},
                           {QStringLiteral("rowHeight"), 22}};
     QString tableLines;
+    if (!style.pack.banded) tableLook["fill"] = "none";
     if (solid) {
         tableLook.insert(QStringLiteral("borders"), true);
         tableLook.insert(QStringLiteral("borderColor"), colours.border);
@@ -1101,7 +1149,7 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
         static const QRegularExpression dateName(QStringLiteral("(日期|时间|截止|开始|结束|创建|更新|出生|入职|到期|交付|签收|年月|date)"),
                                                  QRegularExpression::CaseInsensitiveOption);
         static const QRegularExpression notDate(QStringLiteral("(周期|天数|时长|工期|工龄|小时|分钟)"));
-        static const QRegularExpression rateName(QStringLiteral("(率|占比|比例|百分比|增长|同比|环比|完成度|份额|毛利|净利|%|％)"));
+        static const QRegularExpression rateName(QStringLiteral("(率|占比|比例|百分比|增长|同比|环比|完成度|份额|比重|%|％)"));
         static const QRegularExpression codeName(QStringLiteral("(编号|代码|编码|序号|工号|学号|邮编|手机|电话|身份证|年份|年度|月份|(?<![A-Za-z])(ID|No\\.?)(?![A-Za-z]))"),
                                                  QRegularExpression::CaseInsensitiveOption);
         struct Look {
@@ -1111,13 +1159,22 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
         QList<Look> looks;
         // About how wide each column will print, in characters (a CJK character two), for the
         // title: kept on the low side, as a merged title that is wider than the table is cut.
+        const int visibleEnd = std::min(bottom, cells.originRow + int(cells.rows.size()) - 1);
+        bool cents = false;
+        for (int c = left; c <= right && !cents; ++c) {
+            if (!moneyHeader(cells.text(headerRow, c))) continue;
+            for (int r = dataStart; r <= visibleEnd; ++r) {
+                double value = 0;
+                if (cells.number(r, c, &value) && !wholeNumber(value)) { cents = true; break; }
+            }
+        }
         int tableWidth = 0;
         for (int c = left; c <= right; ++c) {
             const QString name = cells.text(headerRow, c);
             int filledCells = 0, divided = 0, widest = 0;
             bool numbers = true, whole = true;
             double largest = 0, least = 1e300, most = -1e300;
-            for (int r = dataStart; r <= dataEnd; ++r) {
+            for (int r = dataStart; r <= std::min(dataEnd, visibleEnd); ++r) {
                 const QString text = cells.text(r, c);
                 if (text.isEmpty()) continue;
                 ++filledCells;
@@ -1137,14 +1194,20 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
             }
             numbers = numbers && filledCells > 0;
             Look look;
-            if (numbers && dateName.match(name).hasMatch() && !notDate.match(name).hasMatch() && least >= 25569 && most <= 65000) {
+            if (!filledCells && (name == "日期" || name == "计划开始" || name == "计划完成")) {
+                look = {5, {{"numberFormat", "yyyy-mm-dd"}, {"align", "center"}}};
+            } else if (!filledCells && rateName.match(name).hasMatch() && !name.contains("汇率")) {
+                look = {6, {{"numberFormat", "0.0%"}, {"align", "right"}}};
+            } else if (!filledCells && (moneyHeader(name) || name == "数量")) {
+                look = {7, {{"numberFormat", name == "数量" ? "#,##0" : "#,##0.00"}, {"align", "right"}}};
+            } else if (numbers && dateName.match(name).hasMatch() && !notDate.match(name).hasMatch() && least >= 25569 && most <= 65000) {
                 look = {5, {{QStringLiteral("numberFormat"), whole ? QStringLiteral("yyyy-mm-dd") : QStringLiteral("yyyy-mm-dd hh:mm")},
                             {QStringLiteral("align"), QStringLiteral("center")}}};
             } else if (numbers && rateName.match(name).hasMatch() && !name.contains(QStringLiteral("汇率")) && largest <= 5
                        && (!whole || divided * 2 >= filledCells)) {
                 look = {6, {{QStringLiteral("numberFormat"), QStringLiteral("0.0%")}, {QStringLiteral("align"), QStringLiteral("right")}}};
             } else if (numbers && !codeName.match(name).hasMatch()) {
-                bool allWhole = whole;
+                bool allWhole = whole && !(cents && moneyHeader(name));
                 for (int r = dataEnd + 1; r <= bottom; ++r) { // the total row too
                     double v = 0;
                     if (cells.number(r, c, &v)) allWhole = allWhole && wholeNumber(v);
@@ -1209,20 +1272,47 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
                 c = last;
             }
         }
-        // 10. The total row: bold, in the ink colour, on a fill of its own (none in a three-line
-        //     table), ruled off from the rows above it, 24pt.
+        static const QRegularExpression statusName("状态|进度|阶段|风险|结果");
+        struct Status { QStringList labels; QString fill, ink; };
+        static const QList<Status> groups{
+            {{"已完成", "正常", "达标", "通过", "节余"}, "#E6F6F0", "#0F7655"},
+            {{"进行中", "跟进中", "开发中", "审核中"}, "#E8F1FD", "#1D56B8"},
+            {{"风险", "风险关注", "超支", "延期", "警告", "滞后"}, "#FEF3E2", "#B45309"},
+            {{"待启动", "未开始", "挂起", "暂停"}, "#F1F5F9", "#64748B"}
+        };
+        for (int c = left; c <= right; ++c) {
+            if (!statusName.match(cells.text(headerRow, c)).hasMatch()) continue;
+            for (int r = dataStart; r <= std::min(dataEnd, visibleEnd); ++r) {
+                const auto label = cells.text(r, c);
+                for (const auto& group : groups) {
+                    if (!group.labels.contains(label)) continue;
+                    const auto address = letters(c) + QString::number(r);
+                    plan.append(sheetStep("状态 " + address, format({{"range", address}, {"fill", group.fill},
+                        {"color", group.ink}, {"align", "center"}, {"bold", true}}), label));
+                    break;
+                }
+            }
+        }
+        // 合计与净利润单独收尾。
         if (totalRow) {
             QJsonObject totalLook{{QStringLiteral("range"), area(left, totalRow, right, totalRow)}, {QStringLiteral("bold"), true},
-                                  {QStringLiteral("color"), colours.ink}, {QStringLiteral("rowHeight"), 24},
+                                  {QStringLiteral("color"), colours.ink}, {QStringLiteral("rowHeight"), 26},
                                   {QStringLiteral("borderTop"), solid ? QStringLiteral("medium") : QStringLiteral("thin")},
                                   {QStringLiteral("borderColor"), ruleColour}};
             if (!line) totalLook.insert(QStringLiteral("fill"), style.pack.banded ? colours.tintStrong : colours.tint);
-            if (!solid) totalLook.insert(QStringLiteral("borderBottom"), QStringLiteral("medium"));
+            const bool accounting = line || style.pack.id == "finance-pine";
+            if (accounting) {
+                totalLook["borderTop"] = "thin";
+                totalLook["borderBottom"] = "double";
+            } else if (!solid) totalLook["borderBottom"] = "medium";
             plan.append({QStringLiteral("合计 ") + area(left, totalRow, right, totalRow), QString(),
-                         line ? QStringLiteral("加粗、上细线下粗线，行高 24") : QStringLiteral("加粗、主色字、浅色底、上面一条主色线，行高 24"),
+                         accounting ? QStringLiteral("加粗、上细线下双线，行高 26") : QStringLiteral("加粗、主色字、浅色底、上面一条主色线，行高 26"),
                          QStringLiteral("合计和明细分得开"), format(totalLook)});
         }
     }
+    plan.append(sheetStep("视图", {"sheet.view", {{"gridlines", false}}}));
+    if (hasHeader && dataStart <= dataEnd)
+        plan.append(sheetStep("表头", {"sheet.freeze", {{"rows", headerRow}, {"columns", 0}}}));
     // 11. Widths last, after the sizes and formats, the title left out.
     plan.append({QStringLiteral("列宽 %1–%2 列").arg(letters(left), letters(right)), QString(),
                  titleRow ? QStringLiteral("调整到能放下内容（不算总标题）") : QStringLiteral("调整到能放下内容"), QStringLiteral("文字不再被挡住"),
@@ -2911,6 +3001,333 @@ std::optional<AssistantCommand> directSheetCommand(const QString& text)
     m = phrase(R"(先按\s*([A-Z]{1,3})\s*列?升序再按\s*([A-Z]{1,3})\s*列?降序排序)").match(s);
     if (m.hasMatch()) return cmd("cells.sort", {{"keys", QJsonArray{m.captured(1) + ":asc", m.captured(2) + ":desc"}}});
     return {};
+}
+
+const StylePack* namedSheetStyle(const QString& text)
+{
+    if (text.contains("三线表")) return findStylePack("academic-three-line");
+    if (text.contains("高管看板")) return findStylePack("steady-blue");
+    return namedStylePack(text);
+}
+
+std::optional<SheetWishPlan> planBlankSheetWish(const QString& text, const StylePack* choice)
+{
+    if (isQuestion(text) || !text.contains(phrase("做|建|制作|生成|创建|给我|来个|设计|模板"))) return {};
+    const bool budget = text.contains("预算");
+    const bool progress = !budget && text.contains(phrase("项目进度|进度追踪|进度跟踪|里程碑|进度表"));
+    const bool profit = !budget && !progress && text.contains(phrase("利润表|损益表"));
+    if (!budget && !progress && !profit && !text.contains(phrase("销售.*表|明细表|明细汇总|汇总表"))) return {};
+    if (!choice) choice = namedSheetStyle(text);
+    if (!choice) choice = findStylePack(profit ? "finance-pine" : progress ? "slate-minimal" : "steady-blue");
+    if (!choice) return {};
+
+    SheetWishPlan plan;
+    plan.title = budget ? "部门预算执行表" : progress ? "项目进度追踪表" : profit ? "财务利润表"
+        : text.contains("销售") ? "销售明细汇总表" : "明细汇总表";
+    plan.styleId = choice->id;
+    const int width = progress ? 8 : 7;
+    const int bottom = budget ? 11 : profit ? 12 : 13;
+    QJsonArray rows;
+    QJsonArray empty;
+    for (int c = 0; c < width; ++c) empty.append("");
+    for (int r = 1; r <= bottom; ++r) rows.append(empty);
+    rows[0] = QJsonArray{plan.title};
+    rows[1] = QJsonArray{progress ? "统计周期：【待填】  |  项目名称：【待填】" : "统计周期：【待填】  |  货币单位：元"};
+    if (budget) {
+        rows[3] = QJsonArray{"部门/项目", "负责人", "预算金额", "实际支出", "节余/超支", "执行率", "备注"};
+        for (int r = 5; r <= 10; ++r)
+            rows[r - 1] = QJsonArray{"", "", "", "", QString("=IF(C%1=\"\",\"\",C%1-D%1)").arg(r),
+                                    QString("=IF(C%1>0,D%1/C%1,\"\")").arg(r), ""};
+        rows[10] = QJsonArray{"合计", "", "=SUM(C5:C10)", "=SUM(D5:D10)", "=SUM(E5:E10)", "=IF(C11>0,D11/C11,\"\")", ""};
+    } else if (progress) {
+        rows[2] = QJsonArray{"已完成 / 总任务", "=COUNTIF(G6:G13,\"已完成\")&\" / \"&COUNTA(B6:B13)", "", "",
+                             "平均完成度", "=IF(COUNT(F6:F13),AVERAGE(F6:F13),\"\")"};
+        rows[4] = QJsonArray{"编号", "里程碑任务", "负责人", "计划开始", "计划完成", "完成度", "当前状态", "交付物与备注"};
+    } else if (profit) {
+        rows[3] = QJsonArray{"利润表项目", "第一季度", "第二季度", "第三季度", "第四季度", "全年合计", "占营收比重"};
+        const QStringList accounts{"营业收入", "营业成本", "营业毛利", "期间费用", "营业利润", "营业外收支净额", "所得税费用", "净利润"};
+        for (int r = 5; r <= bottom; ++r) {
+            QJsonArray row{accounts.at(r - 5)};
+            for (int c = 1; c <= 4; ++c) {
+                const auto col = columnLetters(c);
+                if (r == 7) row.append("=" + col + "5-" + col + "6");
+                else if (r == 9) row.append("=" + col + "7-" + col + "8");
+                else if (r == 12) row.append("=" + col + "9+" + col + "10-" + col + "11");
+                else row.append("");
+            }
+            row.append(QString("=SUM(B%1:E%1)").arg(r));
+            row.append(QString("=IF($F$5<>0,F%1/$F$5,\"\")").arg(r));
+            rows[r - 1] = row;
+        }
+    } else {
+        rows[3] = QJsonArray{"日期", "类别/部门", "品名/项目", "数量", "单价", "金额", "备注"};
+        for (int r = 5; r <= 12; ++r)
+            rows[r - 1] = QJsonArray{"", "", "", "", "", QString("=IF(OR(D%1=\"\",E%1=\"\"),\"\",D%1*E%1)").arg(r), ""};
+        rows[12] = QJsonArray{"合计", "", "", "=SUM(D5:D12)", "", "=SUM(F5:F12)", ""};
+    }
+    const QString range = "A1:" + columnLetters(width - 1) + QString::number(bottom);
+    plan.edits.append(sheetStep("创建 " + range, {"cells.set", {{"start", "A1"}, {"rows", rows}}},
+        progress ? "8 行空白任务，自动统计完成数和平均进度" : profit ? "按季度录入，自动计算毛利、营业利润、净利润和占比"
+        : budget ? "6 行空白预算，自动计算节余、执行率和合计" : "8 行空白明细，自动计算金额和合计"));
+    // 预览时只使用结构文字，未求值的公式不能当作业务数据或文本标签。
+    QJsonObject formulas;
+    for (int r = 0; r < rows.size(); ++r) {
+        auto row = rows.at(r).toArray();
+        for (int c = 0; c < row.size(); ++c) {
+            if (!row.at(c).toString().startsWith('=')) continue;
+            formulas[columnLetters(c) + QString::number(r + 1)] = row.at(c);
+            row[c] = "";
+        }
+        rows[r] = row;
+    }
+    const auto style = documentStyle(*choice);
+    plan.edits.append(defaultSheetStyle({{"used", range}, {"rows", rows}, {"formulas", formulas}}, style));
+    if (progress) {
+        plan.edits.insert(1, sheetStep("状态统计", {"cells.format", {{"range", "A3:H3"}, {"fill", style.palette.tint},
+            {"color", style.palette.ink}, {"bold", true}, {"rowHeight", 26}, {"verticalAlign", "center"}}}, "突出完成数与平均进度"));
+        plan.edits.insert(2, sheetStep("完成度", {"cells.format", {{"range", "F3"}, {"numberFormat", "0.0%"}}}, "按百分比显示"));
+    }
+    return plan;
+}
+
+namespace {
+
+struct WishColumns {
+    const SheetLayout& table;
+    QList<int> numbers, labels, all;
+    int first, last;
+
+    explicit WishColumns(const SheetLayout& layout)
+        : table(layout), first(layout.header + int(layout.hasHeader)), last(layout.bottom - int(layout.total != 0))
+    {
+        static const auto excluded = phrase("编号|号码|代码|编码|序号|工号|学号|邮编|手机|电话|身份证|年份|年度|月份|日期|时间|计划开始|计划完成|^ID$");
+        const auto& cells = table.cells;
+        for (int c = table.left; c <= table.right; ++c) {
+            all << c;
+            bool numeric = false, other = false;
+            const int visibleEnd = std::min(last, cells.originRow + int(cells.rows.size()) - 1);
+            for (int r = first; r <= visibleEnd; ++r) {
+                if (cells.text(r, c).isEmpty()) continue;
+                if (cells.number(r, c)) numeric = true;
+                else other = true;
+            }
+            if (numeric && !other && !excluded.match(name(c)).hasMatch()) numbers << c;
+            else if (numeric || other) labels << c;
+        }
+    }
+
+    QString name(int c) const { return table.hasHeader ? headerCore(table.cells.text(table.header, c)) : QString(); }
+
+    // 完整列名优先。简称至少两个字，方向词前最近的同分列名优先。
+    int pick(const QString& words, const QList<int>& candidates, bool fallback = true) const
+    {
+        int best = -1, score = -1;
+        for (int c : candidates) {
+            const QString title = name(c);
+            const int pos = int(words.lastIndexOf(title, -1, Qt::CaseInsensitive));
+            int rank = !title.isEmpty() && pos >= 0 ? 10000 + 100 * int(title.size()) + pos : 0;
+            if (!rank) {
+                for (int i = 0; i + 1 < title.size(); ++i)
+                    if (words.contains(title.mid(i, 2))) rank = 100;
+                if (words.contains("不及格") && title.contains(phrase("分数|成绩|得分"))) rank = 200;
+                if (words.contains("完成率") && title.contains("完成度")) rank = 200;
+                if (words.contains("金额") && title.contains("销售额")) rank = 50;
+            }
+            if (!rank && !fallback) continue;
+            if (title.contains(phrase("销售额|金额|营收|收入|分数|成绩|部门|类别|分类|地区|项目|名称"))) rank += 4;
+            else if (moneyHeader(title)) rank += 2;
+            if (rank > score) { best = c; score = rank; }
+        }
+        return best;
+    }
+
+    QString range(int c, bool header = false) const
+    {
+        const auto letter = columnLetters(c);
+        return letter + QString::number(header ? table.header : first) + ":" + letter + QString::number(last);
+    }
+};
+
+QString wishClause(const QString& text, qsizetype end)
+{
+    return text.left(end).section(phrase("，|,|、|；|;|再按|然后|接着"), -1);
+}
+
+} // namespace
+
+std::optional<SheetWishPlan> planSheetWish(const QString& text, const QJsonObject& read, const StylePack& pack)
+{
+    if (isQuestion(text) || text.contains(phrase("怎么|如何|不要|别改|不用|别给"))) return {};
+    const bool style = lookRequest(text) || namedSheetStyle(text) || followupStyle(text);
+    const bool creating = text.contains(phrase("做|建|制作|生成|创建|给我|来个|设计|模板"))
+        && text.contains(phrase("预算.*表|进度.*表|利润表|损益表|销售.*表|明细表|汇总表"));
+    const bool grid = text.contains(phrase("(显示|隐藏|去掉|关闭|打开)(默认)?网格线"));
+    const bool freeze = text.contains("冻结");
+    const bool summary = text.contains(phrase("一键汇总|^(合计|平均|汇总)$|(?:下面|底部|末尾|最后|加|插入|添加|追加|做).{0,8}(?:合计|汇总|平均)(?!表)"));
+    const bool average = text.contains("平均");
+    const auto chart = phrase("柱状图|柱形图|折线图|饼图|对比图|生成图表|画个图表|条形图").match(text);
+    const auto condition = phrase(R"((大于等于|小于等于|大于|超过|高于|低于|小于|不足|>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)\s*(万|千|亿|%|％)?|不及格|数据条|色阶)").match(text);
+    const bool highlight = condition.hasMatch() && text.contains(phrase("标红|标绿|高亮|红色|绿色|数据条|色阶|不及格"));
+    const auto direction = phrase("升序|降序|从高到低|从低到高|从大到小|从小到大");
+    const bool sort = direction.match(text).hasMatch();
+    SheetWishPlan plan;
+    plan.title = "表格计划";
+    if (blankSheet(read)) {
+        if (auto created = planBlankSheetWish(text)) return created;
+        if (style) {
+            plan.recommendTemplates = true;
+            return plan;
+        }
+    }
+    if (creating && !chart.hasMatch() && !style) {
+        plan.notes << "当前工作表已有内容或未完整读取。请在空白工作表中创建模板，原数据会保留。";
+        return plan;
+    }
+    if (!style && !grid && !freeze && !summary && !chart.hasMatch() && !highlight && !sort) return {};
+    const auto layout = sheetLayout(read);
+    if (!layout && !blankSheet(read) && !read["truncated"].toBool()) return {};
+    if (read["truncated"].toBool() && (summary || sort || chart.hasMatch() || highlight)) {
+        plan.notes << "本次只读到部分行列，无法确认明细与合计的边界。请指定操作范围。";
+        return plan;
+    }
+    if (!layout) {
+        if (grid) plan.edits.append(sheetStep("视图", {"sheet.view", {{"gridlines", text.contains(phrase("显示|打开"))}}}));
+        else plan.notes << "当前工作表为空，请先填写表头和数据。";
+        return plan;
+    }
+    const auto& t = *layout;
+    const WishColumns cols(t);
+    const auto left = columnLetters(t.left), right = columnLetters(t.right);
+    const auto tableStart = left + QString::number(t.header) + ":" + right;
+    QJsonObject styledRead = read;
+    int finalRow = t.bottom;
+    if (summary) {
+        if (t.total) plan.notes << "底部已有合计或汇总行，已跳过重复添加。";
+        else if (cols.numbers.isEmpty()) plan.notes << "未找到可以汇总的数值列。";
+        else if (t.bottom == 1048576 || t.right - t.left >= 50) plan.notes << "汇总行超出可写范围。";
+        else {
+            QJsonArray row;
+            QStringList fields;
+            bool labelled = false;
+            for (int c = t.left; c <= t.right; ++c) {
+                if (cols.numbers.contains(c)) {
+                    const auto range = cols.range(c);
+                    row.append(average ? QString("=IF(COUNT(%1),AVERAGE(%1),\"\")").arg(range) : "=SUM(" + range + ")");
+                    fields << (cols.name(c).isEmpty() ? columnLetters(c) : cols.name(c));
+                } else {
+                    row.append(labelled ? "" : average ? "平均" : "合计");
+                    labelled = true;
+                }
+            }
+            const auto start = left + QString::number(t.bottom + 1);
+            plan.edits.append(sheetStep(average ? "平均" : "合计", {"cells.set", {{"start", start}, {"rows", QJsonArray{QJsonValue(row)}}}},
+                QString("从 %1 写入 %2 公式，汇总%3").arg(start, average ? "AVERAGE" : "SUM", fields.join("、"))));
+            auto rows = read["rows"].toArray();
+            auto formulas = read["formulas"].toObject();
+            for (int i = 0; i < row.size(); ++i) {
+                if (!row.at(i).toString().startsWith('=')) continue;
+                formulas[columnLetters(t.left + i) + QString::number(t.bottom + 1)] = row.at(i);
+                row[i] = "";
+            }
+            rows.append(row);
+            styledRead["rows"] = rows;
+            styledRead["formulas"] = formulas;
+            ++finalRow;
+            styledRead["used"] = read["used"].toString().section(':', 0, 0) + ":" + right + QString::number(finalRow);
+        }
+    }
+
+    if (sort) {
+        QJsonArray keys;
+        for (auto it = direction.globalMatch(text); it.hasNext();) {
+            const auto m = it.next();
+            const auto clause = wishClause(text, m.capturedStart());
+            int c = cols.pick(clause, cols.all, false);
+            if (c < 0 && clause.trimmed().isEmpty()) c = cols.pick({}, cols.numbers);
+            if (c < 0) { keys = {}; break; }
+            const bool desc = m.captured().contains(phrase("降|从高|从大"));
+            keys.append(columnLetters(c) + (desc ? ":desc" : ":asc"));
+        }
+        if (keys.isEmpty() || keys.size() > 5 || cols.last <= cols.first) plan.notes << "排序需要明确的列名和至少两行明细，最多五列。";
+        else plan.edits.append(sheetStep("排序", {"cells.sort", {{"range", tableStart + QString::number(cols.last)},
+            {"keys", keys}, {"hasHeader", t.hasHeader}}}));
+    }
+    QList<PlannedEdit> finish;
+    if (style) {
+        if (read["truncated"].toBool()) plan.notes << "按已读取的表头和样本设置整表格式，状态着色仅限已读单元格。";
+        plan.styleId = pack.id;
+        for (auto step : defaultSheetStyle(styledRead, documentStyle(pack))) {
+            const auto name = step.command.name;
+            if (name == "cells.fit" || name == "sheet.printFit") { finish << step; continue; }
+            if ((name == "sheet.freeze" && freeze) || (name == "sheet.view" && grid)) continue;
+            // 排序后地址会变化，按真实出现过的标签做精确条件匹配。
+            if (sort && step.place.startsWith("状态 ")) {
+                const auto a = step.command.arguments;
+                const int c = columnIndex(a["range"].toString().remove(phrase("[0-9]")));
+                const auto range = cols.range(c);
+                const auto label = step.after;
+                if (std::any_of(plan.edits.cbegin(), plan.edits.cend(), [&](const auto& e) {
+                        return e.after == label && e.command.arguments["range"] == range;
+                    })) continue;
+                step = sheetStep("状态 " + range, {"cells.conditionalFormat", {{"range", range}, {"rule", "equal"},
+                    {"value", "=\"" + label + "\""}, {"fillColor", a["fill"]}, {"textColor", a["color"]}, {"bold", true}}}, label);
+            }
+            plan.edits << step;
+        }
+    }
+    if (grid) plan.edits.append(sheetStep("视图", {"sheet.view", {{"gridlines", text.contains(phrase("(显示|打开)(默认)?网格线"))}}}));
+    if (freeze) {
+        if (auto cmd = directSheetCommand(text); cmd && cmd->name == "sheet.freeze") plan.edits.append(sheetStep("窗格", *cmd));
+        else if (t.hasHeader) plan.edits.append(sheetStep("冻结表头", {"sheet.freeze", {{"rows", t.header}, {"columns", 0}}}));
+        else plan.notes << "没有识别到明确表头。";
+    }
+    if (highlight) {
+        const auto word = condition.captured();
+        const int c = cols.pick(wishClause(text, condition.capturedEnd()), cols.numbers);
+        if (c < 0) plan.notes << "未找到可以高亮的数值列。";
+        else {
+            const bool green = text.contains(phrase("标绿|绿色"));
+            QJsonObject args{{"range", cols.range(c)}};
+            if (word == "数据条" || word == "色阶") {
+                args["rule"] = word == "数据条" ? "dataBar" : "colorScale";
+                if (word == "数据条") args["fillColor"] = documentStyle(pack).palette.accent;
+            } else {
+                const auto op = condition.captured(1), unit = condition.captured(3);
+                const double factor = unit == "万" ? 1e4 : unit == "亿" ? 1e8 : unit == "千" ? 1e3 : unit.isEmpty() ? 1.0 : 0.01;
+                args["rule"] = op == ">=" || op == "大于等于" ? "greaterOrEqual" : op == "<=" || op == "小于等于" ? "lessOrEqual"
+                    : op.contains(phrase("大于|超过|高于|>")) ? "greaterThan" : "lessThan";
+                args["value"] = word == "不及格" ? "60" : QString::number(condition.captured(2).toDouble() * factor, 'g', 15);
+                args["fillColor"] = green ? "#E6F6F0" : "#FEE2E2";
+                args["textColor"] = green ? "#0F7655" : "#B91C1C";
+            }
+            plan.edits.append(sheetStep("条件格式 " + cols.name(c), {"cells.conditionalFormat", args},
+                cols.range(c) + " " + word + (args.contains("value") ? (green ? "标绿" : "标红") : "")));
+        }
+    }
+    if (chart.hasMatch()) {
+        const auto words = wishClause(text, chart.capturedStart());
+        const int label = cols.pick(words, cols.labels), value = cols.pick(words, cols.numbers);
+        if (value < 0) plan.notes << "未找到可以绘图的数值列。";
+        else {
+            const auto palette = documentStyle(pack).palette;
+            const auto kind = chart.captured();
+            const QString type = kind == "饼图" ? "pie" : kind == "折线图" ? "line" : kind == "条形图" ? "bar" : "column";
+            const auto range = (label >= 0 ? cols.range(label, true) + "," : QString()) + cols.range(value, true);
+            plan.styleId = pack.id;
+            plan.edits.append(sheetStep("图表", {"chart.add", {{"range", range}, {"type", type}, {"placement", "below"},
+                {"colors", QJsonArray{palette.primary, palette.accent, "#94A3B8"}}}},
+                QString("在表格下方插入%1，使用 %2（%3）").arg(type == "column" ? "柱状图" : kind, range,
+                    (label >= 0 ? cols.name(label) + "、" : QString()) + cols.name(value))));
+        }
+    }
+    const int wishes = int(style) + int(summary) + int(sort) + int(grid) + int(freeze) + int(highlight) + int(chart.hasMatch());
+    if (finish.isEmpty() && !plan.edits.isEmpty() && wishes > 1) {
+        finish.append(sheetStep("列宽", {"cells.fit", {{"range", tableStart + QString::number(finalRow)}}}));
+        finish.append(sheetStep("打印", {"sheet.printFit", {{"pagesWide", 1}}}));
+    }
+    plan.edits.append(finish);
+    if (style && !summary && !sort && !highlight && !chart.hasMatch() && !freeze) plan.title = "美化表格";
+    return plan;
 }
 
 QString layoutGuidance(const QString& text)

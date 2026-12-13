@@ -207,7 +207,7 @@ public:
                                QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                               QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"),
+                               QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), "sheet.view", "sheet.freeze", "cells.conditionalFormat",
                                QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     int editorCommandCalls = 0;
     bool answerReads = false; // answer document/selection reads automatically, outside editorCommandCalls
@@ -2555,15 +2555,15 @@ private slots:
         // "美化一下这个表格": the program's own plan, no model; 全部改正 runs it step by step.
         const qsizetype modelCalls = fake.chatRequests().size();
         engine.sheetValue.insert(QStringLiteral("used"), QStringLiteral("A1:C2"));
-        panel->submitText(QStringLiteral("美化一下这个表格"));
+        panel->triggerQuickAction("sheetBeautify");
         QTRY_VERIFY(button(QStringLiteral("全部改正")) != nullptr);
-        QVERIFY2(panel->lastMessageText().contains(QStringLiteral("风格，建议改 6 处")), qPrintable(panel->lastMessageText()));
+        QVERIFY2(panel->lastMessageText().contains(QStringLiteral("风格，建议改 8 处")), qPrintable(panel->lastMessageText()));
         QCOMPARE(fake.chatRequests().size(), modelCalls);
         const int before = engine.editorCommandCalls;
         button(QStringLiteral("全部改正"))->click();
         const QStringList expected{QStringLiteral("cells.format"), QStringLiteral("cells.format"), QStringLiteral("cells.format"), // lines, header, the rule under the
                                     QStringLiteral("cells.format"), // last row (a light-header pack), the numbers
-                                    QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit")};
+                                    "sheet.view", "sheet.freeze", QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit")};
         for (int i = 0; i < expected.size(); ++i) {
             QTRY_COMPARE(engine.editorCommandCalls, before + i + 1);
             QCOMPARE(engine.lastCommandName, expected[i]);
@@ -2571,6 +2571,42 @@ private slots:
         }
         QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("pagesWide")).toInt(), 1);
         QTRY_VERIFY(!panel->working());
+
+        panel->submitText("换成财税松绿");
+        QTRY_VERIFY(panel->lastMessageText().contains("财税松绿") && button("换个风格"));
+        QVERIFY(panel->clickCardAction("换个风格"));
+        QVERIFY(!panel->lastMessageText().contains("财税松绿"));
+        QVERIFY(panel->clickCardAction("不要"));
+        panel->triggerQuickAction("sheetSummary");
+        QTRY_VERIFY(panel->lastMessageText().contains("SUM"));
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.lastCommandName, QString("cells.set"));
+        QCOMPARE(engine.lastCommandArguments["start"].toString(), "A3");
+        QCOMPARE(engine.lastCommandArguments["rows"].toArray().first().toArray().first().toString(), "=SUM(A2:A2)");
+        engine.completeCommand(engine.lastCommandId, true, "已汇总");
+        QTRY_VERIFY(!panel->working());
+        engine.sheetValue = {{"used", "A1:B3"}, {"rows", QJsonArray{QJsonArray{"状态", "数量"},
+            QJsonArray{"完成", "2"}, QJsonArray{"合计", "2"}}}};
+        panel->triggerQuickAction("sheetChart");
+        QTRY_VERIFY(panel->lastMessageText().contains("柱状图"));
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.lastCommandName, QString("chart.add"));
+        QCOMPARE(engine.lastCommandArguments["range"].toString(), "A1:A2,B1:B2");
+        QCOMPARE(engine.lastCommandArguments["placement"].toString(), "below");
+        QCOMPARE(engine.lastCommandArguments["colors"].toArray().size(), 3);
+        engine.completeCommand(engine.lastCommandId, true, "已插入");
+        QTRY_VERIFY(!panel->working());
+        engine.sheetValue = {{"used", "A1:A1"}, {"rows", QJsonArray{QJsonValue(QJsonArray{""})}}};
+        panel->triggerQuickAction("sheetBeautify");
+        QTRY_VERIFY(panel->lastMessageText().contains("工作表为空") && button("预算执行表"));
+        QVERIFY(panel->clickCardAction("预算执行表"));
+        QTRY_VERIFY(panel->lastMessageText().contains("空白预算"));
+        const int writes = engine.editorCommandCalls;
+        engine.sheetValue["rows"] = QJsonArray{QJsonValue(QJsonArray{"已填"})};
+        QVERIFY(panel->clickCardAction("全部改正"));
+        QTRY_VERIFY(panel->lastMessageText().contains("工作表已变化"));
+        QCOMPARE(engine.editorCommandCalls, writes);
+        QCOMPARE(fake.chatRequests().size(), modelCalls);
 
         // A presentation: its own commands; "加一页…" becomes a slide.
         window.selectDocument(QStringLiteral(PROJECT_FIXTURES_DIR "/text-shape.pptx"));

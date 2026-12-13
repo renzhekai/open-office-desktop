@@ -115,6 +115,18 @@ struct WordWishPlan {
     QString styleId;
 };
 
+struct SheetWishPlan {
+    QList<PlannedEdit> edits;
+    QStringList notes;
+    QString styleId;
+    QString title;
+    bool recommendTemplates = false;
+};
+
+const StylePack* namedSheetStyle(const QString& text);
+std::optional<SheetWishPlan> planBlankSheetWish(const QString& text, const StylePack* choice = nullptr);
+std::optional<SheetWishPlan> planSheetWish(const QString& text, const QJsonObject& read, const StylePack& pack);
+
 bool compoundWordWish(const QString& request);
 std::optional<WordWishPlan> planWordWish(const QString& request, const QString& text, const QJsonObject& outline,
                                         bool truncated = false, const StylePack* choice = nullptr);

@@ -298,7 +298,7 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.freeze"),
+                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze"),
                                    QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText"), "slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"};
     return names;
 }
@@ -314,7 +314,7 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
     static const QStringList sheet{QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.freeze")};
+                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze")};
     static const QStringList slides{QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText"), "slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"};
     if (kind == DocumentKind::Spreadsheet) return sheet.contains(name);
     if (kind == DocumentKind::Presentation) return slides.contains(name);
@@ -342,7 +342,7 @@ EngineArgument sheet() { return {"sheet", false, 31, {}, 'w'}; }
 EngineArgument fontSize() { return {"fontSize", false, 0, {}, 'i', 6, 72}; }
 EngineArgument edge(const char* name)
 {
-    return {name, false, 0, {QStringLiteral("thin"), QStringLiteral("medium"), QStringLiteral("thick")}};
+    return {name, false, 0, {QStringLiteral("thin"), QStringLiteral("medium"), QStringLiteral("thick"), QStringLiteral("double")}};
 }
 EngineArgument align()
 {
@@ -472,7 +472,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                                                  QStringLiteral("heading3"), QStringLiteral("normal")}}}},
         {QStringLiteral("sheet.read"), {{"range", false, 20, {}, 'a'}, sheet()}},
         {QStringLiteral("cells.set"), {{"start", true, 20, {}, 'a'}, {"rows", true, 1000, {}, 'g', 0, 200}, sheet()}},
-        {QStringLiteral("cells.format"), {{"range", true, 20, {}, 'a'}, flag("bold"), flag("italic"), fontSize(),
+        {QStringLiteral("cells.format"), {{"range", true, 20, {}, 'a'}, flag("bold"), flag("italic"), {"fontSize", false, 0, {}, 'd', 6, 72},
                                           {"color", false, 0, {}, 'c'}, {"fill", false, 0, {}, 'n'},
                                           {"align", false, 0, {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}},
                                           {"numberFormat", false, 40, {}}, flag("borders"), {"borderColor", false, 0, {}, 'c'},
@@ -482,6 +482,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                           edge("borderRight"), edge("borderInsideH"), edge("borderInsideV"), sheet()}},
         {QStringLiteral("cells.fit"), {{"range", false, 20, {}, 'a'}, sheet()}},
         {QStringLiteral("sheet.printFit"), {{"pagesWide", false, 0, {}, 'i', 0, 10}, sheet()}},
+        {"sheet.view", {{"gridlines", true, 0, {}, 'b'}, sheet()}},
         {QStringLiteral("sheet.freeze"), {{"rows", false, 0, {}, 'i', 0, 1048575}, {"columns", false, 0, {}, 'i', 0, 16383}, sheet(), flag("unfreeze")}},
         {QStringLiteral("cells.sort"), {{"by", false, 40, {}, 'k'}, {"keys", false, 40, {}, 'l', 0, 5}, {"order", false, 0, {QStringLiteral("asc"), QStringLiteral("desc")}},
                                         {"range", false, 20, {}, 'a'}, flag("header"), flag("hasHeader"), sheet()}},
@@ -492,11 +493,6 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
         {QStringLiteral("cells.clearFilter"), {sheet()}},
         {QStringLiteral("cells.removeDuplicates"), {{"range", false, 20, {}, 'a'}, {"columns", false, 40, {}, 'l', 0, 10},
                                                     flag("header"), sheet()}},
-        {QStringLiteral("chart.add"), {{"range", true, 100, {}, 'A'},
-                                       {"type", false, 0, {QStringLiteral("column"), QStringLiteral("bar"), QStringLiteral("line"),
-                                                           QStringLiteral("pie"), QStringLiteral("doughnut"), QStringLiteral("area"),
-                                                           QStringLiteral("scatter")}},
-                                       {"title", false, 100, {}}, sheet()}},
         {QStringLiteral("sheet.add"), {{"name", true, 31, {}, 'w'}}},
         {QStringLiteral("sheet.rename"), {{"name", true, 31, {}, 'w'}, sheet()}},
         {QStringLiteral("slide.setText"), {{"slide", true, 0, {}, 'i', 1, 500},
@@ -552,7 +548,7 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 
 bool editorArgumentsValid(const QString& name, const QJsonObject& arguments)
 {
-    if (name == "cells.sort" || name == "cells.conditionalFormat") return validateCommand({name, arguments}).ok;
+    if (name == "cells.sort" || name == "cells.conditionalFormat" || name == "chart.add") return validateCommand({name, arguments}).ok;
     if (name == QStringLiteral("slide.add") || name == "slides.theme" || name == "slide.insertTable" || name == "slide.insertShape" || name == "slide.styleElement") return validateCommand({name, arguments}).ok;
     const QList<EngineArgument> allowed = editorCommandArguments().value(name);
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
@@ -1062,7 +1058,7 @@ edit(function(){if(has(args.sheet))sh.SetActive();var g=sh.GetRange(boxName(box)
   var line=has(args.borderColor)?rgb(args.borderColor):[0,0,0],ink=function(){return C.CreateColorFromRGB(line[0],line[1],line[2]);};
   if(has(args.borders)){if(bool(args.borders))g.SetBorders('All','Thin',ink());else g.range.setBorder(null);}
   var sides={borderTop:'Top',borderBottom:'Bottom',borderLeft:'Left',borderRight:'Right',borderInsideH:'InsideHorizontal',borderInsideV:'InsideVertical'},
-    weights={thin:'Thin',medium:'Medium',thick:'Thick'};
+    weights={thin:'Thin',medium:'Medium',thick:'Thick',double:'Double'};
   for(var key in sides)if(has(args[key])&&weights[args[key]])g.SetBorders(sides[key],weights[args[key]],ink());
   if(has(args.wrap))g.SetWrap(bool(args.wrap));
   // Every other row (the 2nd, 4th... of the range) lightly filled, the rest left as they are.
@@ -1178,7 +1174,7 @@ edit(function(){if(has(args.sheet))sh.SetActive();var removed=sh.GetRange(boxNam
   return {sheet:ws.getName(),range:boxName(box),removed:removed,header:header};},'deduped');
 )JS";
 
-// A chart (ApiWorksheet.AddChart) to the right of what the sheet uses, below the charts already there.
+// 默认在已用区域下方左对齐，右置时沿用原来的起点。后续图表避开已有图形。
 // A single series needs no legend; a pie's legend names its slices.
 const char* const kChartAddScript = R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
@@ -1191,11 +1187,28 @@ if(all.r2===all.r1&&all.c2===all.c1){reply(false,'too_few_cells',{range:args.ran
 var quote="'"+ws.getName().replace(/'/g,"''")+"'!",abs=function(b){return '$'+letterOf(b.c1)+'$'+(b.r1+1)+':$'+letterOf(b.c2)+'$'+(b.r2+1);};
 var ref=areas.map(function(b){return quote+abs(b);}).join(',');
 var inRows=areas.length===1&&(all.c2-all.c1)>(all.r2-all.r1);
-var used=usedOf(ws),col=used.c2+2,row=all.r1;
-for(var i=0;i<ws.Drawings.length;i++){var d=ws.Drawings[i];if(d&&d.from&&d.to&&d.to.col>=col)row=Math.max(row,d.to.row+2);}
+var used=usedOf(ws),right=args.placement==='right',col=right?used.c2+2:used.c1,row=right?all.r1:used.r2+2;
+for(var i=0;i<ws.Drawings.length;i++){var d=ws.Drawings[i];if(d&&d.from&&d.to&&d.to.col>=col&&(right||d.from.col<=used.c2))row=Math.max(row,d.to.row+2);}
 edit(function(){if(has(args.sheet))sh.SetActive();
-  var chart=sh.AddChart(ref,inRows,type,2,5400000,2880000,col,0,row,0);if(!chart)return {refused:'no_chart'};
+  var chart=sh.AddChart(ref,inRows,type,2,6400000,3200000,col,0,row,0);if(!chart)return {refused:'no_chart'};
   var series=chart.GetAllSeries?chart.GetAllSeries().length:0,round=kind==='pie'||kind==='doughnut';
+  if(typeof C.CreateNoFill==='function'){
+    if(typeof chart.SetFill==='function')chart.SetFill(C.CreateNoFill());
+    if(typeof chart.SetPlotAreaFill==='function')chart.SetPlotAreaFill(C.CreateNoFill());
+    if(typeof C.CreateStroke==='function'){
+      if(typeof chart.SetOutLine==='function')chart.SetOutLine(C.CreateStroke(0,C.CreateNoFill()));
+      if(typeof chart.SetPlotAreaOutLine==='function')chart.SetPlotAreaOutLine(C.CreateStroke(0,C.CreateNoFill()));
+    }
+  }
+  if(typeof C.CreateSolidFill==='function'&&typeof C.CreateRGBColor==='function'){
+    if(!round&&typeof chart.SetMajorHorizontalGridlines==='function'&&typeof C.CreateStroke==='function')
+      chart.SetMajorHorizontalGridlines(C.CreateStroke(6350,C.CreateSolidFill(C.CreateRGBColor(226,232,240))));
+    var palette=args.colors||['#1E4673','#168477','#94A3B8'];
+    if(typeof chart.SetSeriesFill==='function')for(var j=0;j<series;j++){
+      var tone=rgb(palette[j%palette.length]);
+      chart.SetSeriesFill(C.CreateSolidFill(C.CreateRGBColor(tone[0],tone[1],tone[2])),j,false);
+    }
+  }
   // No title given: one series is named by its header ("销售额"), the way a person would title it.
   var title=has(args.title)?String(args.title):'';
   if(!title&&series===1&&!inRows){var last=areas[areas.length-1],head=valueAt(ws,last.r1,last.c2).trim();if(head&&!numeric(head))title=head;}
@@ -1643,6 +1656,15 @@ target.Select();
         body = officeScript(kSheetHelpers, kCellsFitScript, arguments);
     } else if (name == QStringLiteral("sheet.printFit")) {
         body = officeScript(kSheetHelpers, kSheetPrintFitScript, arguments);
+    } else if (name == "sheet.view") {
+        body = officeScript(kSheetHelpers, R"JS(
+var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
+edit(function(){
+  if(has(args.sheet))sh.SetActive();
+  sh.SetDisplayGridlines(bool(args.gridlines));
+  return {gridlines:bool(args.gridlines)};
+},'sheet_view');
+)JS", arguments);
     } else if (name == QStringLiteral("sheet.freeze")) {
         body = officeScript(kSheetHelpers, R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
@@ -1864,6 +1886,7 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
             .arg(value.value(QStringLiteral("row")).toInt()).arg(value.value(QStringLiteral("column")).toInt());
     if (code == QStringLiteral("unchanged")) return QStringLiteral("这一格本来就是这些文字，没有改动。");
     if (code == "page_setup") return "已更新页面设置，可以撤销。";
+    if (code == "sheet_view") return value["gridlines"].toBool() ? "已显示默认网格线。" : "已隐藏默认网格线。";
     if (code == "frozen") return value["rows"].toInt() || value["columns"].toInt()
         ? QString("已冻结前 %1 行、前 %2 列。").arg(value["rows"].toInt()).arg(value["columns"].toInt()) : QString("已取消冻结窗格。");
     if (code == "conditional_format") return QString("已为 %1 设置条件格式。").arg(value["range"].toString());

@@ -2299,7 +2299,8 @@ void MainWindow::askLocalAi(const QString& text)
             }
         }
         if (sheet) {
-            if (const auto direct = directSheetCommand(text)) {
+            const bool composite = text.contains(QRegularExpression("美化|排版|风格|网格线|表头|图表|状图|形图|折线图|饼图|合计|汇总|平均|，|；|再在|并且"));
+            if (const auto direct = directSheetCommand(text); direct && !composite) {
                 const auto check = validateCommand(*direct);
                 if (!check.ok) m_assistantBall->showCard("表格参数", check.message, {}, false);
                 else {
@@ -2327,9 +2328,10 @@ void MainWindow::askLocalAi(const QString& text)
                 });
             };
             m_sheetRead = sheet && read.ok ? read.value : QJsonObject();
-            // "美化一下这个表格": the program's own plan, no model needed.
-            if (sheet && read.ok && lookRequest(text) && !namesAFormat(text) && !isQuestion(text)) {
-                offerSheetStyle(read.value);
+            if (sheet && read.ok && sheetsNamedIn(text, read.value).isEmpty() && offerSheetStyle(read.value, text)) return;
+            if (sheet && !read.ok && (text.contains(QRegularExpression("美化|一键汇总|生成图表")) || planBlankSheetWish(text))) {
+                m_assistantBall->showCard("表格提示", "未能读取工作表，请稍后重试。", {}, false);
+                updateAssistantWorking();
                 return;
             }
             // Another worksheet named in the request ("名单工作表里…") is read too and goes along.
@@ -2752,11 +2754,11 @@ void MainWindow::runQuickAction(const QString& id)
     }
     if (id == "sheetBeautify" || id == "sheetSummary" || id == "slideBeautify") {
         m_assistantBall->submitText(id == "sheetBeautify" ? "美化一下这个表格" :
-            id == "sheetSummary" ? "请根据当前工作表的实际数据汇总关键指标，缺失数据留空。" : "帮我美化这套演示文稿，保留原有内容");
+            id == "sheetSummary" ? "一键汇总" : "帮我美化这套演示文稿，保留原有内容");
         return;
     }
     if (id == "sheetChart" || id == "slideDeckPrompt" || id == "slideAddPrompt") {
-        if (id == "sheetChart") m_assistantBall->showCard("生成图表", "请输入要绘图的数据范围和图表类型。", {});
+        if (id == "sheetChart") m_assistantBall->submitText("生成图表");
         else if (id == "slideDeckPrompt") m_assistantBall->showCard("生成演示", "请告诉我演示主题、页数和喜欢的风格。", {});
         else m_assistantBall->showCard("加一页", "请输入“在最后加一页”并写上标题和要点。", {});
         return;
@@ -3362,32 +3364,107 @@ void MainWindow::offerDefaultStyle(const QJsonObject& outline, int table, bool a
     (*next)();
 }
 
-void MainWindow::offerSheetStyle(const QJsonObject& read)
+bool MainWindow::offerSheetStyle(const QJsonObject& read, const QString& text, const QString& selected)
 {
-    // The look: the one this document already has, else the pack the weights put first for
-    // what the sheet is about (its name and headers) and the person's preferences, without
-    // the exploration draw (the same sheet gets the same look); 不用 packs are left out.
-    const StyleProfile profile = loadStyleProfile();
-    QString words = read.value(QStringLiteral("sheet")).toString();
-    const QJsonArray rows = read.value(QStringLiteral("rows")).toArray();
-    for (const QJsonValue& cell : rows.isEmpty() ? QJsonArray() : rows.first().toArray()) words += QLatin1Char(' ') + cell.toVariant().toString();
-    const QMap<QString, double> scenes = detectScenes(QString(), words);
-    const StylePack* pack = findStylePack(m_documentStyles.value(documentKey()));
-    if (pack && profile.manual.value(pack->id) < 0) pack = nullptr;
-    if (!pack) {
-        double best = -1;
-        for (const ScoredStyle& item : scoreStylePacks(builtinStylePacks(), scenes, stylePreferences(profile, scenes), [] { return 0.0; }))
-            if (profile.manual.value(item.pack->id) >= 0 && item.score > best) {
-                best = item.score;
-                pack = item.pack;
-            }
+    if (isQuestion(text)) return false;
+    const QString key = documentKey();
+    const auto profile = loadStyleProfile();
+    QString words = read["sheet"].toString();
+    const auto rows = read["rows"].toArray();
+    for (const auto& cell : rows.isEmpty() ? QJsonArray() : rows.first().toArray()) words += " " + cell.toVariant().toString();
+    const auto scenes = detectScenes({}, words);
+    auto packs = scoreStylePacks(builtinStylePacks(), scenes, stylePreferences(profile, scenes), [] { return 0.0; });
+    packs.removeIf([&](const ScoredStyle& item) { return profile.manual.value(item.pack->id) < 0; });
+    std::stable_sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+    const auto* named = namedSheetStyle(text);
+    const auto preferred = !selected.isEmpty() ? selected : named ? named->id : m_documentStyles.value(key);
+    const auto it = std::find_if(packs.begin(), packs.end(), [&](const auto& item) { return item.pack->id == preferred; });
+    if (it != packs.end()) std::rotate(packs.begin(), it, packs.end());
+    if (packs.isEmpty()) return false;
+    const auto* pack = packs.at(selected.isEmpty() && followupStyle(text) && packs.size() > 1 ? 1 : 0).pack;
+    auto plan = planSheetWish(text, read, *pack);
+    if (!plan) return false;
+    if (plan->recommendTemplates) {
+        QList<AssistantBall::CardAction> choices;
+        for (const QString& title : QStringList{"预算执行表", "项目进度追踪表", "财务利润表", "销售明细汇总表"})
+            choices.append({title, [this, key, title] {
+                if (key == documentKey()) m_assistantBall->submitText("建个" + title);
+            }});
+        m_assistantBall->showCard("选择空白模板", "工作表为空。选择要建的表，业务数据留空，公式自动计算。", choices);
+        updateAssistantWorking();
+        return true;
     }
-    if (!pack && !builtinStylePacks().isEmpty()) pack = &builtinStylePacks().first();
-    if (!pack) return;
-    m_documentStyles.insert(documentKey(), pack->id);
-    const QList<PlannedEdit> plan = defaultSheetStyle(read, documentStyle(*pack));
-    showPlan(QStringLiteral("美化表格"), QStringLiteral("表格里还没有内容，没有可以美化的地方。"), plan,
-             QStringLiteral("按“%1”风格，建议改 %2 处。可以逐条改，也可以全部改正；改完都能撤销。").arg(pack->name).arg(plan.size()));
+    if (!plan->styleId.isEmpty() && plan->styleId != pack->id
+        && (!selected.isEmpty() || profile.manual.value(plan->styleId) < 0)) {
+        if (auto replacement = planBlankSheetWish(text, pack)) plan = replacement;
+    }
+    QStringList lines = plan->notes;
+    if (const auto* style = findStylePack(plan->styleId))
+        lines.prepend(QString("按“%1”风格，建议改 %2 处。").arg(style->name).arg(plan->edits.size()));
+    int number = 0;
+    for (const auto& step : plan->edits) {
+        const auto check = validateCommand(step.command);
+        if (!check.ok) {
+            m_assistantBall->showCard("表格参数", check.message, {}, false);
+            updateAssistantWorking();
+            return true;
+        }
+        lines << QString("%1. %2 · %3").arg(++number).arg(step.place, step.after);
+    }
+    QList<AssistantBall::CardAction> actions;
+    if (!plan->edits.isEmpty()) {
+        lines << "执行后可逐步撤销。";
+        actions.append({plan->edits.size() == 1 ? "执行" : "全部改正", [this, key, read, wish = *plan] {
+            readForAssistant("sheet.read", [this, key, read, wish](const CommandOutcome& current) {
+                bool same = current.ok && key == documentKey() && m_documentOpened;
+                for (const auto* field : {"sheet", "used", "range", "rows", "formulas", "truncated"})
+                    same = same && current.value[field] == read[field];
+                if (!same) {
+                    m_assistantBall->showCard("表格提示", "工作表已变化或无法读取，请重新生成计划。", {}, false);
+                    updateAssistantWorking();
+                    return;
+                }
+                applySheetPlan(wish, key, read["sheet"].toString());
+            });
+        }});
+        if (!plan->styleId.isEmpty() && packs.size() > 1) {
+            const auto current = std::find_if(packs.begin(), packs.end(), [&](const auto& item) { return item.pack->id == plan->styleId; });
+            const QString next = current == packs.end() || current + 1 == packs.end() ? packs.first().pack->id : (current + 1)->pack->id;
+            actions.append({"换个风格", [this, key, read, text, next] {
+                if (key == documentKey()) offerSheetStyle(read, text, next);
+            }});
+        }
+        actions.append({"不要", [this] { m_assistantBall->showCard("已取消", "表格未改动。", {}); }});
+    }
+    const auto description = lines.join('\n');
+    rememberPreview(plan->title, description);
+    m_assistantBall->showCard(plan->title, description, actions);
+    updateAssistantWorking();
+    return true;
+}
+
+void MainWindow::applySheetPlan(const SheetWishPlan& plan, const QString& key, const QString& sheet, int index)
+{
+    if (!m_documentOpened || key != documentKey()) return;
+    if (index == plan.edits.size()) {
+        if (!plan.styleId.isEmpty()) m_documentStyles.insert(key, plan.styleId);
+        const auto message = QString("已完成 %1 项，可逐步撤销。").arg(index);
+        m_localAi->recordAction(plan.title, message);
+        saveConversation();
+        m_assistantBall->showSuccess(plan.title, message);
+        updateAssistantWorking();
+        return;
+    }
+    auto command = plan.edits.at(index).command;
+    if (!sheet.isEmpty()) command.arguments["sheet"] = sheet;
+    runAssistantCommand(command, [this, key, sheet, plan, index](const CommandOutcome& result) {
+        if (key != documentKey()) return;
+        if (result.ok) applySheetPlan(plan, key, sheet, index + 1);
+        else {
+            m_assistantBall->showCard("表格计划已停止", QString("已完成 %1 项。%2").arg(index).arg(result.message), {}, false);
+            updateAssistantWorking();
+        }
+    }, true);
 }
 
 void MainWindow::updateModelList()

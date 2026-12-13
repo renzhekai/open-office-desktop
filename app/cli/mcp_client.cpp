@@ -71,6 +71,7 @@ QJsonObject example(const CommandSpec& s)
     if (s.name=="table.style") values["preset"]="threeLine";
     if (s.name=="selection.select") values["paragraph"]=1;
     if (s.name=="cells.filter") values["top"]=1;
+    if (s.name=="sheet.view") values["gridlines"]=false;
     if (s.name=="cells.conditionalFormat") values["value"]="100";
     if (s.name=="cells.sort") values["by"]="A";
     if (s.name=="format.paragraphs") { values["paragraphs"]="1"; values["lineHeight"]=1.5; }

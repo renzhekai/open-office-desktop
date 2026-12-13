@@ -56,8 +56,8 @@ CommandArgument colorArgument(const QString& name, const QString& what, bool all
 // One side of a range's lines, drawn in borderColor (black when not given).
 CommandArgument edgeArgument(const QString& name, const QString& what)
 {
-    return {name, ArgumentType::Choice, false, 0, QStringLiteral("%1：thin（细）、medium（中）或 thick（粗）。").arg(what),
-            {QStringLiteral("thin"), QStringLiteral("medium"), QStringLiteral("thick")}};
+    return {name, ArgumentType::Choice, false, 0, QStringLiteral("%1：thin（细）、medium（中）、thick（粗）或 double（双线）。").arg(what),
+            {QStringLiteral("thin"), QStringLiteral("medium"), QStringLiteral("thick"), QStringLiteral("double")}};
 }
 
 CommandArgument alignArgument()
@@ -308,7 +308,7 @@ QList<CommandSpec> buildCatalog()
                         "borderTop 等单独画某一边，和 borders:false 一起给就是先去掉再画，例如只留横线。可用撤销恢复。"),
          {addressArgument(QStringLiteral("range"), true, QStringLiteral("要设置的单元格，例如 A1:D1 或 B2。")),
           boolArgument(QStringLiteral("bold"), QStringLiteral("加粗")), boolArgument(QStringLiteral("italic"), QStringLiteral("斜体")),
-          fontSizeArgument(), colorArgument(QStringLiteral("color"), QStringLiteral("文字颜色"), false),
+          A{"fontSize", ArgumentType::Number, false, 0, "字号（磅），6 到 72。", {}, 6, 72}, colorArgument(QStringLiteral("color"), QStringLiteral("文字颜色"), false),
           colorArgument(QStringLiteral("fill"), QStringLiteral("单元格底色"), true),
           A{QStringLiteral("align"), ArgumentType::Choice, false, 0, QStringLiteral("水平对齐：left、center 或 right。"),
             {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}},
@@ -381,13 +381,15 @@ QList<CommandSpec> buildCatalog()
           headerArgument(), sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
         {QStringLiteral("chart.add"), QStringLiteral("插入图表"),
-         QStringLiteral("用 range 里的数据插一张图表，放在数据右边。range 要包括表头那一行和类别那一列，例如 A1:C9；"
+         QStringLiteral("用 range 里的数据插一张图表，默认放在数据下方。range 要包括表头那一行和类别那一列，例如 A1:C9；"
                         "不相邻的列用逗号分开，例如 A1:A9,C1:C9。type：column 柱形图（默认）、bar 条形图、line 折线图、pie 饼图、"
                         "doughnut 圆环图、area 面积图、scatter 散点图。可用撤销恢复。"),
          {A{QStringLiteral("range"), ArgumentType::Areas, true, 100, QStringLiteral("数据所在的范围，例如 A1:C9 或 A1:A9,C1:C9。")},
           A{QStringLiteral("type"), ArgumentType::Choice, false, 0, QStringLiteral("图表类型，默认 column。"),
             {QStringLiteral("column"), QStringLiteral("bar"), QStringLiteral("line"), QStringLiteral("pie"), QStringLiteral("doughnut"),
              QStringLiteral("area"), QStringLiteral("scatter")}},
+          A{"placement", ArgumentType::Choice, false, 0, "below 放在表格下方（默认），right 放在右侧。", {"below", "right"}},
+          A{"colors", ArgumentType::Lines, false, 7, "系列颜色列表，每项为 #RRGGBB。", {}, 1, 32},
           A{QStringLiteral("title"), ArgumentType::String, false, 100, QStringLiteral("图表标题，最多 100 个字符。")}, sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
         {QStringLiteral("sheet.add"), QStringLiteral("新建工作表"),
@@ -460,6 +462,9 @@ QList<CommandSpec> buildCatalog()
           A{QStringLiteral("text"), ArgumentType::String, false, 2000, QStringLiteral("新的文字（一段）。")},
           A{QStringLiteral("points"), ArgumentType::Lines, false, 300, QStringLiteral("新的各行文字，最多 12 行。"), {}, 0, 12}},
          CommandTarget::Editor, true, true, QStringLiteral("presentation")},
+        {"sheet.view", "工作表网格线", "显示或隐藏工作表默认网格线。",
+         {A{"gridlines", ArgumentType::Boolean, true, 0, "true 显示网格线，false 隐藏网格线。"}, sheetArgument()},
+         CommandTarget::Editor, true, true, "spreadsheet"},
         {QStringLiteral("sheet.freeze"), QStringLiteral("冻结窗格"),
          QStringLiteral("冻结前若干行和列，unfreeze 为 true 时取消冻结。"),
          {{QStringLiteral("rows"), ArgumentType::Integer, false, 0, QStringLiteral("冻结前 N 行，0 表示不冻结行。"), {}, 0, 1048575},
@@ -931,6 +936,11 @@ CommandOutcome validateCommand(const AssistantCommand& command)
         if (args.contains("headers") && args["headers"].toArray().size() != columns)
             return failure("invalid_argument", "表头列数须与数据一致。");
     }
+    if (command.name == "chart.add") {
+        static const QRegularExpression rgb("^#[0-9A-Fa-f]{6}$");
+        for (const auto& color : args["colors"].toArray())
+            if (!rgb.match(color.toString()).hasMatch()) return failure("invalid_argument", "图表颜色须为 #RRGGBB。");
+    }
     if (command.name == "cells.conditionalFormat") {
         const QString rule = args.value("rule").toString();
         if (rule != "top10" && rule != "colorScale" && rule != "dataBar" && args.value("value").toString().trimmed().isEmpty())
@@ -1051,7 +1061,7 @@ QString formatWords(const QJsonObject& arguments)
         {QStringLiteral("borderLeft"), QStringLiteral("左边")}, {QStringLiteral("borderRight"), QStringLiteral("右边")},
         {QStringLiteral("borderInsideH"), QStringLiteral("内部横线")}, {QStringLiteral("borderInsideV"), QStringLiteral("内部竖线")}};
     static const QHash<QString, QString> weights{{QStringLiteral("thin"), QStringLiteral("细")}, {QStringLiteral("medium"), QStringLiteral("中")},
-                                                 {QStringLiteral("thick"), QStringLiteral("粗")}};
+                                                 {"thick", "粗"}, {"double", "双"}};
     QStringList sides;
     for (const auto& [key, side] : edges) {
         if (!arguments.contains(key)) continue;
@@ -1182,6 +1192,8 @@ QString describeCommand(const AssistantCommand& command)
         const QString range = a.value(QStringLiteral("range")).toString().trimmed().toUpper();
         return range.isEmpty() ? QStringLiteral("整张表") : range + QLatin1Char(' ');
     };
+    if (command.name == "sheet.view")
+        return onSheet + (a["gridlines"].toVariant().toBool() ? "显示默认网格线。" : "隐藏默认网格线。");
     if (command.name == "cells.conditionalFormat")
         return onSheet + QStringLiteral("给 %1 添加条件格式 %2").arg(a["range"].toString(), a["rule"].toString());
     if (command.name == "cells.sort" && a.contains("keys")) {
@@ -1339,6 +1351,10 @@ QJsonArray commandCatalogJson(bool external)
                 property.insert(QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                                                      {QStringLiteral("maxLength"), argument.maxLength}});
                 property.insert(QStringLiteral("maxItems"), argument.maximum);
+            }
+            if (argument.name == "colors") {
+                property["minItems"] = 1;
+                property["items"] = QJsonObject{{"type", "string"}, {"pattern", "^#[0-9A-Fa-f]{6}$"}};
             }
             if (argument.name == "columnWidths") {
                 const QJsonObject arraySchema = property;
