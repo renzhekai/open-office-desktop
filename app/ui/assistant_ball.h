@@ -122,7 +122,8 @@ public:
         QString reason;
     };
     // intro: the line above the list; empty: "找到 N 处可能的问题…" (for fixes).
-    void showCorrections(const QString& title, const QList<CorrectionItem>& items, const QString& intro = QString(), bool slidePlan = false);
+    void showCorrections(const QString& title, const QList<CorrectionItem>& items, const QString& intro = QString(), bool slidePlan = false,
+                         std::function<void()> changeStyle = {});
     // The model list (the button left of 新对话): its groups, and the label of the model in use.
     void setModelChoices(const QList<ModelChoice>& choices, const QString& currentLabel, const QString& where = QString());
     QList<ModelChoice> modelChoices() const { return m_modelChoices; }
@@ -247,6 +248,7 @@ private:
     QPointer<QWidget> m_thinking; // the hopping dots while an answer has not started
     void endThinking();
     QList<QPointer<QPushButton>> m_correctionButtons;
+    QPointer<QWidget> m_slideActions;
     QPointer<QPushButton> m_correctionAll;
     bool m_slidePlan = false;
     QLineEdit* m_input = nullptr;

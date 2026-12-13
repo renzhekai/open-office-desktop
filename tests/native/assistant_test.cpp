@@ -348,6 +348,85 @@ private slots:
         QVERIFY(!cloud.contains("repeat_penalty") && !cloud.contains("chat_template_kwargs"));
     }
 
+    void presentationMastersAndLayouts()
+    {
+        QCOMPARE(slideStyleIds().size(), 17);
+        const auto dark = slideStyleFor("dark-keynote");
+        QVERIFY(dark.dark);
+        QCOMPARE(dark.canvas, "#121620");
+        QCOMPARE(dark.cardBg, "#1A202E");
+        QCOMPARE(dark.cardElevated, "#232B3D");
+        QCOMPARE(dark.chartGrid, "#2B364C");
+        QCOMPARE(dark.coverStyle, "halo");
+        QVERIFY(!QJsonDocument(dark.toJson()).toJson().contains("#000000"));
+        QCOMPARE(slideStyleFor("fluent-light").canvas, "#F7F9FC");
+        QCOMPARE(slideStyleFor("mckinsey-exec").coverStyle, "split");
+        QCOMPARE(slideStyleFor("mckinsey-exec").primary, "#163A6B");
+        for (const auto& id : slideStyleIds()) {
+            QVERIFY(validateCommand({"slides.theme", {{"palette", slidePaletteId(id)}}}).ok);
+            const auto v = slideStyleFor(id);
+            QVERIFY(!v.accent2.isEmpty() && !v.accent3.isEmpty() && !v.chartGrid.isEmpty());
+        }
+        for (auto text : {"深色科技风", "发布会风", "暗黑风"}) QCOMPARE(namedSlideStyle(text), "dark-keynote");
+        for (auto text : {"麦肯锡", "咨询风", "高管复盘"}) QCOMPARE(namedSlideStyle(text), "mckinsey-exec");
+        for (auto text : {"浅色科技风", "简约商务", "Fluent"}) QCOMPARE(namedSlideStyle(text), "fluent-light");
+        for (auto text : {"帮我做个季度经营复盘，6 页，深色科技风", "整一份产品发布汇报", "写个年终总结，8 页"}) {
+            QVERIFY(slideDeckRequest(text, true));
+            QVERIFY(!slideDeckRequest(text));
+        }
+        for (auto text : {"把第 2 页改一下", "加一页总结", "如何制作PPT？", "写个总结需要注意什么？", "重写第 2 页汇报"})
+            QVERIFY(!slideDeckRequest(text, true));
+        for (auto text : {"换成深色发布会风", "把全套换成咨询风", "换成浅色科技风"}) {
+            const auto cmd = directSlideCommand(text);
+            QVERIFY(cmd && cmd->name == "slides.theme" && validateCommand(*cmd).ok);
+        }
+        const QString json = R"({"slides":[
+            {"layout":"cover","title":"复盘"},
+            {"layout":"agenda","title":"目录","points":["目标","进展","后续"]},
+            {"layout":"section","title":"目标"},
+            {"layout":"bullets","title":"进展","points":["【待填：进展】"]},
+            {"layout":"compare","title":"对比","leftPoints":["现状"],"rightPoints":["目标"]},
+            {"layout":"metrics","title":"指标","cards":[{"value":"18"},{"value":"8","label":"缺项"}]},
+            {"layout":"timeline","title":"路线图","steps":[{"title":"开始"},{"title":"实施"},{"title":"结束"}]},
+            {"layout":"table","title":"摘要","headers":["指标","值"],"rows":[["数量","18"]]},
+            {"layout":"chart","title":"洞察","chartType":"bar","categories":["数量"],"series":[{"name":"数量","values":[18]}]},
+            {"layout":"ending","title":"结束"}]})";
+        const auto plan = parseSlideDeckPlan(json, "dark-keynote", "数量 18，8 页", true);
+        QCOMPARE(plan.size(), 10);
+        QSet<QString> layouts;
+        for (int i = 0; i < plan.size(); ++i) {
+            const auto& cmd = plan.at(i).command;
+            const auto& a = cmd.arguments;
+            QVERIFY(validateCommand(cmd).ok);
+            QCOMPARE(a["replaceBlank"].toBool(), i == 0);
+            QVERIFY(describeCommand(cmd).contains(a["title"].toString()));
+            layouts.insert(a["layout"].toString());
+        }
+        QCOMPARE(layouts.size(), 10);
+        QCOMPARE(plan[1].command.arguments["pageLabel"].toString(), "02 / 10");
+        QVERIFY(!plan[5].command.arguments["cards"].toArray()[1].toObject().contains("value"));
+        auto chart = plan[8].command.arguments;
+        for (const auto& values : {QJsonArray{}, QJsonArray{"18"}, QJsonArray{false}, QJsonArray{18, 18}}) {
+            chart["series"] = QJsonArray{QJsonObject{{"name", "数量"}, {"values", values}}};
+            QVERIFY(!validateCommand({"slide.add", chart}).ok);
+        }
+        QVERIFY(!validateCommand({"slide.add", {{"title", "封面"}, {"replaceBlank", "true"}}}).ok);
+        QVERIFY(!validateCommand({"slide.add", {{"title", "表"}, {"layout", "table"}, {"headers", QJsonArray{"列"}}, {"rows", QJsonArray{QJsonValue(QJsonArray{})}}}}).ok);
+        const auto empty = parseSlideDeckPlan(json, "fluent-light", "做 18 页，数量 118");
+        QCOMPARE(empty.size(), 10);
+        for (int i : {5, 8}) {
+            const auto a = empty[i].command.arguments;
+            QCOMPARE(a["layout"].toString(), "bullets");
+            QVERIFY(!a.contains("series") && !a.contains("cards") && !a.contains("replaceBlank"));
+            QVERIFY(slidePreview(a).contains("待填"));
+        }
+        auto page = groundedSlide({{"title", "增长99%"}, {"footer", "汇报人：张三"}, {"subtitle", "某某有限公司"}}, {});
+        QVERIFY(!page["title"].toString().contains("99"));
+        QVERIFY(!page["footer"].toString().contains("张三"));
+        QVERIFY(!page["subtitle"].toString().contains("有限公司"));
+        QVERIFY(!blankPresentation({{"count", 1}, {"slides", QJsonArray{QJsonObject{{"blank", false}}}}}));
+    }
+
     void slideDeckPlanning()
     {
         QVERIFY(slideDeckRequest(QStringLiteral("帮我做一份季度复盘PPT")));

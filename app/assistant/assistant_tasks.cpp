@@ -539,7 +539,10 @@ QJsonArray taskMessages(const TaskSpec& spec, const TaskInput& input, const QStr
         system += QStringLiteral(
             "起草一套演示，只输出 JSON 对象，slides 为逐页对象数组。每页必须有 layout 和 title。"
             "按用户要求决定页数，未指定时约 6 页。首尾是 cover 和 ending，用 subtitle 写副标题。"
-            "中间穿插 section 章节导语、bullets 要点、compare 两栏对比、metrics 指标卡，连续同版式至多两页。"
+            "封面后用 agenda（points 列3至5项），穿插 section 章节导语、bullets 要点、compare 两栏对比、metrics 指标卡。"
+            "timeline 用 steps 列3至4个含 label、title、detail 的阶段。table 用 headers 和二维 rows，可用 note 写洞察。"
+            "chart 用 chartType（bar、lineNormal 或 pie）、categories、series（含 name 和等长数值数组 values），points 写洞察。"
+            "连续同版式至多两页。没有数据不用图表和指标卡，改用要点，缺项写【待填：核心指标】。严禁虚构公司或姓名。"
             "标题用一句结论，最多18字。points 最多5条，每条22字以内。对比用 leftTitle、leftPoints、rightTitle、rightPoints，"
             "每栏2至4条，每条18字以内。cards 最多3项，每项含 value、label、detail 字符串，value 含单位最多7字。"
             "可用 eyebrow、footer、note 标注。仅使用给定事实，禁止虚构企业、财务数据、个人信息或来源。"
@@ -1368,26 +1371,134 @@ QStringList sheetsNamedIn(const QString& request, const QJsonObject& read)
     return named;
 }
 
-bool slideDeckRequest(const QString& request)
+QString namedSlideStyle(const QString& text)
+{
+    if (text.contains(QRegularExpression("深色科技|深色发布|发布会风|暗黑风|dark-keynote|深色风"))) return "dark-keynote";
+    if (text.contains(QRegularExpression("咨询风|麦肯锡|高管复盘|咨询高管|mckinsey-exec"))) return "mckinsey-exec";
+    if (text.contains("Fluent", Qt::CaseInsensitive) || text.contains(QRegularExpression("浅色科技|简约商务"))) return "fluent-light";
+    for (const auto& id : slideStyleIds())
+        if (text.contains(id) || text.contains(slideStyleName(id))) return id;
+    if (const auto* pack = namedStylePack(text)) return pack->id;
+    return {};
+}
+
+bool blankPresentation(const QJsonObject& read)
+{
+    const auto pages = read["slides"].toArray();
+    if (read["count"].toInt() != 1 || pages.size() != 1 || !pages.first().isObject()) return false;
+    auto page = pages.first().toObject();
+    if (page.contains("blank") && !page.take("blank").toBool()) return false;
+    page.remove("slide");
+    for (const auto& field : std::as_const(page)) {
+        if (field.isArray() && field.toArray().isEmpty()) continue;
+        if (!field.isString() || !field.toString().trimmed().isEmpty()) return false;
+    }
+    return true;
+}
+
+bool slideDeckRequest(const QString& request, bool inPresentation)
 {
     static const QRegularExpression deck("pptx?|演示文稿|幻灯片|演示稿|一套演示", QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression draft("生成|做|制作|起草|写|创建|新建|准备|设计|整理成|出一份|出一套");
-    static const QRegularExpression exclude(R"(如何|怎么|不要|不用|不需要|(?:加|插入|补|第|写|做|生成|制作)\s*(?:一|1|这|该)?\s*页|(?:^|[^\d])(?:一|1)\s*页(?:的|版)?\s*(?:PPT|幻灯片|演示))",
-                                             QRegularExpression::CaseInsensitiveOption);
-    return deck.match(request).hasMatch() && draft.match(request).hasMatch()
-        && !exclude.match(request).hasMatch() && !isQuestion(request);
+    static const QRegularExpression draft("生成|做|起草|写|创建|新建|准备|设计|整理成|整一份|整一套|出一份|出一套");
+    static const QRegularExpression topic(R"(复盘|汇报|总结|报告|路演|演讲|介绍|发布会|方案|培训|演示|[2-9二三四五六七八九十]\s*页|[1-9]\d+\s*页)");
+    static const QRegularExpression exclude(R"(如何|怎么|不要|不用|不需要|第\s*[\d一二三四五六七八九十]+\s*页|(?:加|插入|补|写|做|生成|制作)\s*(?:一|1|这|该)?\s*页|(?:^|[^\d])(?:一|1)\s*页(?:的|版)?\s*(?:PPT|幻灯片|演示)|本页|当前页|这一页|改写|重写标题|写个标题)", QRegularExpression::CaseInsensitiveOption);
+    return (deck.match(request).hasMatch() || (inPresentation && topic.match(request).hasMatch()))
+        && draft.match(request).hasMatch() && !exclude.match(request).hasMatch() && !isQuestion(request);
+}
+
+// 对照材料中的完整数值，页数、编号和格式指令不能充当数据来源。
+QJsonObject groundedSlide(QJsonObject page, QString source)
+{
+    static const QRegularExpression metadata(R"(演示文稿共 \d+ 页，现在在第 \d+ 页：|第?\s*\d+\s*页|\d+\s*/\s*\d+\s*页|(?:PHASE|STEP)\s*\d+|\d+\s*(?:张幻灯片|张PPT|页码|号字))");
+    static const QRegularExpression quantity(R"([+-]?\d+(?:,\d{3})*(?:\.\d+)?(?:[%％]|亿元|万元|元|亿|万|人|年|月|日|倍)?|百分之[零一二三四五六七八九十百千万点]+|[零一二三四五六七八九十百千万点]+(?:亿元|万元|元|倍))");
+    static const QRegularExpression identity(R"((?:公司|集团|企业名称|汇报人|负责人|主讲人|演讲人|姓名|署名|联系人|作者|团队成员|先生|女士|总经理|股份有限|有限公司|Inc\.|Corp\.))");
+    source.replace(metadata, " ");
+    QSet<QString> numbers;
+    auto matches = quantity.globalMatch(source);
+    while (matches.hasNext()) numbers.insert(matches.next().captured());
+    // 空白许愿只接受原话、通用栏目与规范留空项，不让模型自由填写署名或虚构业绩。
+    const bool framework = numbers.isEmpty() && !source.contains("已有演示材料") && !source.contains("现在在第")
+        && (source.trimmed().isEmpty() || (!source.contains("标题“") && slideDeckRequest(source, true)));
+    static const QRegularExpression headings(
+        R"(^(?:【待填：)?(?:工作|年度|季度|经营|项目|产品|发布|汇报|总结|复盘|目录|议程|核心|主要|关键|阶段|概览|概述|介绍|市场|分析|现状|背景|目标|计划|方案|问题|原因|成果|成效|差距|进展|数据|指标|数量|对比|洞察|结论|行动|建议|风险|挑战|亮点|机会|展望|下一步|后续|安排|时间轴|里程碑|路线图|近期|节点|验收|支持|需要|事项|资源|责任人|负责人|时间|日期|主题|姓名|公司名称|联系方式|内容|资料|准备|启动|执行|实施|落地|评估|优化|回顾|重点|致谢|感谢|谢谢|聆听|与|和|的|及|、| / |：)+(?:】)?$)");
+    const auto supported = [&](const QString& text) {
+        if (source.contains(text)) {
+            if (!quantity.match(text).hasMatch()) return true;
+        } else if (framework && !headings.match(text).hasMatch()) return false;
+        auto parts = quantity.globalMatch(text);
+        while (parts.hasNext()) if (!numbers.contains(parts.next().captured())) return false;
+        return !identity.match(text).hasMatch() || source.contains(text) || text.startsWith("【待填：");
+    };
+    const auto sanitize = [&](auto&& self, QJsonValue v) -> QJsonValue {
+        if (v.isArray()) {
+            QJsonArray out;
+            for (const auto& item : v.toArray()) out.append(self(self, item));
+            return out;
+        }
+        if (v.isObject()) {
+            auto obj = v.toObject();
+            for (auto it = obj.begin(); it != obj.end(); ++it) it.value() = self(self, it.value());
+            return obj;
+        }
+        if (v.isDouble() || v.isString()) {
+            const auto text = v.toVariant().toString();
+            if (!supported(text)) return "【待填：资料】";
+        }
+        return v;
+    };
+    auto clean = sanitize(sanitize, page).toObject();
+    for (const auto key : {"layout", "style", "position", "chartType"})
+        if (page.contains(key)) clean[key] = page.value(key);
+    if (framework && clean.value("title") == "【待填：资料】") {
+        static const QMap<QString, QString> titles{{"agenda","汇报目录"}, {"section","章节概览"}, {"bullets","工作进展"},
+            {"compare","现状与方案"}, {"timeline","下一步行动"}, {"ending","谢谢聆听"}, {"table","数据摘要"}};
+        clean["title"] = titles.value(page.value("layout").toString(), "【待填：主题】");
+    }
+    clean.remove("replaceBlank");
+    clean.remove("pageLabel");
+    QJsonArray cards;
+    bool hasValue = false;
+    for (const auto& value : clean["cards"].toArray()) {
+        auto card = value.toObject();
+        const auto metric = card.value("value").toVariant().toString().trimmed();
+        if (metric.size() <= 7 && numbers.contains(metric)) {
+            card["value"] = metric;
+            hasValue = true;
+        } else card.remove("value");
+        if (!card.isEmpty()) cards.append(card);
+    }
+    if (!cards.isEmpty()) clean["cards"] = cards;
+    else clean.remove("cards");
+    const auto chart = QJsonObject{{"layout", "chart"}, {"title", "图表"}, {"categories", clean.value("categories")},
+                                   {"series", clean.value("series")}, {"chartType", clean.value("chartType").toString("bar")}};
+    const bool invalidChart = page["layout"] == "chart" && (!validateCommand({"slide.add", chart}).ok
+        || clean["categories"] != page["categories"] || clean["series"] != page["series"]);
+    if (invalidChart || (page["layout"] == "metrics" && !hasValue)) {
+        clean["layout"] = "bullets";
+        clean.remove("cards");
+        if (clean["points"].toArray().isEmpty()) clean["points"] = QJsonArray{"【待填：核心指标】", "【待填：分析结论】"};
+    }
+    if (clean.value("layout") != "chart") {
+        for (const auto key : {"series", "categories", "chartType"}) clean.remove(key);
+    }
+    return clean;
 }
 
 QString slidePreview(const QJsonObject& a)
 {
     QStringList lines;
     for (const auto key : {"eyebrow", "subtitle", "points", "leftTitle", "leftPoints", "rightTitle", "rightPoints",
-                           "cards", "note", "footer"}) {
+                           "cards", "steps", "headers", "rows", "categories", "series", "note", "footer"}) {
         const auto value = a.value(key);
         if (value.isString()) lines << value.toString();
         for (const auto& item : value.toArray()) {
-            if (!item.isObject()) lines << item.toVariant().toString();
-            else for (const auto field : {"value", "label", "detail"})
+            if (item.isArray()) {
+                for (const auto& cell : item.toArray()) lines << cell.toVariant().toString();
+            } else if (item.isObject() && item.toObject().contains("values")) {
+                lines << item.toObject()["name"].toString();
+                for (const auto& n : item.toObject()["values"].toArray()) lines << n.toVariant().toString();
+            } else if (!item.isObject()) lines << item.toVariant().toString();
+            else for (const auto field : {"value", "label", "title", "detail"})
                 lines << item.toObject().value(field).toString();
         }
     }
@@ -1395,15 +1506,15 @@ QString slidePreview(const QJsonObject& a)
     return lines.join(" · ");
 }
 
-QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& style, const QString& source)
+QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& style, const QString& source, bool replaceBlank)
 {
     const QString json = stripThinking(answer).trimmed();
     const auto start = json.indexOf('{'), end = json.lastIndexOf('}');
-    if (start < 0 || end <= start || !findStylePack(style)) return {};
+    if (start < 0 || end <= start || !slideStyleIds().contains(style)) return {};
     const auto slides = QJsonDocument::fromJson(json.mid(start, end - start + 1).toUtf8()).object().value("slides").toArray();
     QList<QJsonObject> pages;
     for (const auto& item : slides) {
-        const auto page = item.toObject();
+        const auto page = groundedSlide(item.toObject(), source);
         if (!page.value("title").toString().trimmed().isEmpty() || !slidePreview(page).trimmed().isEmpty())
             pages.append(page);
     }
@@ -1451,13 +1562,23 @@ QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& styl
         }
         const QString subtitle = clean(page.value("subtitle"), last ? 20 : first ? 26 : 28);
         if (!first && !last) {
-            if (layout != "compare" && layout != "section" && layout != "metrics" && layout != "bullets")
+            if (layout == "table" || layout == "timeline") {
+                QJsonObject candidate{{"title", "内容"}, {"layout", layout}};
+                for (const auto key : {"headers", "rows", "steps"})
+                    if (page.contains(key)) candidate.insert(key, page[key]);
+                if (!validateCommand({"slide.add", candidate}).ok) {
+                    layout = "bullets";
+                    if (points.isEmpty()) points << "【待填：内容】";
+                }
+            }
+            if (layout != "agenda" && layout != "timeline" && layout != "table" && layout != "chart"
+                && layout != "compare" && layout != "section" && layout != "metrics" && layout != "bullets")
                 layout = !cards.isEmpty() ? "metrics" : !left.isEmpty() || !right.isEmpty() ? "compare" : "bullets";
             if (layout == "metrics" && cards.isEmpty()) layout = "bullets";
             if (layout == "compare" && left.isEmpty() && right.isEmpty() && points.size() < 2) layout = "bullets";
             // 只用现有文字改排，不为凑版式生成数字或事实。
-            if (layout == previous && repeated >= 2)
-                layout = layout == "bullets" ? (points.size() >= 2 ? "compare" : "section") : "bullets";
+            if (layout == "bullets" && layout == previous && repeated >= 2)
+                layout = points.size() >= 2 ? "compare" : "section";
             if (layout == "compare" && left.isEmpty() && right.isEmpty()) {
                 const auto half = (points.size() + 1) / 2;
                 for (int j = 0; j < points.size(); ++j)
@@ -1474,15 +1595,22 @@ QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& styl
         QString title = clean(page.value("title"), first ? 16 : last ? 10 : layout == "section" ? 14 : 18);
         if (title.isEmpty()) title = first ? "演示文稿" : last ? "谢谢聆听" : QStringLiteral("第 %1 页").arg(i + 1);
         QJsonObject a{{"layout", layout}, {"style", style}, {"title", title}, {"position", "end"}};
+        a["pageLabel"] = QString("%1 / %2").arg(i + 1, 2, 10, QChar('0')).arg(pages.size(), 2, 10, QChar('0'));
+        if (first && replaceBlank) a["replaceBlank"] = true;
         const auto put = [&](const QString& key, const QString& text) {
             if (!text.isEmpty()) a.insert(key, text);
         };
         put("footer", clean(page.value("footer"), 30));
         if (!last && layout != "section") put("eyebrow", clean(page.value("eyebrow"), 14));
-        if (first || last || layout == "metrics") put("note", clean(page.value("note"), 36));
+        if (first || last || layout == "metrics" || layout == "table" || layout == "chart") put("note", clean(page.value("note"), 36));
         if (first || last || layout == "section") {
             put("subtitle", subtitle.isEmpty() ? points.value(0) : subtitle);
             if (layout == "section") a.insert("eyebrow", QString::number(++section).rightJustified(2, '0'));
+        } else if (layout == "timeline") {
+            a["steps"] = page["steps"];
+        } else if (layout == "table") {
+            a["headers"] = page["headers"];
+            a["rows"] = page["rows"];
         } else if (layout == "metrics") {
             a.insert("cards", cards);
         } else if (layout == "compare") {
@@ -1491,6 +1619,13 @@ QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& styl
             if (!left.isEmpty()) a.insert("leftPoints", QJsonArray::fromStringList(left));
             if (!right.isEmpty()) a.insert("rightPoints", QJsonArray::fromStringList(right));
         } else {
+            if (layout == "chart") {
+                a["chartType"] = page["chartType"].toString("bar");
+                a["categories"] = page["categories"];
+                a["series"] = page["series"];
+                points = points.mid(0, 3);
+            }
+            if (layout == "agenda") put("subtitle", subtitle);
             QJsonArray body;
             int remaining = 100;
             for (const auto& line : points) {
@@ -1518,7 +1653,7 @@ QString slidesContext(const QJsonObject& read)
         parts << QStringLiteral("标题“%1”").arg(slide.value(QStringLiteral("title")).toString());
         if (slide.contains(QStringLiteral("subtitle")))
             parts << QStringLiteral("副标题“%1”").arg(slide.value(QStringLiteral("subtitle")).toString());
-        for (const auto key : {"eyebrow", "leftTitle", "rightTitle", "note", "footer"})
+        for (const auto key : {"leftTitle", "rightTitle", "note", "footer"})
             if (slide.contains(key)) parts << slide.value(key).toString();
         QStringList body;
         for (const QJsonValue& line : slide.value(QStringLiteral("body")).toArray()) body << line.toString();
@@ -1549,6 +1684,8 @@ QJsonObject taskFormat(const TaskSpec& spec, const TaskInput& input)
             auto fields = item.value("properties").toObject();
             fields.remove("style");
             fields.remove("position");
+            fields.remove("replaceBlank");
+            fields.remove("pageLabel");
             fields.insert("points", QJsonObject{{"type", "array"}, {"maxItems", 5},
                           {"items", QJsonObject{{"type", "string"}, {"maxLength", 22}}}});
             item.insert("properties", fields);
@@ -2951,8 +3088,30 @@ std::optional<AssistantCommand> directSlideCommand(const QString& text)
 {
     if (isQuestion(text) || text.contains(phrase("不要|别|取消"))) return {};
     const auto cmd = [](const QString& name, const QJsonObject& args) { return AssistantCommand{name, args, CommandSource::User}; };
-    if (text.contains("换成") || text.contains("改成")) {
-        if (text.contains("深色科技")) return cmd("slides.theme", {{"palette", "darkTech"}});
+    const auto single = phrase(R"((?:加|插入|补)\s*(?:一|1)\s*页\s*(时间轴|路线图|双栏对比|两栏对比|总结|结束页|结尾页)[。！!]?$)").match(text);
+    if (single.hasMatch()) {
+        const auto title = single.captured(1);
+        QJsonObject a{{"title", title}, {"style", "fluent-light"}, {"position", "end"}};
+        if (title == "时间轴" || title == "路线图") {
+            a["layout"] = "timeline";
+            QJsonArray steps;
+            for (int i = 0; i < 3; ++i) steps.append(QJsonObject{{"title", "【待填：阶段】"}, {"detail", "【待填：里程碑】"}});
+            a["steps"] = steps;
+        } else if (title.contains("对比")) {
+            a["layout"] = "compare";
+            a["leftTitle"] = "现状";
+            a["rightTitle"] = "方案";
+            a["leftPoints"] = QJsonArray{"【待填：现状】"};
+            a["rightPoints"] = QJsonArray{"【待填：方案】"};
+        } else {
+            a["layout"] = "ending";
+            a["title"] = title == "总结" ? "总结" : "谢谢聆听";
+            a["subtitle"] = "【待填：总结】";
+        }
+        return cmd("slide.add", a);
+    }
+    if (!text.contains(phrase(R"(第\s*[一二三四五六七八九十0-9]+\s*页)")) && (text.contains("换成") || text.contains("改成"))) {
+        if (const auto id = namedSlideStyle(text); !id.isEmpty()) return cmd("slides.theme", {{"palette", slidePaletteId(id)}});
         if (text.contains("商务蓝")) return cmd("slides.theme", {{"palette", "businessBlue"}});
         if (text.contains("暖米")) return cmd("slides.theme", {{"palette", "warmEditorial"}});
         if (text.contains("翡翠")) return cmd("slides.theme", {{"palette", "emeraldClean"}});

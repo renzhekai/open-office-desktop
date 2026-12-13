@@ -352,17 +352,69 @@ const StylePack* drawStyle(const QList<ScoredStyle>& scored, const QStringList& 
     return open.last().pack;
 }
 
+namespace {
+struct SlideMaster {
+    QString id, palette, name;
+};
+const QList<SlideMaster> slideMasters{
+    {"fluent-light", "fluentLight", "浅色科技风"},
+    {"mckinsey-exec", "mckinseyExec", "咨询高管风"},
+    {"dark-keynote", "darkKeynote", "深色发布会风"}
+};
+}
+
+QStringList slideStyleIds()
+{
+    QStringList ids;
+    for (const auto& m : slideMasters) ids << m.id;
+    for (const auto& pack : builtinStylePacks()) ids << pack.id;
+    return ids;
+}
+
+QString slideStyleName(const QString& id)
+{
+    for (const auto& m : slideMasters)
+        if (m.id == id || m.palette == id) return m.name;
+    if (const auto* pack = findStylePack(id)) return pack->name;
+    return {};
+}
+
+QString slidePaletteId(const QString& id)
+{
+    for (const auto& m : slideMasters)
+        if (m.id == id) return m.palette;
+    return id;
+}
+
 SlideVisualStyle slideStyleFor(const StylePack& pack)
 {
     const StylePalette p = paletteFor(pack.hue, pack.chroma);
     const QString pale = contrastRatio(p.primary, "#E2EAF3") >= 4.5 ? "#E2EAF3" : "#F8FAFC";
     return {p.primary, p.accent, "#FFFFFF", p.tint, p.tintStrong, p.border, "#1A2233", "#5A667A",
-            "#FFFFFF", pale, pack.headingFont, pack.bodyFont};
+            "#FFFFFF", pale, pack.headingFont, pack.bodyFont, "light", "fluent", p.tintStrong,
+            paletteFor(std::fmod(pack.hue + 290, 360), pack.chroma).accent,
+            paletteFor(std::fmod(pack.hue + 170, 360), pack.chroma).accent, p.border};
+}
+
+SlideVisualStyle slideStyleFor(const QString& id)
+{
+    if (const auto* pack = findStylePack(id)) return slideStyleFor(*pack);
+    const QString font = "Microsoft YaHei";
+    if (slidePaletteId(id) == "darkKeynote")
+        return {"#232B3D", "#4E8DFB", "#121620", "#1A202E", "#232B3D", "#2C364A", "#EEF2F8", "#94A3B8",
+                "#EEF2F8", "#94A3B8", font, font, "dark", "halo", "#232B3D", "#2ECC96", "#F29B56", "#2B364C", true};
+    if (slidePaletteId(id) == "mckinseyExec")
+        return {"#163A6B", "#2B6CB0", "#FFFFFF", "#FFFFFF", "#F3F6FB", "#E2E8F0", "#1A202C", "#5A677A",
+                "#FFFFFF", "#DBEAFE", font, font, "light", "split", "#F3F6FB", "#0F7655", "#B45309", "#E2E8F0"};
+    return {"#1B437E", "#2563EB", "#F7F9FC", "#FFFFFF", "#EBF2FF", "#E2E8F0", "#161E2E", "#5A667A",
+            "#FFFFFF", "#DBEAFE", font, font, "light", "fluent", "#EBF2FF", "#0F9D73", "#E07024", "#E2E8F0"};
 }
 
 QJsonObject SlideVisualStyle::toJson() const
 {
-    return {{"primary", primary},
+    return {{"themeMode", themeMode}, {"dark", dark}, {"coverStyle", coverStyle},
+            {"cardElevated", cardElevated}, {"accent2", accent2}, {"accent3", accent3}, {"chartGrid", chartGrid},
+            {"primary", primary},
             {"accent", accent},
             {"canvas", canvas},
             {"cardBg", cardBg},

@@ -1780,6 +1780,67 @@ private slots:
         QCOMPARE(fake.chatRequests().size(), 4);
     }
 
+    void presentationWishAndRestyle()
+    {
+        ControlledEngine engine;
+        engine.editorCommands << "slides.theme";
+        engine.answerReads = true;
+        engine.slidesValue = {{"count", 1}, {"slides", QJsonArray{QJsonObject{{"slide", 1}, {"title", ""}, {"body", QJsonArray{}}}}}};
+        openoffice::MainWindow window(&engine);
+        window.show();
+        auto* panel = window.assistantBall();
+        window.selectDocument(QStringLiteral(PROJECT_FIXTURES_DIR "/text-shape.pptx"));
+        action(window, "openDocumentAction")->trigger();
+        engine.complete(engine.lastId, openoffice::EngineOperation::Open, true, engine.lastPath, openoffice::DocumentKind::Presentation);
+        QTRY_COMPARE(window.localAssistant()->documentKind(), QStringLiteral("presentation"));
+        panel->expand();
+        QTRY_COMPARE(panel->quickActionIds(), (QStringList{"slideDeckPrompt", "slideBeautify", "slideAddPrompt"}));
+        panel->triggerQuickAction("slideDeckPrompt");
+        QTRY_VERIFY(panel->lastMessageText().contains("主题"));
+        panel->triggerQuickAction("slideAddPrompt");
+        QTRY_VERIFY(panel->lastMessageText().contains("时间轴"));
+        panel->triggerQuickAction("slideBeautify");
+        QTRY_VERIFY(panel->lastMessageText().contains("演示文稿为空"));
+        engine.slidesValue["slides"] = QJsonArray{QJsonObject{{"title", "工作汇报"}}};
+        panel->triggerQuickAction("slideBeautify");
+        QTRY_VERIFY(panel->lastMessageText().contains("浅色科技风"));
+        QVERIFY(panel->clickCardAction("换个风格"));
+        QTRY_VERIFY(panel->lastMessageText().contains("咨询高管风"));
+        QCOMPARE(engine.editorCommandCalls, 0);
+        QVERIFY(panel->clickCardAction("应用美化"));
+        QTRY_COMPARE(engine.lastCommandName, QString("slides.theme"));
+        QCOMPARE(engine.lastCommandArguments["palette"].toString(), "mckinseyExec");
+        engine.completeCommand(engine.lastCommandId, true, "完成");
+        QTRY_VERIFY(!panel->working());
+        panel->submitText("换成深色发布会风");
+        QTRY_VERIFY(panel->lastMessageText().contains("深色发布会风") && panel->lastMessageText().contains("已读取"));
+        QVERIFY(panel->clickCardAction("不要"));
+        const QList<QPair<QString,QString>> cases{{"在最后加一页时间轴", "timeline"}, {"加一页双栏对比", "compare"}, {"加一页总结", "ending"}};
+        for (const auto& item : cases) {
+            panel->submitText(item.first);
+            QTRY_VERIFY(panel->lastMessageText().contains("新增幻灯片"));
+            QVERIFY(panel->clickCardAction("执行"));
+            QTRY_COMPARE(engine.lastCommandArguments["layout"].toString(), item.second);
+            QCOMPARE(engine.lastCommandName, "slide.add");
+            engine.completeCommand(engine.lastCommandId, true, "完成");
+            QTRY_VERIFY(!panel->working());
+        }
+        engine.slidesValue["slides"] = QJsonArray{QJsonObject{{"title", ""}, {"body", QJsonArray{}}}};
+        panel->submitText("帮我做个工作汇报");
+        QTRY_VERIFY(panel->lastMessageText().contains("汇报给谁看"));
+        QVERIFY(panel->clickCardAction("按专业框架直接生成（缺项用【】留空）"));
+        QTRY_VERIFY(panel->lastMessageText().contains("浅色科技风"));
+        QVERIFY(panel->clickCardAction("换个风格"));
+        QTRY_VERIFY(panel->lastMessageText().contains("咨询高管风"));
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.lastCommandArguments["layout"].toString(), QString("cover"));
+        QVERIFY(engine.lastCommandArguments["replaceBlank"].toBool());
+        QCOMPARE(engine.lastCommandArguments["style"].toString(), "mckinsey-exec");
+        QVERIFY(engine.lastCommandArguments["subtitle"].toString().contains("待填"));
+        engine.completeCommand(engine.lastCommandId, true, "完成");
+        QTRY_VERIFY(!panel->working());
+    }
+
     void slideConfirmationCards()
     {
         ControlledEngine engine;

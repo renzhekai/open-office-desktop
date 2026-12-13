@@ -2263,22 +2263,69 @@ void MainWindow::askLocalAi(const QString& text)
         updateAssistantWorking();
         return;
     }
-    if (m_localAi->wantsSlideDeck(text)) {
-        readForAssistant(QStringLiteral("slides.read"), [this, text](const CommandOutcome& read) {
-            const TaskSpec* spec = findTask(QStringLiteral("slideDeck"));
-            if (!spec) return;
-            whenLocalAiReady([this, spec, text, read] {
-                startTask(*spec, {read.ok ? slidesContext(read.value) : QString(), text, currentDocumentName()});
+    if (m_openedKind == DocumentKind::Presentation) {
+        const auto key = documentKey();
+        const auto prompt = m_slidePromptKey == key ? m_slidePrompt : QString();
+        m_slidePrompt.clear();
+        const bool edit = !isQuestion(text) && !text.contains(QRegularExpression("别|不要|如何|怎么|取消|不用|第.+页|当前页"))
+            && (text.contains(QRegularExpression("美化|好看点|太丑|统一.*风格|统一.*样式"))
+                || (text.contains(QRegularExpression("换成|改成|套用|应用")) && !namedSlideStyle(text).isEmpty()));
+        if (edit && !m_localAi->wantsSlideDeck(text)) {
+            readForAssistant("slides.read", [this, key, text](const CommandOutcome& read) {
+                if (key == documentKey() && m_documentOpened) offerPresentationStyle(read.ok ? read.value : QJsonObject(), text);
             });
-        });
-        return;
+            return;
+        }
+        const bool followup = !prompt.isEmpty() && !isQuestion(text)
+            && !text.contains(QRegularExpression("取消|不要|加一页|第.+页|怎么|如何"));
+        if (m_localAi->wantsSlideDeck(text) || followup) {
+            const auto request = followup ? prompt + (prompt == "生成演示" ? QString() : QString("\n")) + text : text;
+            readForAssistant("slides.read", [this, request, key](const CommandOutcome& read) {
+                if (key != documentKey() || !m_documentOpened) return;
+                if (!read.ok) {
+                    m_assistantBall->showCard("生成演示", "未能读取演示文稿，请稍后重试。", {}, false);
+                    updateAssistantWorking();
+                    return;
+                }
+                const bool blank = blankPresentation(read.value);
+                static const QRegularExpression broad(R"(^(?:请|帮我|给我|做|写|生成|一份|一个|个|份|一套|起草|制作|整|准备|\s)*(?:工作汇报|工作总结|汇报|报告|演示文稿|演示|PPT|幻灯片)(?:PPT|演示文稿)?[。！!]?$)", QRegularExpression::CaseInsensitiveOption);
+                if (blank && broad.match(QString(request).remove(QRegularExpression("^生成演示(?=工作|汇报|报告)")).trimmed()).hasMatch()) {
+                    m_slidePromptKey = key;
+                    m_slidePrompt = request;
+                    m_assistantBall->showCard("生成演示", "这次汇报给谁看，最想说明哪项工作成果？", {
+                        {"按专业框架直接生成（缺项用【】留空）", [this, key, request] {
+                            if (key != documentKey() || !m_documentOpened) return;
+                            m_slidePrompt.clear();
+                            const QString outline = R"({"slides":[
+                                {"layout":"cover","title":"工作汇报","subtitle":"【待填：汇报主题】"},
+                                {"layout":"agenda","title":"汇报目录","points":["目标与进展","成果与差距","下一步行动"]},
+                                {"layout":"bullets","title":"目标与进展","points":["【待填：工作目标】","【待填：当前进展】","【待填：核心指标】"]},
+                                {"layout":"compare","title":"成果与差距","leftTitle":"成果","leftPoints":["【待填：工作成果】"],"rightTitle":"差距","rightPoints":["【待填：问题与原因】"]},
+                                {"layout":"timeline","title":"下一步行动","steps":[{"title":"【待填：近期行动】"},{"title":"【待填：关键节点】"},{"title":"【待填：验收安排】"}]},
+                                {"layout":"ending","title":"谢谢聆听","subtitle":"【待填：需要支持的事项】"}]})";
+                            previewPresentation(parseSlideDeckPlan(outline, "fluent-light", request, true), "fluent-light");
+                        }}
+                    });
+                    updateAssistantWorking();
+                    return;
+                }
+                TaskInput input{blank ? QString() : slidesContext(read.value), request, currentDocumentName()};
+                input.replaceBlank = blank;
+                whenLocalAiReady([this, input, key] {
+                    if (key == documentKey()) startTask(*findTask("slideDeck"), input);
+                });
+            });
+            return;
+        }
     }
     // A spreadsheet or presentation is read with its own command, and everything typed is a
     // conversation with the commands written for it ("写一页…" adds a slide, not a draft).
     if (m_openedKind != DocumentKind::Text) {
         const bool sheet = m_openedKind == DocumentKind::Spreadsheet;
         if (!sheet) {
-            if (const auto direct = directSlideCommand(text)) {
+            if (auto direct = directSlideCommand(text)) {
+                if (direct->name == "slide.add" && m_documentStyles.contains(documentKey()))
+                    direct->arguments["style"] = m_documentStyles.value(documentKey());
                 const auto check = validateCommand(*direct);
                 if (!check.ok) m_assistantBall->showCard("演示文稿参数", describeCommand(*direct) + " " + check.message,
                     {{"不要", [this] { m_assistantBall->showCard("已取消", "演示文稿未改动。", {}); }}}, true);
@@ -2327,6 +2374,7 @@ void MainWindow::askLocalAi(const QString& text)
                     updateAssistantWorking();
                 });
             };
+            m_slideMaterial = sheet ? QString() : content;
             m_sheetRead = sheet && read.ok ? read.value : QJsonObject();
             if (sheet && read.ok && sheetsNamedIn(text, read.value).isEmpty() && offerSheetStyle(read.value, text)) return;
             if (sheet && !read.ok && (text.contains(QRegularExpression("美化|一键汇总|生成图表")) || planBlankSheetWish(text))) {
@@ -2759,8 +2807,15 @@ void MainWindow::runQuickAction(const QString& id)
     }
     if (id == "sheetChart" || id == "slideDeckPrompt" || id == "slideAddPrompt") {
         if (id == "sheetChart") m_assistantBall->submitText("生成图表");
-        else if (id == "slideDeckPrompt") m_assistantBall->showCard("生成演示", "请告诉我演示主题、页数和喜欢的风格。", {});
-        else m_assistantBall->showCard("加一页", "请输入“在最后加一页”并写上标题和要点。", {});
+        else if (id == "slideDeckPrompt") {
+            m_slidePromptKey = documentKey();
+            m_slidePrompt = "生成演示";
+            m_assistantBall->showCard("生成演示", "请告诉我演示主题、页数和喜欢的风格。", {});
+        }
+        else {
+            m_slidePrompt.clear();
+            m_assistantBall->showCard("加一页", "可以说“在最后加一页时间轴”“加一页双栏对比”或“加一页总结”，也可以写上标题和要点。", {});
+        }
         return;
     }
     if (id == "draft") {
@@ -3032,30 +3087,12 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
         return;
     }
     if (spec->output == TaskOutput::SlideDeck) {
-        const StyleProfile profile = loadStyleProfile();
-        const auto scenes = detectScenes(QString(), m_lastTaskInput.detail);
-        const StylePack* pack = findStylePack(m_documentStyles.value(documentKey()));
-        if (pack && profile.manual.value(pack->id) < 0) pack = nullptr;
-        if (!pack) {
-            double best = -1;
-            for (const ScoredStyle& item : scoreStylePacks(builtinStylePacks(), scenes, stylePreferences(profile, scenes), [] { return 0.0; }))
-                if (profile.manual.value(item.pack->id) >= 0 && item.score > best) {
-                    best = item.score;
-                    pack = item.pack;
-                }
-        }
-        if (!pack) {
-            m_assistantBall->endReply(QStringLiteral("没有可用的风格包，请在风格设置中启用。"), false);
-            return;
-        }
-        const auto plan = parseSlideDeckPlan(text, pack->id, m_lastTaskInput.detail + QLatin1Char('\n') + m_lastTaskInput.text);
+        auto style = namedSlideStyle(m_lastTaskInput.detail);
+        if (style.isEmpty()) style = m_documentStyles.value(documentKey(), "fluent-light");
+        const auto plan = parseSlideDeckPlan(text, style, m_lastTaskInput.detail + '\n' + m_lastTaskInput.text,
+                                             m_lastTaskInput.replaceBlank);
         m_assistantBall->endReply(QString(), true);
-        if (plan.isEmpty()) {
-            m_assistantBall->showCard(spec->title, QStringLiteral("没有得到可用的演示大纲，请重试。"), {}, false);
-            return;
-        }
-        m_documentStyles.insert(documentKey(), pack->id);
-        showPlan(spec->title, {}, plan, QStringLiteral("使用“%1”风格，准备追加 %2 页。可以逐页执行或全部执行，每页都可撤销。").arg(pack->name).arg(plan.size()));
+        previewPresentation(plan, style);
         return;
     }
     if (spec->output == TaskOutput::Rewrite) {
@@ -3364,6 +3401,59 @@ void MainWindow::offerDefaultStyle(const QJsonObject& outline, int table, bool a
     (*next)();
 }
 
+static QString nextSlideStyle(const QString& style)
+{
+    auto ids = slideStyleIds();
+    const auto profile = loadStyleProfile();
+    ids.removeIf([&](const QString& id) { return profile.manual.value(id) < 0; });
+    return ids.isEmpty() ? style : ids.value((ids.indexOf(style) + 1) % ids.size());
+}
+
+void MainWindow::previewPresentation(QList<PlannedEdit> plan, const QString& style)
+{
+    for (auto& edit : plan) edit.command.arguments["style"] = style;
+    const bool replace = !plan.isEmpty() && plan.first().command.arguments.value("replaceBlank").toBool();
+    const auto intro = QString("使用“%1”，%2 %3 页。%4可逐页执行或全部执行，每页都可撤销。")
+        .arg(slideStyleName(style), replace ? "生成" : "追加").arg(plan.size())
+        .arg(replace ? "仅替换仍为空白的默认首页。" : "");
+    showPlan("起草演示文稿", "没有得到可用的演示大纲，请重试。", plan, intro);
+}
+
+void MainWindow::offerPresentationStyle(const QJsonObject& read, const QString& text, const QString& selected)
+{
+    const auto key = documentKey();
+    const auto count = read["count"].toInt(-1);
+    if (count < 0 || count != read["slides"].toArray().size() || read["truncated"].toBool()) {
+        m_assistantBall->showCard("美化风格", "没有读到完整演示，请稍后重试。", {}, false);
+    } else if (!count || blankPresentation(read)) {
+        m_assistantBall->showCard("美化风格", "演示文稿为空，请先生成演示或加一页内容。", {});
+    } else {
+        QString style = selected.isEmpty() ? namedSlideStyle(text) : selected;
+        if (style.isEmpty()) {
+            const auto content = slidesContext(read);
+            style = content.contains("发布会") ? "dark-keynote"
+                  : content.contains(QRegularExpression("复盘|经营|董事会|战略")) ? "mckinsey-exec" : "fluent-light";
+        }
+        const auto intro = QString("已读取 %1 页。使用“%2”统一背景、字体和标题层级，保留原有内容，可撤销。")
+            .arg(count).arg(slideStyleName(style));
+        rememberPreview("美化风格", intro);
+        m_assistantBall->showCard("美化风格", intro, {
+            {"应用美化", [this, key, style] {
+                if (key != documentKey() || !m_documentOpened) return;
+                runAssistantCommand({"slides.theme", {{"palette", slidePaletteId(style)}}, CommandSource::User},
+                    [this, key, style](const CommandOutcome& result) {
+                        if (result.ok) m_documentStyles.insert(key, style);
+                    }, false);
+            }},
+            {"换个风格", [this, key, read, text, style] {
+                if (key == documentKey() && m_documentOpened) offerPresentationStyle(read, text, nextSlideStyle(style));
+            }},
+            {"不要", [this] { m_assistantBall->showCard("已取消", "演示文稿未改动。", {}); }}
+        });
+    }
+    updateAssistantWorking();
+}
+
 bool MainWindow::offerSheetStyle(const QJsonObject& read, const QString& text, const QString& selected)
 {
     if (isQuestion(text)) return false;
@@ -3534,7 +3624,13 @@ void MainWindow::showPlan(const QString& title, const QString& nothingToDo, cons
         updateAssistantWorking();
         return;
     }
-    m_assistantBall->showCorrections(m_editsTitle, items, intro, !plan.isEmpty() && plan.first().command.name == QStringLiteral("slide.add"));
+    const bool slides = plan.first().command.name == "slide.add";
+    std::function<void()> changeStyle;
+    if (slides) changeStyle = [this, plan, key = documentKey()] {
+        if (m_documentOpened && key == documentKey())
+            previewPresentation(plan, nextSlideStyle(plan.first().command.arguments["style"].toString()));
+    };
+    m_assistantBall->showCorrections(m_editsTitle, items, intro, slides, changeStyle);
     updateAssistantWorking();
 }
 
@@ -3547,6 +3643,8 @@ void MainWindow::applyCorrection(int index, std::function<void(bool)> done)
     }
     runAssistantCommand(m_edits[index],
                         [this, index, done](const CommandOutcome& outcome) {
+                            if (outcome.ok && index < m_edits.size() && m_edits[index].name == "slide.add")
+                                m_documentStyles.insert(documentKey(), m_edits[index].arguments["style"].toString());
                             if (index < m_correctionState.size())
                                 m_correctionState[index] = outcome.ok ? 1 : (m_editsTitle == QStringLiteral("起草演示文稿") ? 0 : 2);
                             done(outcome.ok);
@@ -3999,6 +4097,8 @@ void MainWindow::handleProposedCommand(const AssistantCommand& proposed)
         command.arguments.insert(QStringLiteral("position"), QStringLiteral("end"));
     // The column a sort or filter is for, and the columns of a chart, as the person named them
     // (small models miscount columns); only on the sheet that was read.
+    if (command.name == "slide.add")
+        command.arguments = groundedSlide(command.arguments, m_localAi->lastRequest() + "\n" + m_slideMaterial);
     const QString onSheet = command.arguments.value(QStringLiteral("sheet")).toString();
     if (!m_sheetRead.isEmpty() && (onSheet.isEmpty() || onSheet == m_sheetRead.value(QStringLiteral("sheet")).toString())) {
         const QString request = m_localAi->lastRequest();

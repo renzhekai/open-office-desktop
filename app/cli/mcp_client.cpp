@@ -128,7 +128,8 @@ QJsonObject arguments(const Options& o)
         if (spec) for (const auto& a : spec->arguments) {
             if (a.name!=key) continue;
             if (a.type==ArgumentType::Integer || a.type==ArgumentType::Number || a.type==ArgumentType::Boolean
-                || a.type==ArgumentType::Lines || a.type==ArgumentType::Grid || a.type==ArgumentType::Cards) {
+                || a.type==ArgumentType::Lines || a.type==ArgumentType::Grid || a.type==ArgumentType::Cards
+                || a.type==ArgumentType::Steps || a.type==ArgumentType::Series) {
                 const auto parsed=QJsonDocument::fromJson("["+value.toUtf8()+"]").array();
                 if (parsed.size()!=1) throw Error{2,"参数类型错误 "+key};
                 args[key]=parsed.first();

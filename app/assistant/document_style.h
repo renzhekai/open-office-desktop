@@ -62,10 +62,16 @@ StylePalette paletteFor(double hue, double chroma);
 struct SlideVisualStyle {
     QString primary, accent, canvas, cardBg, cardHeader, border, ink, muted, onPrimary, onPrimaryMuted;
     QString headingFont, bodyFont;
+    QString themeMode = "light", coverStyle = "fluent", cardElevated, accent2, accent3, chartGrid;
+    bool dark = false;
     int coverSize = 40, titleSize = 26, bodySize = 18, numberSize = 40, captionSize = 14;
     QJsonObject toJson() const;
 };
 SlideVisualStyle slideStyleFor(const StylePack& pack);
+SlideVisualStyle slideStyleFor(const QString& id);
+QStringList slideStyleIds();
+QString slideStyleName(const QString& id);
+QString slidePaletteId(const QString& id);
 double contrastRatio(const QString& first, const QString& second);
 
 // What the draft is for, from the kind picked (notice, minutes, plan...) and the words

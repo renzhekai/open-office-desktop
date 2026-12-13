@@ -121,8 +121,9 @@ QList<CommandSpec> buildCatalog()
                                    {"cursor", "end", "afterParagraph"}};
     const CommandArgument paragraph{"paragraph", ArgumentType::Integer, false, 0, "插入位置前的段落编号，从 1 开始。", {}, 1, 2147483647};
     using A = CommandArgument;
-    QStringList packs;
-    for (const StylePack& pack : builtinStylePacks()) packs.append(pack.id);
+    const auto packs = slideStyleIds();
+    QStringList palettes{"businessBlue", "darkTech", "warmEditorial", "emeraldClean", "custom"};
+    for (const auto& id : packs) palettes << slidePaletteId(id);
     QList<CommandSpec> catalog{
         {QStringLiteral("assistant.listCommands"), QStringLiteral("全部命令"),
          QStringLiteral("列出助手可以执行的全部命令及其参数。"), {}, CommandTarget::Host, false, false},
@@ -402,7 +403,7 @@ QList<CommandSpec> buildCatalog()
           sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
         {"slides.theme", "演示文稿主题", "切换演示文稿配色，默认商务蓝，可撤销。",
-         {A{"palette", ArgumentType::Choice, false, 0, "配色方案。", {"businessBlue", "darkTech", "warmEditorial", "emeraldClean", "custom"}},
+         {A{"palette", ArgumentType::Choice, false, 0, "配色方案。", palettes},
           colorArgument("backgroundColor", "背景色", false), colorArgument("titleColor", "标题色", false),
           colorArgument("bodyColor", "正文色", false), colorArgument("accentColor", "强调色", false),
           A{"fontFamily", ArgumentType::String, false, 80, "字体名称。"}, rangeArgument("slides", "页")}, CommandTarget::Editor, true, true, "presentation"},
@@ -433,14 +434,22 @@ QList<CommandSpec> buildCatalog()
           A{"alignment", ArgumentType::Choice, false, 0, "段落对齐。", {"left", "center", "right"}}}, CommandTarget::Editor, true, true, "presentation"},
         // Presentations.
         {QStringLiteral("slides.read"), QStringLiteral("读取幻灯片"),
-         QStringLiteral("按顺序列出每一页幻灯片的标题、副标题和正文各行（最多 50 页），以及现在在第几页。"),
+         QStringLiteral("按顺序列出每一页幻灯片的标题、副标题和正文各行，以及现在在第几页。"),
          {}, CommandTarget::Editor, true, false, QStringLiteral("presentation")},
         {QStringLiteral("slide.add"), QStringLiteral("加一页幻灯片"),
          QStringLiteral("加一页幻灯片：有 points 时用“标题和内容”版式，标题写 title、正文每个要点一行；只有 subtitle 时用标题页版式。"
                         "默认加在当前页后面，position 为 end 时加在最后。可用撤销恢复。"),
          {A{QStringLiteral("title"), ArgumentType::String, true, 200, QStringLiteral("这一页的标题，1 到 200 个字符。")},
-          A{"layout", ArgumentType::Choice, false, 0, "演示版式", {"cover", "section", "bullets", "compare", "metrics", "ending"}},
+          A{"layout", ArgumentType::Choice, false, 0, "演示版式", {"cover", "agenda", "section", "bullets", "compare", "metrics", "timeline", "table", "chart", "ending"}},
           A{"style", ArgumentType::Choice, false, 0, "风格包 ID", packs},
+          boolArgument("replaceBlank", "仅替换唯一的空白默认首页"),
+          A{"pageLabel", ArgumentType::String, false, 16, "页码与总页数"},
+          A{"steps", ArgumentType::Steps, false, 0, "三至四个阶段，含 label、title、detail"},
+          A{"headers", ArgumentType::Lines, false, 16, "摘要表列名", {}, 1, 6},
+          A{"rows", ArgumentType::Grid, false, 32, "摘要表二维数组，列数与表头一致", {}, 1, 7},
+          A{"chartType", ArgumentType::Choice, false, 0, "图表类型", {"bar", "lineNormal", "pie"}},
+          A{"categories", ArgumentType::Lines, false, 16, "图表分类标签", {}, 1, 12},
+          A{"series", ArgumentType::Series, false, 0, "真实数据系列，含 name 与数值数组 values"},
           A{"eyebrow", ArgumentType::String, false, 14, "眉标或编号"},
           A{"footer", ArgumentType::String, false, 30, "页脚"},
           A{"note", ArgumentType::String, false, 36, "元信息或来源"},
@@ -824,6 +833,32 @@ CommandOutcome validateCommand(const AssistantCommand& command)
                 return failure("invalid_argument", QStringLiteral("参数 %1 只能是 true 或 false。").arg(argument.name));
             continue;
         }
+        if (argument.type == ArgumentType::Steps || argument.type == ArgumentType::Series) {
+            const bool steps = argument.type == ArgumentType::Steps;
+            const auto items = value.toArray();
+            if (items.size() < (steps ? 3 : 1) || items.size() > (steps ? 4 : 3))
+                return failure("invalid_argument", "时间轴需要三到四个阶段，图表需要一到三个系列。");
+            for (const auto& item : items) {
+                const auto obj = item.toObject();
+                if (obj[steps ? "title" : "name"].toString().trimmed().isEmpty())
+                    return failure("invalid_argument", "阶段或系列缺少名称。");
+                for (auto it = obj.begin(); it != obj.end(); ++it) {
+                    if (!steps && it.key() == "values") continue;
+                    const int limit = steps ? (it.key() == "label" ? 12 : it.key() == "title" ? 16 : it.key() == "detail" ? 32 : 0)
+                                            : (it.key() == "name" ? 16 : 0);
+                    if (!limit || !it.value().isString() || it.value().toString().size() > limit)
+                        return failure("invalid_argument", "阶段或系列字段无效。");
+                }
+                if (steps) continue;
+                const auto values = obj["values"].toArray();
+                if (values.isEmpty() || values.size() != command.arguments["categories"].toArray().size())
+                    return failure("invalid_argument", "系列数据必须与分类逐项对应。");
+                for (const auto& number : values)
+                    if (!number.isDouble() || !qIsFinite(number.toDouble()))
+                        return failure("invalid_argument", "图表只接受有效数值。");
+            }
+            continue;
+        }
         if (argument.type == ArgumentType::Cards) {
             if (!value.isArray() || value.toArray().size() > 3)
                 return failure("invalid_argument", "cards 必须是最多三张卡片的数组。");
@@ -904,6 +939,25 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             return failure("invalid_argument", QStringLiteral("参数 %1 只能是 %2。").arg(argument.name, argument.choices.join(QStringLiteral("、"))));
     }
     const auto& args = command.arguments;
+    if (command.name == "slide.add") {
+        if (args.contains("replaceBlank") && !args["replaceBlank"].isBool())
+            return failure("invalid_argument", "replaceBlank 必须是布尔值。");
+        for (const auto key : {"headers", "categories"})
+            for (const auto& label : args[key].toArray())
+                if (label.toString().trimmed().isEmpty()) return failure("invalid_argument", "分类和列名不能为空。");
+        if (args["layout"] == "chart" || args.contains("categories") || args.contains("chartType")) {
+            if (args["series"].toArray().isEmpty() || (args["chartType"] == "pie" && args["series"].toArray().size() != 1))
+                return failure("invalid_argument", "图表缺少系列，饼图只接受一个系列。");
+        }
+        if (args["layout"] == "table" || args.contains("headers") || args.contains("rows")) {
+            const auto columns = args["headers"].toArray().size();
+            if (!columns || args["rows"].toArray().isEmpty()) return failure("invalid_argument", "摘要表需要表头与数据行。");
+            for (const auto& row : args["rows"].toArray())
+                if (row.toArray().size() != columns) return failure("invalid_argument", "数据行与表头列数不一致。");
+        }
+        if (args["layout"] == "timeline" && !args.contains("steps"))
+            return failure("invalid_argument", "时间轴缺少阶段。");
+    }
     if (command.name == "editor.runApi") {
         if (args["summary"].toString().trimmed().isEmpty()) return failure("invalid_argument", "请填写改动摘要。");
         QString error;
@@ -1283,7 +1337,7 @@ QString describeCommand(const AssistantCommand& command)
     if (command.name == QStringLiteral("cells.format"))
         return onSheet + QStringLiteral("%1：%2").arg(a.value(QStringLiteral("range")).toString().toUpper(), formats);
     if (command.name == QStringLiteral("slide.add")) {
-        static const QMap<QString, QString> layouts{{"cover", "深底封面"}, {"section", "章节过渡"}, {"bullets", "结论要点"}, {"compare", "两栏对比"}, {"metrics", "核心数据三卡"}, {"ending", "深底结尾"}};
+        static const QMap<QString, QString> layouts{{"cover", "封面"}, {"agenda", "汇报目录"}, {"timeline", "时间轴"}, {"table", "数据摘要表"}, {"chart", "图表与洞察"}, {"section", "章节过渡"}, {"bullets", "结论要点"}, {"compare", "两栏对比"}, {"metrics", "核心数据三卡"}, {"ending", "收尾页"}};
         if (a.contains("layout") || a.contains("style"))
             return QStringLiteral("新增幻灯片（%1）：%2").arg(layouts.value(a.value("layout").toString("bullets")), a.value("title").toString());
         const int points = int(a.value(QStringLiteral("points")).toArray().size());
@@ -1294,7 +1348,7 @@ QString describeCommand(const AssistantCommand& command)
     }
     if (command.name == "slides.theme") {
         static const QMap<QString, QString> names{{"businessBlue", "商务蓝"}, {"darkTech", "深色科技风"}, {"warmEditorial", "暖米杂志风"}, {"emeraldClean", "翡翠极简风"}, {"custom", "自定义"}};
-        return QString("将%1主题改为%2，可撤销。参数 %3").arg(a.contains("slides") ? "第 " + a["slides"].toString() + " 页" : "整套演示文稿", names.value(a["palette"].toString("businessBlue")), QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
+        return QString("将%1主题改为%2，可撤销。参数 %3").arg(a.contains("slides") ? "第 " + a["slides"].toString() + " 页" : "整套演示文稿", names.value(a["palette"].toString("businessBlue"), slideStyleName(a["palette"].toString())), QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
     }
     if (command.name == "slide.insertTable" || command.name == "slide.insertShape" || command.name == "slide.styleElement")
         return QString("第 %1 页%2，可撤销。参数 %3").arg(a["slide"].toInt(1)).arg(findCommand(command.name)->title, QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
@@ -1332,6 +1386,19 @@ QJsonArray commandCatalogJson(bool external)
                 if (argument.maximum > 0) property.insert(QStringLiteral("maximum"), argument.maximum);
             }
             if (argument.type == ArgumentType::Boolean) property.insert(QStringLiteral("type"), QStringLiteral("boolean"));
+            if (argument.type == ArgumentType::Steps || argument.type == ArgumentType::Series) {
+                const bool steps = argument.type == ArgumentType::Steps;
+                const auto line = [](int length) { return QJsonObject{{"type", "string"}, {"maxLength", length}}; };
+                const QJsonObject values{{"type", "array"}, {"minItems", 1}, {"maxItems", 12},
+                                         {"items", QJsonObject{{"type", "number"}}}};
+                const QJsonObject fields = steps ? QJsonObject{{"title", line(16)}, {"label", line(12)}, {"detail", line(32)}}
+                                                 : QJsonObject{{"name", line(16)}, {"values", values}};
+                property["type"] = "array";
+                property["minItems"] = steps ? 3 : 1;
+                property["maxItems"] = steps ? 4 : 3;
+                property["items"] = QJsonObject{{"type", "object"}, {"properties", fields}, {"additionalProperties", false},
+                    {"required", steps ? QJsonArray{"title"} : QJsonArray{"name", "values"}}};
+            }
             if (argument.type == ArgumentType::Cards) {
                 QJsonObject fields;
                 for (const auto& key : {"value", "label", "detail"})

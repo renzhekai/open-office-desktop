@@ -63,9 +63,11 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
             "- 撤销刚才的修改：edit_undo。\n")
             : QStringLiteral(
             "- 先看附带的幻灯片内容（不够时用 slides_read 读）；\n"
-            "- 加一页用 slide_add，给 title、layout 和 style（用户指定的风格包 ID，默认 steady-blue）。"
+            "- 加一页用 slide_add，给 title、layout 和 style（用户指定的风格包 ID，默认 fluent-light，可选 mckinsey-exec、dark-keynote）。"
             "封面 cover、章节 section、结尾 ending 可写 subtitle。bullets 用 points，最多5条，每条22字以内。\n"
             "- 两栏对比用 layout=compare，leftTitle、rightTitle 为栏标题，leftPoints、rightPoints 各最多4条。\n"
+            "- agenda 用 points 列目录，timeline 用 steps 阶段数组（label、title、detail），table 用 headers 和二维 rows，"
+            "chart 用 chartType、categories、series（name、values）。没有真实数值改用 bullets，缺项写【待填：核心指标】。\n"
             "- 核心数据三卡用 layout=metrics，cards 为最多3个对象，每个含 value、label、detail 字符串。"
             "可用 eyebrow、footer、note 标注。只用用户提供的事实与指标，缺失留空，禁止编造财务或个人数据。\n"
             "- 改某一页的标题或正文：slide_setText，slide 是第几页，part 是 title、subtitle 或 body；\n"

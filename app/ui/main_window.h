@@ -301,6 +301,11 @@ private:
     void applyDocumentStyle(QList<PlannedEdit> edits, const QString& packId, const QString& key, int done = 0);
     void offerDefaultStyle(const QJsonObject& outline, int table, bool allTables);
     // "美化表格" in a spreadsheet: the program's plan in the style the weights choose.
+    void offerPresentationStyle(const QJsonObject& read, const QString& text, const QString& selected = {});
+    void previewPresentation(QList<PlannedEdit> plan, const QString& style);
+    QString m_slideMaterial;
+    QString m_slidePromptKey;
+    QString m_slidePrompt;
     bool offerSheetStyle(const QJsonObject& read, const QString& text, const QString& selected = {});
     void applySheetPlan(const SheetWishPlan& plan, const QString& key, const QString& sheet, int index = 0);
     // The model list: kept up to date; a pick switches (cloud services: asked once first).

@@ -1940,8 +1940,10 @@ QStringList AssistantBall::modelMenuLines() const
     return lines;
 }
 
-void AssistantBall::showCorrections(const QString& title, const QList<CorrectionItem>& items, const QString& intro, bool slidePlan)
+void AssistantBall::showCorrections(const QString& title, const QList<CorrectionItem>& items, const QString& intro, bool slidePlan,
+                                    std::function<void()> changeStyle)
 {
+    if (m_slideActions) m_slideActions->setEnabled(false);
     for (const QPointer<QPushButton>& button : m_correctionButtons)
         if (button) button->setEnabled(false); // only the newest list can still be applied
     if (m_correctionAll) m_correctionAll->setEnabled(false);
@@ -1980,11 +1982,32 @@ void AssistantBall::showCorrections(const QString& title, const QList<Correction
         fix->setCursor(Qt::PointingHandCursor);
         connect(fix, &QPushButton::clicked, this, [this, i, fix] {
             fix->setEnabled(false);
+            if (m_slideActions) {
+                for (auto* action : m_slideActions->findChildren<QAction*>()) action->setEnabled(false);
+            }
             emit correctionRequested(i);
         });
         row->addWidget(fix, 0, Qt::AlignTop);
         inner->addLayout(row);
         m_correctionButtons.append(fix);
+    }
+    if (slidePlan && changeStyle) {
+        auto* actions = new CardButtons(bubble);
+        m_slideActions = actions;
+        actions->add({"全部执行", [this] {
+            for (const auto& button : std::as_const(m_correctionButtons))
+                if (button) button->setEnabled(false);
+            emit allCorrectionsRequested();
+        }}, 0);
+        actions->add({"换个风格", changeStyle}, 1);
+        actions->add({"不要", [this] {
+            for (const auto& button : std::as_const(m_correctionButtons))
+                if (button) button->setEnabled(false);
+            showCard("已取消", "演示文稿未改动。", {});
+        }}, 2);
+        inner->addWidget(actions);
+        m_correctionAll = nullptr;
+        return;
     }
     auto* all = new QPushButton(slidePlan ? QStringLiteral("全部执行") : QStringLiteral("全部改正"), bubble);
     all->setObjectName(QStringLiteral("assistantPrimary"));

@@ -131,9 +131,12 @@ bool compoundWordWish(const QString& request);
 std::optional<WordWishPlan> planWordWish(const QString& request, const QString& text, const QJsonObject& outline,
                                         bool truncated = false, const StylePack* choice = nullptr);
 
-bool slideDeckRequest(const QString& request);
+bool slideDeckRequest(const QString& request, bool inPresentation = false);
+QString namedSlideStyle(const QString& text);
+bool blankPresentation(const QJsonObject& read);
+QJsonObject groundedSlide(QJsonObject page, QString source);
 // 只允许生成追加幻灯片的步骤。风格由宿主确定，指标值须能在输入中找到。
-QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& style, const QString& source);
+QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& style, const QString& source, bool replaceBlank = false);
 QString slidePreview(const QJsonObject& arguments);
 // The model's plan checked against the table: cells must exist; the change must be one
 // of text, bold, italic, align, fill, color or fontSize with a valid value; a text change
@@ -207,6 +210,7 @@ struct TaskInput {
     int paragraph = 0; // 指定改写的顶层段落，0 表示当前选区
     QString documentExcerpt;
     bool draftRevision = false;
+    bool replaceBlank = false;
 };
 
 // Characters of document text a task sends to the model at most.

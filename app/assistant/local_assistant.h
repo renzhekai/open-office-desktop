@@ -112,7 +112,7 @@ public:
     QString documentKind() const { return m_documentKind; }
     bool wantsSlideDeck(const QString& text) const
     {
-        return m_documentKind == QStringLiteral("presentation") && slideDeckRequest(text);
+        return m_documentKind == QStringLiteral("presentation") && slideDeckRequest(text, true);
     }
     void cancel(); // stops the running answer or task, and an Ollama download
     // What the model remembers of the current conversation (user, assistant and

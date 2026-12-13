@@ -26,6 +26,17 @@ private slots:
             QVERIFY(help["inputSchema"].isObject());
             QVERIFY(validateCommand({name, help["example"].toObject()}).ok);
         }
+        const auto add = invoke({"tool-help", "slide.add"});
+        const auto fields = add["inputSchema"].toObject()["properties"].toObject();
+        QCOMPARE(fields["style"].toObject()["enum"].toArray().size(), 17);
+        const auto layouts = fields["layout"].toObject()["enum"].toArray();
+        QCOMPARE(layouts.size(), 10);
+        for (auto layout : {"cover", "agenda", "section", "bullets", "compare", "metrics", "timeline", "table", "chart", "ending"})
+            QVERIFY(layouts.contains(layout));
+        QCOMPARE(fields["replaceBlank"].toObject()["type"].toString(), "boolean");
+        for (auto field : {"steps", "headers", "rows", "categories", "series"})
+            QCOMPARE(fields[field].toObject()["type"].toString(), "array");
+        QCOMPARE(fields["series"].toObject()["items"].toObject()["properties"].toObject()["values"].toObject()["items"].toObject()["type"].toString(), "number");
         QCOMPARE(invoke({"tool-help", "slides.theme"})["example"].toObject()["palette"].toString(), "darkTech");
         QCOMPARE(status({"call", "slide.insertShape", "--arg", "shapeType=invalid"}), 2);
     }
