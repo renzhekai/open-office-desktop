@@ -4,6 +4,9 @@
 #include "engine/office_engine.h"
 
 #include <QDir>
+#include <QToolButton>
+#include <QHBoxLayout>
+#include <algorithm>
 #include <QEnterEvent>
 #include <QFileInfo>
 #include <QPainter>
@@ -245,16 +248,40 @@ void CreateCard::paintEvent(QPaintEvent*)
     painter.restore();
 }
 
+static QString recentPath(const QString& path)
+{
+    return QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+}
+
+bool isPinnedDocument(const QString& path)
+{
+    return aiSettings().value("recent/pinned").toStringList().contains(recentPath(path), Qt::CaseInsensitive);
+}
+
+void togglePinnedDocument(const QString& path)
+{
+    auto settings = aiSettings();
+    auto pins = settings.value("recent/pinned").toStringList();
+    const auto clean = recentPath(path);
+    if (!pins.removeIf([&](const QString& item) { return !item.compare(clean, Qt::CaseInsensitive); })
+        && QFileInfo(clean).isFile()) pins.append(clean);
+    settings.setValue("recent/pinned", pins);
+}
+
 QList<RecentDocument> recentDocuments()
 {
     QList<RecentDocument> documents;
     QSettings settings = aiSettings();
     const QStringList entries = settings.value(settingsKey()).toStringList();
+    const auto pins = settings.value("recent/pinned").toStringList();
     for (const QString& entry : entries) {
         const QString path = entry.section(QLatin1Char('|'), 1);
         const QDateTime opened = QDateTime::fromString(entry.section(QLatin1Char('|'), 0, 0), Qt::ISODate);
-        if (QFileInfo(path).isFile()) documents.append({path, opened});
+        if (QFileInfo(path).isFile()) documents.append({path, opened, pins.contains(path, Qt::CaseInsensitive)});
     }
+    std::stable_sort(documents.begin(), documents.end(), [](const RecentDocument& a, const RecentDocument& b) {
+        return a.pinned != b.pinned ? a.pinned : a.opened > b.opened;
+    });
     return documents;
 }
 
@@ -268,12 +295,17 @@ void rememberDocument(const QString& path)
         return entry.section(QLatin1Char('|'), 1).compare(clean, Qt::CaseInsensitive) == 0;
     }), entries.end());
     entries.prepend(QDateTime::currentDateTime().toString(Qt::ISODate) + QLatin1Char('|') + clean);
-    while (entries.size() > 12) entries.removeLast();
+    const auto pins = settings.value("recent/pinned").toStringList();
+    int unpinned = 0;
+    entries.removeIf([&](const QString& entry) {
+        return !pins.contains(entry.section('|', 1), Qt::CaseInsensitive) && ++unpinned > 12;
+    });
     settings.setValue(settingsKey(), entries);
 }
 
 void forgetDocument(const QString& path)
 {
+    if (isPinnedDocument(path)) togglePinnedDocument(path);
     QSettings settings = aiSettings();
     QStringList entries = settings.value(settingsKey()).toStringList();
     entries.erase(std::remove_if(entries.begin(), entries.end(), [&path](const QString& entry) {
@@ -290,11 +322,28 @@ RecentRow::RecentRow(const RecentDocument& document, QWidget* parent) : QAbstrac
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 6, 0);
+    auto* star = new QToolButton(this);
+    m_pin = star;
+    star->setObjectName("recentPinButton");
+    star->setFixedSize(32, 32);
+    star->setText(document.pinned ? "★" : "☆");
+    star->setToolTip(document.pinned ? "取消置顶" : "置顶");
+    star->setAccessibleName(star->toolTip());
+    star->setFocusPolicy(Qt::StrongFocus);
+    layout->addStretch();
+    layout->addWidget(star);
+    setDark(false);
 }
 
 void RecentRow::setDark(bool dark)
 {
     m_dark = dark;
+    const auto& t = themeTokens(dark);
+    m_pin->setStyleSheet(QString("QToolButton { color:%1; background:transparent; border:none; font-size:19px; }"
+                                 "QToolButton:hover,QToolButton:focus {color:%2;background:%3;border-radius:6px;}")
+                             .arg((m_document.pinned ? t.accent : t.inkMuted).name(), t.accent.name(), t.surface3.name()));
     update();
 }
 
@@ -351,7 +400,7 @@ void RecentRow::paintEvent(QPaintEvent*)
     times.setFeature(QFont::Tag("tnum"), 1);
     const double timeWidth = QFontMetricsF(times).horizontalAdvance(QStringLiteral("0000-00-00 00:00")) + 8;
     const double textLeft = mark.right() + 12;
-    const double textWidth = row.right() - 12 - timeWidth - textLeft;
+    const double textWidth = row.right() - 46 - timeWidth - textLeft;
     painter.setPen(t.inkPrimary);
     painter.setFont(weighted(font(), 13, t.weightMedium));
     painter.drawText(QRectF(textLeft, row.top(), textWidth * 0.5, row.height()), Qt::AlignLeft | Qt::AlignVCenter,
@@ -362,7 +411,7 @@ void RecentRow::paintEvent(QPaintEvent*)
     painter.drawText(QRectF(textLeft + textWidth * 0.5 + 8, row.top(), textWidth * 0.5 - 8, row.height()), Qt::AlignLeft | Qt::AlignVCenter,
                      QFontMetrics(painter.font()).elidedText(folder, Qt::ElideMiddle, int(textWidth * 0.5 - 8)));
     painter.setFont(times);
-    painter.drawText(QRectF(row.right() - 12 - timeWidth, row.top(), timeWidth, row.height()), Qt::AlignRight | Qt::AlignVCenter, when);
+    painter.drawText(QRectF(row.right() - 46 - timeWidth, row.top(), timeWidth, row.height()), Qt::AlignRight | Qt::AlignVCenter, when);
 }
 
 } // namespace openoffice

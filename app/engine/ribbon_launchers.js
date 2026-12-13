@@ -202,11 +202,15 @@
                 ['slim','文档瘦身','M3 3l6 6M4 9h5V4m12 17-6-6m0 5v-5h5M3 15v6h6M15 3h6v6'],
                 ['diff','文档对比','M3 4h7v16H3zM14 4h7v16h-7zM5 9h3m8 5h3m-1.5-1.5v3']]],
             ['效率工具','#8c76d0',sheet ? [
+                ['dataClean','数据清洗','M3 4h18l-7 8v7l-4 2v-9zM16 16l2 2 4-5'],
                 ['eye','护眼模式','M2 12q10-14 20 0q-10 14-20 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
                 ['spotlight','聚光灯','M12 2v20M2 12h20'],
                 ['duplicate','标出重复值','M3 4h18v16H3zM3 9h18M3 15h18M12 4v16M6 12h3m6 5h3'],
                 ['combine','合并工作表','M3 4h18v6H3zM3 14h18v6H3zM9 4v6m0 4v6']] : slides ?
-                [['font','统一字体','M3 19 9 4l6 15M5 14h8m3-4h6m-3 0v9']] : [
+                [['font','统一字体','M3 19 9 4l6 15M5 14h8m3-4h6m-3 0v9'],
+                 ['pages','导出全页图','M3 5h18v14H3zM4 17l5-6 4 4 3-3 5 5M16 8v1'],
+                 ['slim','压缩演示图片','M3 3l6 6M4 9h5V4m12 17-6-6m0 5v-5h5M3 15v6h6M15 3h6v6']] : [
+                ['wordStats','字数统计','M4 20V9m6 11V4m6 16v-7M2 20h20'],
                 ['eye','护眼模式','M2 12q10-14 20 0q-10 14-20 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
                 ['chinese','简繁互转','M3 4h18M12 2v3M6 7q3 9 12 13M18 7Q15 16 4 20'],
                 ['cleanup','智能整理','M3 20 16 7l3 3L6 23zM5 2v6m-3-3h6m10 10v6m-3-3h6m-3-17v3'],
@@ -221,6 +225,7 @@
             for (const [action,text,path] of items) {
                 const b = document.createElement('button');
                 b.className = 'btn btn-toolbar';
+                b.type = 'button';
                 b.dataset.action = action;
                 b.innerHTML = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="'+color+
                     '" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="'+path+'"/></svg><span>'+text+'</span>';

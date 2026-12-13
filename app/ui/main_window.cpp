@@ -18,6 +18,8 @@
 #include "ui/brand_icon.h"
 #include "ui/home_widgets.h"
 #include "toolbox/tools.h"
+#include <QLineEdit>
+#include <QMap>
 #include <QInputDialog>
 #include "ui/theme_tokens.h"
 
@@ -914,6 +916,14 @@ void MainWindow::buildInterface()
     hero->setSpacing(10);
     auto* heading = textLabel(QStringLiteral("从一份文档开始"), "pageHeading", content);
     hero->addWidget(heading, 1, Qt::AlignBottom);
+    auto* templates = new QPushButton("免费模板中心", content);
+    templates->setObjectName("homeTemplatesButton");
+    auto* toolbox = new QPushButton("离线工具箱", content);
+    toolbox->setObjectName("homeToolboxButton");
+    connect(templates, &QPushButton::clicked, this, [this] { openToolbox("templates"); });
+    connect(toolbox, &QPushButton::clicked, this, [this] { openToolbox("convert"); });
+    hero->addWidget(templates, 0, Qt::AlignBottom);
+    hero->addWidget(toolbox, 0, Qt::AlignBottom);
     auto* selectButton = actionButton(m_selectFileAction, "selectFileButton", content);
     selectButton->setProperty("primary", true);
     selectButton->setIcon(lineIcon(Glyph::Folder, QColor("#FFFFFF"), 18));
@@ -933,6 +943,25 @@ void MainWindow::buildInterface()
     bannerLayout->addWidget(m_engineStatusLabel);
     bannerLayout->addWidget(m_engineDescriptionLabel);
     layout->addWidget(engineBanner);
+
+    m_recoveryBanner = new QFrame(content);
+    m_recoveryBanner->setObjectName("recoveryBanner");
+    auto* recovery = new QHBoxLayout(m_recoveryBanner);
+    recovery->setContentsMargins(18, 12, 12, 12);
+    m_recoveryLabel = textLabel({}, "recoveryLabel", m_recoveryBanner);
+    m_recoveryLabel->setWordWrap(true);
+    recovery->addWidget(m_recoveryLabel, 1);
+    auto* restore = new QPushButton("恢复未保存文档", m_recoveryBanner);
+    restore->setObjectName("recoveryRestoreButton");
+    restore->setProperty("primary", true);
+    auto* dismiss = new QPushButton("忽略", m_recoveryBanner);
+    dismiss->setObjectName("recoveryDismissButton");
+    recovery->addWidget(restore);
+    recovery->addWidget(dismiss);
+    connect(restore, &QPushButton::clicked, this, &MainWindow::restoreLatestDraft);
+    connect(dismiss, &QPushButton::clicked, m_recoveryBanner, &QWidget::hide);
+    layout->addWidget(m_recoveryBanner);
+    m_recoveryBanner->hide();
 
     auto* cardsLayout = new QHBoxLayout;
     cardsLayout->setSpacing(10);
@@ -985,7 +1014,16 @@ void MainWindow::buildInterface()
 
     // 最近使用: the documents opened or saved here; empty until there is one. A document can be
     // dropped anywhere on the window.
-    layout->addWidget(textLabel(QStringLiteral("最近使用"), "sectionHeading", content));
+    auto* recentHeader = new QHBoxLayout;
+    recentHeader->addWidget(textLabel("最近使用", "sectionHeading", content), 1);
+    m_recentSearch = new QLineEdit(content);
+    m_recentSearch->setObjectName("recentSearchEdit");
+    m_recentSearch->setPlaceholderText("搜索最近文档...");
+    m_recentSearch->setClearButtonEnabled(true);
+    m_recentSearch->setMaximumWidth(260);
+    recentHeader->addWidget(m_recentSearch);
+    layout->addLayout(recentHeader);
+    connect(m_recentSearch, &QLineEdit::textChanged, this, &MainWindow::refreshRecentDocuments);
     m_recentBox = new QFrame(content);
     m_recentBox->setObjectName(QStringLiteral("recentCard"));
     m_recentLayout = new QVBoxLayout(m_recentBox);
@@ -1235,13 +1273,20 @@ void MainWindow::refreshRecentDocuments()
         }
         delete item;
     }
-    const QList<RecentDocument> documents = recentDocuments();
+    const auto keyword = QDir::fromNativeSeparators(m_recentSearch->text().trimmed());
+    auto documents = recentDocuments();
+    documents.removeIf([&](const auto& doc) {
+        return !QDir::fromNativeSeparators(doc.path).contains(keyword, Qt::CaseInsensitive);
+    });
     if (documents.isEmpty()) {
         auto* empty = new QWidget(m_recentBox);
         auto* column = new QVBoxLayout(empty);
         column->setContentsMargins(16, 22, 16, 22);
         column->setSpacing(6);
-        auto* title = textLabel(QStringLiteral("暂无最近打开的文件"), "emptyTitle", empty);
+        auto* title = textLabel(keyword.isEmpty() ? QString("暂无最近打开的文件")
+            : QString("没有匹配“%1”的文档").arg(m_recentSearch->text().trimmed()), "emptyTitle", empty);
+        title->setTextFormat(Qt::PlainText);
+        title->setWordWrap(true);
         title->setAlignment(Qt::AlignCenter);
         auto* hint = textLabel(QStringLiteral("拖入 DOCX、XLSX、PPTX 或 PDF 文件，或点击上方新建。"), "mutedLabel", empty);
         hint->setAlignment(Qt::AlignCenter);
@@ -1250,9 +1295,13 @@ void MainWindow::refreshRecentDocuments()
         m_recentLayout->addWidget(empty);
         return;
     }
-    for (const RecentDocument& document : documents.mid(0, 8)) {
+    for (const RecentDocument& document : std::as_const(documents)) {
         auto* row = new RecentRow(document, m_recentBox);
         row->setDark(m_darkTheme);
+        connect(row->pinButton(), &QAbstractButton::clicked, this, [this, path = document.path] {
+            togglePinnedDocument(path);
+            refreshRecentDocuments();
+        });
         connect(row, &QAbstractButton::clicked, this, [this, path = document.path] {
             selectDocument(path);
             if (sameFile(m_selectedPath, path) && m_openDocumentAction->isEnabled()) openSelectedDocument();
@@ -1798,6 +1847,24 @@ void MainWindow::applyWritingFeel()
 }
 
 // The selection stays in the document: the assistant opens with the actions for it.
+static void styleToolInput(QInputDialog& input, bool dark)
+{
+    const auto& t = themeTokens(dark);
+    input.setOkButtonText("确定");
+    input.setCancelButtonText("取消");
+    input.setStyleSheet(QString(
+        "QInputDialog {background:%1;} QLabel {color:%2;background:transparent;}"
+        "QLineEdit,QComboBox,QPushButton,QAbstractItemView {background:%3;color:%2;"
+        "border:1px solid %4;border-radius:6px;padding:8px 12px;selection-background-color:%6;selection-color:%2;}"
+        "QPushButton:hover {background:%6;} QPushButton:focus,QComboBox:focus,QLineEdit:focus {border-color:%5;}")
+        .arg(t.surface0.name(), t.inkPrimary.name(), t.surface2.name(), cssColor(t.hairlineStrong),
+             t.accent.name(), cssColor(t.accentSoft)));
+#ifdef Q_OS_WIN
+    const BOOL immersive = dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(reinterpret_cast<HWND>(input.winId()), 20, &immersive, sizeof(immersive));
+#endif
+}
+
 void MainWindow::openToolbox(QString action)
 {
     if (action == "toggleAssistant") {
@@ -1846,15 +1913,59 @@ void MainWindow::openToolbox(QString action)
         }
         return;
     }
+    if (action == "wordStats") {
+        if (!m_documentOpened || m_openedKind != DocumentKind::Text) return;
+        const auto key = documentKey();
+        runAssistantCommand({"document.rawParagraphs", {}, CommandSource::User}, [this, key](const CommandOutcome& result) {
+            if (!m_documentOpened || key != documentKey()) return;
+            tools::WordStats stats;
+            if (result.ok && result.value["lines"].isArray()) {
+                QStringList lines;
+                for (const auto& item : result.value["lines"].toArray()) lines.append(item.toString());
+                stats = tools::analyzeDocxText(lines);
+            } else if (!m_documentModified && !m_engine->documentModified()
+                       && m_openedPath.endsWith(".docx", Qt::CaseInsensitive)) {
+                try {
+                    stats = tools::wordStatsFromFile(m_openedPath);
+                } catch (const QString& error) {
+                    showFeedback(error, true);
+                    return;
+                }
+            } else {
+                showFeedback("未能读取当前正文，请稍后重试。", true);
+                return;
+            }
+            tools::showWordStats(this, currentDocumentName(), stats, m_darkTheme);
+        }, true);
+        return;
+    }
     bool ok = false;
+    const auto choose = [this, &ok](const QString& title, const QString& prompt,
+                                    const QStringList& choices = {}, bool editable = false) {
+        QInputDialog input(this);
+        input.setWindowTitle(title);
+        input.setLabelText(prompt);
+        if (!choices.isEmpty()) {
+            input.setComboBoxItems(choices);
+            input.setComboBoxEditable(editable);
+        }
+        styleToolInput(input, m_darkTheme);
+        ok = input.exec() == QDialog::Accepted;
+        return input.textValue().trimmed();
+    };
     QString command;
     QJsonObject args;
-    if (action == "chinese") {
-        const auto direction = QInputDialog::getItem(this,"简繁互转","转换选中文本或全文（常用字表，一步撤销）",{"简体→繁体","繁体→简体"},0,false,&ok);
-        if(!ok)return;command="document.convertChinese";args["direction"]=direction.startsWith("简体")?"traditional":"simplified";
+    if (action == "dataClean") {
+        if (!m_documentOpened || m_openedKind != DocumentKind::Spreadsheet) return;
+        if (!tools::chooseDataClean(this, m_darkTheme, args)) return;
+        command = "cells.cleanData";
+    } else if (action == "chinese") {
+        const auto direction = choose("简繁互转", "转换选中文本或全文（常用字表，一步撤销）", {"简体→繁体", "繁体→简体"});
+        if (!ok) return;
+        command = "document.convertChinese";
+        args["direction"] = direction.startsWith("简体") ? "traditional" : "simplified";
     } else if (action == "font") {
-        const auto font = QInputDialog::getItem(this, "统一字体", "整套演示文稿的字体",
-            {"微软雅黑", "等线", "黑体", "宋体", "楷体"}, 0, true, &ok).trimmed();
+        const auto font = choose("统一字体", "整套演示文稿的字体", {"微软雅黑", "等线", "黑体", "宋体", "楷体"}, true);
         if (!ok || font.isEmpty()) return;
         command = "slides.theme";
         args["fontFamily"] = font;
@@ -1862,6 +1973,7 @@ void MainWindow::openToolbox(QString action)
         QInputDialog input(this);
         input.setWindowTitle("文档水印");
         input.setLabelText("水印文字");
+        styleToolInput(input, m_darkTheme);
         input.setOkButtonText("设置水印");
         input.setCancelButtonText("取消");
         auto* clear = new QPushButton("一键去除水印", &input);
@@ -1872,21 +1984,25 @@ void MainWindow::openToolbox(QString action)
         command = "page.setup";
         args["watermark"] = remove ? QString("none") : input.textValue();
     } else if (action == "cleanup") {
-        const auto choice = QInputDialog::getItem(this, "智能整理", "清理正文多余空行与段首尾空格",
-            {"同时转换全角字母和数字", "仅清理空行和空格"}, 0, false, &ok);
+        const auto choice = choose("智能整理", "清理正文多余空行与段首尾空格",
+                                   {"同时转换全角字母和数字", "仅清理空行和空格"});
         if (!ok) return;
         command = "document.cleanup";
         args["halfWidth"] = choice.startsWith("同时");
     } else if (action == "combine") {
         command = "sheet.combine";
     } else if (action == "duplicate") {
-        auto range = QInputDialog::getText(this, "标出重复值", "输入区域（如 A2:A100），留空使用当前数据区",
-            QLineEdit::Normal, {}, &ok).trimmed().toUpper();
+        auto range = choose("标出重复值", "输入区域（如 A2:A100），留空使用当前数据区").toUpper();
         if (!ok) return;
         command = "cells.highlightDuplicates";
         if (!range.isEmpty()) args["range"] = range;
     } else {
         const bool unsaved = m_documentModified || (m_engine && m_engine->documentModified());
+        if ((action == "pages" || action == "slim") && m_openedKind == DocumentKind::Presentation
+            && (unsaved || !QFileInfo(m_openedPath).isFile())) {
+            showFeedback("请先保存当前演示文稿，再执行此操作", true);
+            return;
+        }
         if ((action == "long" || action == "pages") && (unsaved || !QFileInfo(m_openedPath).isFile())) {
             showFeedback("请先保存当前文档，再导出图片。", true);
             return;
@@ -3873,23 +3989,46 @@ void MainWindow::applyRemainingCorrections(int fixed)
              : QStringLiteral("已改好 ") + QString::number(fixed) + QStringLiteral(" 处，每处都可以用撤销恢复。")));
 }
 
+void MainWindow::restoreLatestDraft()
+{
+    if (m_recoveryDrafts.isEmpty() || !m_engine || documentBusy()) return;
+    if (m_documentOpened) {
+        showFeedback("请先关闭当前文档，再恢复草稿。", true);
+        return;
+    }
+    if (!attachEditorView()) return;
+    handleRequestAccepted(m_engine->requestRecovery(beginRequest(EngineOperation::Open), m_recoveryDrafts.first()));
+}
+
 void MainWindow::configureMcp(const QString& profile, int port, bool test)
 {
     if(!test && QGuiApplication::platformName()!="offscreen" && !qEnvironmentVariableIsSet("OPEN_OFFICE_DISABLE_RECOVERY")) {
         auto* recoveryTimer=new QTimer(this);recoveryTimer->setObjectName("recoveryTimer");recoveryTimer->setInterval(120000);
         connect(recoveryTimer,&QTimer::timeout,this,[this]{if(m_documentOpened&&!documentBusy()&&m_engine&&(m_documentModified||m_engine->documentModified()))m_engine->flushRecovery();});recoveryTimer->start();
+    }
+    m_recoveryBanner->hide();
+    m_recoveryDrafts.clear();
+    if (!qEnvironmentVariableIsSet("OPEN_OFFICE_DISABLE_RECOVERY")
+        && (test ? qgetenv("OPEN_OFFICE_TEST_SHOW_RECOVERY") == "1" : QGuiApplication::platformName() != "offscreen")) {
         const QDir recover(QDir(profile).filePath("data/recover"));
-        QStringList drafts;
-        for(const auto& dir:recover.entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot,QDir::NoSort))
-            if(QFileInfo::exists(dir.filePath()+"/changes/changes0.json")&&QFileInfo::exists(dir.filePath()+"/Editor.bin"))drafts<<dir.filePath();
-        if(!drafts.isEmpty())QTimer::singleShot(0,this,[this,drafts]{
-            m_assistantAction->setChecked(true);updateAssistantVisibility();
-            m_assistantBall->showCard("发现未正常关闭的草稿","检测到本机恢复记录，可恢复上次未保存的内容。",{{"恢复草稿",[this,drafts]{
-                if(m_documentOpened||documentBusy()||!m_engine||!attachEditorView())return;
-                const auto result=m_engine->requestRecovery(beginRequest(EngineOperation::Open),drafts.first());
-                showFeedback(result.message,!result.ok);
-            }},{"稍后处理",[]{}}},true);
-        });
+        QMap<QDateTime, QStringList> drafts;
+        for (const auto& dir : recover.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+            const QFileInfo changes(dir.filePath() + "/changes/changes0.json");
+            if (changes.isFile() && QFileInfo(dir.filePath() + "/Editor.bin").isFile())
+                drafts[changes.lastModified()].append(dir.filePath());
+        }
+        for (const auto& paths : std::as_const(drafts)) m_recoveryDrafts = paths + m_recoveryDrafts;
+        if (!drafts.isEmpty()) {
+            m_recoveryLabel->setText(QString("检测到 %1 份未保存的异常恢复草稿\n最近修改于 %2")
+                .arg(m_recoveryDrafts.size()).arg(drafts.lastKey().toString("yyyy-MM-dd HH:mm")));
+            m_recoveryBanner->show();
+            if (!test) QTimer::singleShot(0, this, [this] {
+                m_assistantAction->setChecked(true);
+                updateAssistantVisibility();
+                m_assistantBall->showCard("发现未正常关闭的草稿", "检测到本机恢复记录，可恢复上次未保存的内容。",
+                    {{"恢复草稿", [this] { restoreLatestDraft(); }}, {"稍后处理", [] {}}}, true);
+            });
+        }
     }
     m_endpoint = QDir(profile).filePath("mcp-endpoint.json");
     m_mcpPort = port;
@@ -4402,9 +4541,9 @@ void MainWindow::handleProposedCommand(const AssistantCommand& proposed)
             html += QStringLiteral("<p><b>") + command.arguments.value(QStringLiteral("title")).toString().toHtmlEscaped() + QStringLiteral("</b></p>");
             if (command.arguments.contains(QStringLiteral("subtitle")))
                 html += QStringLiteral("<p>") + command.arguments.value(QStringLiteral("subtitle")).toString().toHtmlEscaped() + QStringLiteral("</p>");
-            const QString preview = slidePreview(command.arguments);
-            if ((command.arguments.contains("layout") || command.arguments.contains("style")) && !preview.isEmpty())
-                html += QStringLiteral("<p>") + preview.toHtmlEscaped() + QStringLiteral("</p>");
+            const QString slideSummary = slidePreview(command.arguments);
+            if ((command.arguments.contains("layout") || command.arguments.contains("style")) && !slideSummary.isEmpty())
+                html += QStringLiteral("<p>") + slideSummary.toHtmlEscaped() + QStringLiteral("</p>");
             const QJsonArray points = command.arguments.value(QStringLiteral("points")).toArray();
             if (!points.isEmpty()) {
                 html += QStringLiteral("<ul>");
@@ -4854,7 +4993,9 @@ void MainWindow::applyTheme()
         QLabel#emptyTitle { font-size: 14px; font-weight: @medium; color: @ink; }
         QLabel#cardHeading { font-size: 16px; font-weight: @semibold; }
         QFrame#documentCard, QFrame#selectionCard, QFrame#recentCard { background: @surface2; border: none; border-radius: 16px; }
-        QFrame#engineBanner { background: @accentSoft; border: none; border-radius: 12px; }
+        QFrame#engineBanner, QFrame#recoveryBanner { background: @accentSoft; border: none; border-radius: 12px; }
+        QLineEdit#recentSearchEdit { background: @surface2; color: @ink; border: 1px solid @surface3; border-radius: 8px; padding: 7px 12px; }
+        QLineEdit#recentSearchEdit:focus { border-color: @accent; }
         QLabel#engineStatusLabel { color: @accent; font-weight: @semibold; }
         QLabel#engineDescriptionLabel { color: @secondary; font-size: 12px; }
         QLabel#selectionStateLabel { color: @secondary; font-size: 12px; }

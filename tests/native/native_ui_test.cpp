@@ -11,6 +11,10 @@ void toolboxChecks();
 #include "ui/ai_settings_dialog.h"
 #include "ui/assistant_ball.h"
 #include "ui/home_widgets.h"
+#include "toolbox/tools.h"
+#include <QFrame>
+#include <QVBoxLayout>
+#include <QSettings>
 #include "ui/main_window.h"
 #include "ui/mcp_server.h"
 #include "ui/relocation.h"
@@ -456,6 +460,107 @@ private slots:
         // Settings go to a file of the tests' own, never the person's.
         QVERIFY(m_settings.isValid());
         qputenv("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(m_settings.filePath(QStringLiteral("settings.ini"))));
+    }
+
+    void wordStatsExact()
+    {
+        using namespace openoffice::tools;
+        const auto stats = analyzeDocxText({"中文 Hello World 123！", "", "甲\u00a0B2", " "});
+        QCOMPARE(stats.cjkChars, 3);
+        QCOMPARE(stats.latinWords, 3);
+        QCOMPARE(stats.digits, 4);
+        QCOMPARE(stats.punctuation, 1);
+        QCOMPARE(stats.charsWithSpaces, 24);
+        QCOMPARE(stats.charsNoSpaces, 19);
+        QCOMPARE(stats.paragraphs, 4);
+        QCOMPARE(stats.nonEmptyParagraphs, 2);
+        QCOMPARE(stats.estPages, 1);
+        QCOMPARE(analyzeDocxText({}).estPages, 0);
+        QCOMPARE(analyzeDocxText({QString(801, QChar(u'字'))}).estPages, 2);
+        const auto file = wordStatsFromFile(QStringLiteral(PROJECT_FIXTURES_DIR "/text-table.docx"));
+        QVERIFY(file.nonEmptyParagraphs > 0);
+        QVERIFY(file.charsNoSpaces > 0);
+    }
+
+    void recentSearchAndPin()
+    {
+        using namespace openoffice;
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto first = folder.filePath("Monthly.docx");
+        const auto second = folder.filePath("Budget.xlsx");
+        QVERIFY(QFile::copy(QStringLiteral(PROJECT_FIXTURES_DIR "/text-table.docx"), first));
+        QVERIFY(QFile::copy(QStringLiteral(PROJECT_FIXTURES_DIR "/values-formula.xlsx"), second));
+        rememberDocument(first);
+        rememberDocument(second);
+        QCOMPARE(recentDocuments().first().path, QDir::toNativeSeparators(second));
+        ControlledEngine engine;
+        MainWindow window(&engine);
+        window.show();
+        QVERIFY(window.findChild<QPushButton*>("homeTemplatesButton")->isVisible());
+        QVERIFY(window.findChild<QPushButton*>("homeToolboxButton")->isVisible());
+        auto* search = window.findChild<QLineEdit*>("recentSearchEdit");
+        QVERIFY(search && search->isVisible() && search->isClearButtonEnabled());
+        auto* rows = window.findChild<QFrame*>("recentCard")->layout();
+        auto rowAt = [&](int index) { return dynamic_cast<RecentRow*>(rows->itemAt(index)->widget()); };
+        QCOMPARE(rows->count(), 2);
+        rowAt(1)->pinButton()->click();
+        QVERIFY(isPinnedDocument(first));
+        QCOMPARE(rowAt(0)->path(), QDir::toNativeSeparators(first));
+        QCOMPARE(rowAt(0)->pinButton()->toolTip(), QString("取消置顶"));
+        search->setText("bUdGeT");
+        QCOMPARE(rows->count(), 1);
+        QCOMPARE(rowAt(0)->path(), QDir::toNativeSeparators(second));
+        search->setText(folder.path().toUpper());
+        QCOMPARE(rows->count(), 2);
+        search->setText("missing");
+        QVERIFY(!rowAt(0));
+        QCOMPARE(rows->itemAt(0)->widget()->findChild<QLabel*>("emptyTitle")->text(), QString("没有匹配“missing”的文档"));
+        search->clear();
+        rowAt(0)->pinButton()->click();
+        QVERIFY(!isPinnedDocument(first));
+        QVERIFY(QFile::remove(first));
+        QCOMPARE(recentDocuments().size(), 1);
+        forgetDocument(first);
+        forgetDocument(second);
+    }
+
+    void recoveryVisibleOnlyWhenEnabled()
+    {
+        QTemporaryDir profile;
+        const QString root = profile.filePath("data/recover/doc/");
+        QVERIFY(QDir().mkpath(root + "changes"));
+        for (const auto& file : {"Editor.bin", "changes/changes0.json"}) {
+            QFile marker(root + file);
+            QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        }
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        window.show();
+        auto* banner = window.findChild<QFrame*>("recoveryBanner");
+        QVERIFY(banner && !banner->isVisible());
+        const auto oldShow = qgetenv("OPEN_OFFICE_TEST_SHOW_RECOVERY");
+        const auto oldOff = qgetenv("OPEN_OFFICE_DISABLE_RECOVERY");
+        auto restore = qScopeGuard([&] {
+            if (oldShow.isNull()) qunsetenv("OPEN_OFFICE_TEST_SHOW_RECOVERY");
+            else qputenv("OPEN_OFFICE_TEST_SHOW_RECOVERY", oldShow);
+            if (oldOff.isNull()) qunsetenv("OPEN_OFFICE_DISABLE_RECOVERY");
+            else qputenv("OPEN_OFFICE_DISABLE_RECOVERY", oldOff);
+        });
+        qunsetenv("OPEN_OFFICE_DISABLE_RECOVERY");
+        qunsetenv("OPEN_OFFICE_TEST_SHOW_RECOVERY");
+        window.configureMcp(profile.path(), -1, true);
+        QVERIFY(!banner->isVisible());
+        qputenv("OPEN_OFFICE_TEST_SHOW_RECOVERY", "1");
+        window.configureMcp(profile.path(), -1, true);
+        QVERIFY(banner->isVisible());
+        QVERIFY(banner->findChild<QLabel*>("recoveryLabel")->text().contains("检测到 1 份未保存的异常恢复草稿"));
+        QVERIFY(banner->findChild<QPushButton*>("recoveryRestoreButton")->isVisible());
+        banner->findChild<QPushButton*>("recoveryDismissButton")->click();
+        QVERIFY(!banner->isVisible());
+        qputenv("OPEN_OFFICE_DISABLE_RECOVERY", "1");
+        window.configureMcp(profile.path(), -1, true);
+        QVERIFY(!banner->isVisible());
     }
 
     void singleInstanceForwardsAbsoluteUnicodePath()

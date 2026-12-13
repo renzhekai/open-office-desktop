@@ -1210,9 +1210,9 @@ QList<PlannedEdit> defaultSheetStyle(const QJsonObject& read, const DocumentStyl
                 const QString text = cells.text(r, c);
                 if (text.isEmpty()) continue;
                 ++filledCells;
-                int shown = 0;
-                for (const QChar ch : text) shown += ch.unicode() >= 0x2E80 ? 2 : 1;
-                widest = std::max(widest, shown);
+                int displayWidth = 0;
+                for (const QChar ch : text) displayWidth += ch.unicode() >= 0x2E80 ? 2 : 1;
+                widest = std::max(widest, displayWidth);
                 double v = 0;
                 if (!cells.number(r, c, &v)) {
                     numbers = false;

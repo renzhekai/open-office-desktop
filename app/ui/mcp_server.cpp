@@ -535,7 +535,6 @@ void McpServer::callTestTool(const QString& name, const QJsonObject& arguments, 
         return;
     }
     if (name == QStringLiteral("test.dock")) {
-        auto* ball = m_window->assistantBall();
         if (!ball) return fail(QStringLiteral("no_assistant"), QStringLiteral("没有助手。"));
         emit ball->dockRequested(arguments.value(QStringLiteral("docked")).toBool());
         QTimer::singleShot(400, this, [this, done] {

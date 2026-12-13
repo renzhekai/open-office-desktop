@@ -2059,7 +2059,7 @@ void AssistantBall::showOutcome(const AssistantCommand& command, const CommandOu
             const QString example = slashExample(entry.name);
             lines << entry.title + QStringLiteral("  ") + (example.isEmpty() ? QStringLiteral("（供 AI 使用）") : example);
         }
-        for (const PanelCommand& command : panelCommands()) lines.prepend(command.description + QStringLiteral("  ") + command.usage);
+        for (const PanelCommand& entry : panelCommands()) lines.prepend(entry.description + QStringLiteral("  ") + entry.usage);
         text = outcome.message + QLatin1Char('\n') + lines.join(QLatin1Char('\n'));
     } else if (outcome.ok && command.name == QStringLiteral("selection.getText")) {
         quote = outcome.value.value(QStringLiteral("text")).toString();

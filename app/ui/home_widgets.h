@@ -55,15 +55,19 @@ private:
 struct RecentDocument {
     QString path;
     QDateTime opened;
+    bool pinned = false;
 };
-QList<RecentDocument> recentDocuments();     // the ones that still exist
-void rememberDocument(const QString& path);  // put first, keep at most 12
+QList<RecentDocument> recentDocuments();
+bool isPinnedDocument(const QString& path);
+void togglePinnedDocument(const QString& path);
+void rememberDocument(const QString& path);
 void forgetDocument(const QString& path);
 
 class RecentRow final : public QAbstractButton {
 public:
     RecentRow(const RecentDocument& document, QWidget* parent = nullptr);
     QString path() const { return m_document.path; }
+    QAbstractButton* pinButton() const { return m_pin; }
     void setDark(bool dark);
     QSize sizeHint() const override;
 
@@ -74,6 +78,7 @@ protected:
 
 private:
     RecentDocument m_document;
+    QAbstractButton* m_pin = nullptr;
     bool m_dark = false;
     bool m_hovered = false;
 };

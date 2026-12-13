@@ -289,7 +289,7 @@ QString jsString(const QString& text)
 const QStringList& editorCommandNames()
 {
     static const QStringList names{"document.convertChinese","document.insertFootnote", "document.insertEndnote", "document.insertImage", "slide.insertImage", "sheet.pivotSummary",QStringLiteral("text.insert"), QStringLiteral("selection.getText"),
-                                   QStringLiteral("selection.replace"), QStringLiteral("document.getText"),
+                                   QStringLiteral("selection.replace"), QStringLiteral("document.getText"), "document.rawParagraphs",
                                    QStringLiteral("document.replaceText"), QStringLiteral("edit.undo"), "editor.runApi",
                                    QStringLiteral("edit.redo"), QStringLiteral("document.outline"),
                                    QStringLiteral("table.read"), QStringLiteral("table.setCell"),
@@ -298,7 +298,7 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("format.cells"), QStringLiteral("format.paragraphs"),
                                    QStringLiteral("format.text"), QStringLiteral("selection.select"),
                                    QStringLiteral("format.read"), QStringLiteral("format.selection"),
-                                   "sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
+                                   "cells.cleanData", "sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze"),
@@ -314,7 +314,7 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
     if (name == QStringLiteral("edit.undo") || name == QStringLiteral("edit.redo")) return true;
     if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
         || name == "table.style" || name == "format.paragraphs") return kind == DocumentKind::Text;
-    static const QStringList sheet{"sheet.pivotSummary","sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
+    static const QStringList sheet{"sheet.pivotSummary","cells.cleanData", "sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze")};
@@ -432,6 +432,9 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                           align()}},
         {"document.cleanup", {flag("halfWidth")}},
         {"sheet.combine", {}},
+        {"document.rawParagraphs", {}},
+        {"cells.cleanData", {{"range", false, 20, {}, 'a'}, flag("trim"), flag("removeEmptyRows"), flag("numbers"),
+                             {"delimiter", false, 16, {}}}},
         {"cells.highlightDuplicates", {{"range", false, 20, {}, 'a'}}},
         {"page.setup", {{"paperSize", false, 0, {"A4", "A3", "B5", "Letter"}},
                         {"orientation", false, 0, {"portrait", "landscape"}},
@@ -1946,6 +1949,16 @@ if(!target || !args.expected || String(target.GetText({Numbering:false})||'').re
 target.Select();
 )JS", arguments));
         }
+    } else if (name == "document.rawParagraphs") {
+        body = QStringLiteral(R"JS(
+if(!B || !wordDoc()){reply(false,'editor_not_ready',null);return;}
+var lines=B.GetDocument().GetAllParagraphs().map(function(p){
+  // 只计入正文中的制表符与换行，不让引擎在段尾或表格单元格间补字符。
+  return String(p.Paragraph.GetText({Numbering:false,ParaSeparator:'',TableCellSeparator:'',
+    TableRowSeparator:'',TabSymbol:'\t',NewLineSeparator:'\n'})||'');
+});
+reply(true,'raw_paragraphs',{lines:lines});
+)JS");
     } else if (name == QStringLiteral("document.getText")) {
         // Top-level paragraphs and tables, without touching the selection:
         // headings keep a Markdown marker, list numbers stay, table rows become
@@ -2087,6 +2100,74 @@ edit(function(){
   drop.reverse().forEach(function(i){if(doc.RemoveElement(i))removed++;});
   return {removed:removed,spaces:spaces,converted:converted};
 },'cleaned');
+)JS", arguments);
+    } else if (name == "cells.cleanData") {
+        body = officeScript(kSheetHelpers, R"JS(
+var ws=api.wbModel.getActiveWs(),sh=C.GetActiveSheet(),used=usedOf(ws);
+var box=has(args.range)?area(args.range):used;
+if(!box||box.r1<0||box.c1<0||box.r2>=1048576||box.c2>=16384){reply(false,'bad_address',null);return;}
+var endRow=Math.min(used.r2,box.r2),endCol=Math.min(used.c2,box.c2);
+var drop=bool(args.removeEmptyRows),trim=bool(args.trim),numbers=bool(args.numbers),sep=args.delimiter;
+if((endRow-box.r1+1)*(drop?used.c2+1:Math.max(0,endCol-box.c1+1))>500000){
+  reply(false,'clean_large',null);return;
+}
+var writes=[],remove=[],converted=0,split=0;
+var occupied=function(cell){return cell.getFormula()||String(cell.getValueWithoutFormat()).trim()!=='';};
+// 撤销和样式会扩大工作表的物理范围。仅删除数据边界以内的空行。
+if(drop){
+  var hasContent=function(row){
+    for(var col=0;col<=used.c2;col++){
+      var x=ws.getCell3(row,col);
+      if(x.getFormula()||String(x.getValueWithoutFormat())!=='')return true;
+    }
+    return false;
+  };
+  while(endRow>=box.r1&&!hasContent(endRow))endRow--;
+  if(!has(args.range))while(box.r1<=endRow&&!hasContent(box.r1))box.r1++;
+}
+for(var r=box.r1;r<=endRow;r++){
+  var empty=drop,first=writes.length;
+  for(var c=drop?0:box.c1;c<=(drop?used.c2:endCol);c++){
+    var cell=ws.getCell3(r,c);
+    if(occupied(cell))empty=false;
+    if(c<box.c1||c>endCol||cell.getFormula()||cell.getType()!==AscCommon.CellValueType.String)continue;
+    var raw=String(cell.getValueWithoutFormat()),parts=sep&&c===box.c1?raw.split(sep):[raw];
+    if(parts.length>1)split++;
+    for(var k=0;k<parts.length;k++){
+      if(k){
+        if(c+k>=16384){reply(false,'bad_address',null);return;}
+        var target=ws.getCell3(r,c+k);
+        if(target.getFormula()||String(target.getValueWithoutFormat())!==''||ws.getMergedByCell(r,c+k)){
+          reply(false,'clean_occupied',{cell:name(r,c+k)});return;
+        }
+      }
+      var text=trim?parts[k].trim():parts[k];
+      var asNumber=numbers&&/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)
+          &&text.replace(/^[+-]?0*\.?0*/,'').replace('.','').length<=15&&isFinite(Number(text));
+      if(!asNumber&&parts.length===1&&text===raw)continue;
+      if(ws.getMergedByCell(r,c)){reply(false,'clean_merged',{cell:name(r,c)});return;}
+      writes.push({r:r,c:c+k,text:text,num:asNumber});
+      if(asNumber)converted++;
+    }
+  }
+  if(empty){remove.push(r);writes.length=first;}
+}
+var counts={cells:writes.length,removed:remove.length,converted:converted,split:split};
+if(!writes.length&&!remove.length){reply(true,'clean_data',counts);return;}
+edit(function(){
+  writes.forEach(function(w){
+    var dst=sh.GetRangeByNumber(w.r,w.c);
+    if(w.num){dst.SetNumberFormat('General');dst.SetValue(Number(w.text));}
+    else if(w.text==='')dst.ClearContents();
+    else dst.SetValue("'"+w.text);
+  });
+  for(var j=remove.length-1;j>=0;j--){
+    var last=remove[j];
+    while(j>0&&remove[j-1]===remove[j]-1)j--;
+    sh.GetRange('A'+(remove[j]+1)+':A'+(last+1)).GetEntireRow().Delete('up');
+  }
+  return counts;
+},'clean_data');
 )JS", arguments);
     } else if (name == "cells.highlightDuplicates") {
         body = officeScript(kSheetHelpers, R"JS(
@@ -2296,6 +2377,14 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
     if (code == "sheet_view") return value["gridlines"].toBool() ? "已显示默认网格线。" : "已隐藏默认网格线。";
     if (code == "frozen") return value["rows"].toInt() || value["columns"].toInt()
         ? QString("已冻结前 %1 行、前 %2 列。").arg(value["rows"].toInt()).arg(value["columns"].toInt()) : QString("已取消冻结窗格。");
+    if (code == "raw_paragraphs") return "已读取正文段落。";
+    if (code == "clean_large") return "数据区较大，请缩小处理区域后重试。";
+    if (code == "clean_occupied") return QString("分列目标 %1 已占用或已合并，未更改数据。").arg(value["cell"].toString());
+    if (code == "clean_merged") return QString("区域含合并单元格 %1，未更改数据。").arg(value["cell"].toString());
+    if (code == "clean_data")
+        return QString("已清洗 %1 个单元格、删除 %2 个空行、转换 %3 个数字、分列 %4 行。")
+            .arg(value["cells"].toInt()).arg(value["removed"].toInt())
+            .arg(value["converted"].toInt()).arg(value["split"].toInt());
     if (code == "conditional_format") return QString("已为 %1 设置条件格式。").arg(value["range"].toString());
     if (code == "slide_updated") return "已更新演示文稿，可以撤销。";
     if (code == "element_not_found") return "未找到指定的幻灯片元素。";

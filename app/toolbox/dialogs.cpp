@@ -2,6 +2,8 @@
 #include "ui/theme_tokens.h"
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
+#include <QJsonObject>
 #include <QDialog>
 #include <QDir>
 #include <QFileDialog>
@@ -37,6 +39,12 @@ struct Dialog : QDialog{
  #tools QLabel {background:transparent;}
  #tools QLabel#title {font-size:21px;font-weight:600;}
  #tools QLabel#hint {color:%3;}
+ #tools QLabel#metric {font-family:Consolas;font-size:18px;font-weight:600;color:%2;}
+ #tools QCheckBox {spacing:10px;padding:5px 0;}
+ #tools QCheckBox::indicator {width:14px;height:14px;background:%4;border:1px solid %5;border-radius:4px;}
+ #tools QCheckBox::indicator:checked {background:%7;border:3px solid %4;width:10px;height:10px;}
+ #tools QCheckBox::indicator:hover {border-color:%7;}
+ #tools QLineEdit:disabled {color:%3;background:%9;}
  #tools QPushButton,#tools QLineEdit,#tools QComboBox,#tools QListWidget,#tools QTextBrowser {
  background:%4;border:1px solid %5;border-radius:7px;padding:7px 12px;min-height:20px;}
  #tools QPushButton:hover,#tools QListWidget::item:hover {background:%6;}
@@ -112,6 +120,89 @@ QString templateCenter(QWidget* parent,bool dark,const QString& outputRoot){
  }
  filters[0]->setChecked(true);d.exec();return result;
 }
+void showWordStats(QWidget* parent, QString title, const WordStats& stats, bool dark)
+{
+    Dialog d(parent, dark, "字数与排版统计");
+    auto* layout = new QVBoxLayout(&d);
+    layout->setContentsMargins(28, 24, 28, 24);
+    layout->setSpacing(16);
+    layout->addWidget(label("字数与排版统计", "title"));
+    auto* name = label(d.fontMetrics().elidedText(title, Qt::ElideMiddle, 372));
+    name->setTextFormat(Qt::PlainText);
+    layout->addWidget(name);
+    auto* grid = new QGridLayout;
+    grid->setVerticalSpacing(9);
+    grid->setColumnMinimumWidth(0, 252);
+    grid->setColumnMinimumWidth(1, 120);
+    layout->addLayout(grid);
+    int row = 0;
+    auto metric = [&](QString caption, int count) {
+        grid->addWidget(label(caption, "caption"), row, 0);
+        grid->addWidget(label(QString::number(count), "metric"), row++, 1, Qt::AlignRight);
+    };
+    metric("中文字符", stats.cjkChars);
+    metric("英文单词", stats.latinWords);
+    metric("数字", stats.digits);
+    metric("标点符号", stats.punctuation);
+    metric("总字符数（含空格）", stats.charsWithSpaces);
+    metric("总字符数（不含空格）", stats.charsNoSpaces);
+    metric("段落数", stats.paragraphs);
+    metric("非空段落", stats.nonEmptyParagraphs);
+    metric("预估页数", stats.estPages);
+    layout->addWidget(label("每页按 800 个非空白字符估算，实际页数取决于排版。"));
+    auto* close = button("关闭", "go");
+    layout->addWidget(close, 0, Qt::AlignRight);
+    QObject::connect(close, &QPushButton::clicked, &d, &QDialog::accept);
+    d.exec();
+}
+
+bool chooseDataClean(QWidget* parent, bool dark, QJsonObject& args)
+{
+    Dialog d(parent, dark, "数据清洗助手");
+    auto* layout = new QVBoxLayout(&d);
+    layout->setContentsMargins(28, 24, 28, 24);
+    layout->setSpacing(12);
+    layout->addWidget(label("数据清洗助手", "title"));
+    layout->addWidget(label("处理区域"));
+    auto* range = new QLineEdit;
+    range->setPlaceholderText("如 A2:D100，留空使用当前数据区");
+    layout->addWidget(range);
+    auto* trim = new QCheckBox("去除首尾空格（含不换行空格）");
+    auto* remove = new QCheckBox("删除整行为空白的行");
+    auto* numbers = new QCheckBox("将文本数字转为数值，保留前导零");
+    auto* split = new QCheckBox("按分隔符拆分首列");
+    trim->setChecked(true);
+    for (auto* option : {trim, remove, numbers, split}) layout->addWidget(option);
+    auto* delimiter = new QLineEdit;
+    delimiter->setPlaceholderText("输入分隔符，如逗号、竖线或空格");
+    delimiter->setMaxLength(16);
+    layout->addWidget(delimiter);
+    layout->addWidget(label("分列仅写入右侧相邻空单元格。所有更改可一步撤销。"));
+    auto* footer = new QHBoxLayout;
+    footer->addStretch();
+    auto* cancel = button("取消");
+    auto* apply = button("开始清洗", "go");
+    footer->addWidget(cancel);
+    footer->addWidget(apply);
+    layout->addLayout(footer);
+    auto update = [&] {
+        delimiter->setEnabled(split->isChecked());
+        apply->setEnabled(split->isChecked() ? !delimiter->text().isEmpty()
+            : trim->isChecked() || remove->isChecked() || numbers->isChecked());
+    };
+    for (auto* option : {trim, remove, numbers, split})
+        QObject::connect(option, &QCheckBox::toggled, &d, update);
+    QObject::connect(delimiter, &QLineEdit::textChanged, &d, update);
+    QObject::connect(cancel, &QPushButton::clicked, &d, &QDialog::reject);
+    QObject::connect(apply, &QPushButton::clicked, &d, &QDialog::accept);
+    update();
+    if (d.exec() != QDialog::Accepted) return false;
+    args = {{"trim", trim->isChecked()}, {"removeEmptyRows", remove->isChecked()}, {"numbers", numbers->isChecked()}};
+    if (!range->text().trimmed().isEmpty()) args["range"] = range->text().trimmed().toUpper();
+    if (split->isChecked()) args["delimiter"] = delimiter->text();
+    return true;
+}
+
 void showTools(QWidget* parent,QString action,QString current,bool dark){
  Dialog d(parent,dark,"免费工具箱");d.resize(836,582);
  const QStringList ids{"convert","merge","extract","rotate","encrypt","long","pages","batch","slim","diff"};

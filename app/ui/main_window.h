@@ -25,6 +25,7 @@ class QDragEnterEvent;
 class QDropEvent;
 class QFrame;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
@@ -231,6 +232,11 @@ private:
     bool m_railCollapsed = false;
     bool m_railChosen = false; // the person collapsed or widened it: no more automatic changes
     QList<CreateCard*> m_createCards;
+    QLineEdit* m_recentSearch = nullptr;
+    QFrame* m_recoveryBanner = nullptr;
+    QLabel* m_recoveryLabel = nullptr;
+    QStringList m_recoveryDrafts;
+    void restoreLatestDraft();
     QWidget* m_recentBox = nullptr;
     QVBoxLayout* m_recentLayout = nullptr;
     QFrame* m_selectionCard = nullptr;

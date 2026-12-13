@@ -8,6 +8,34 @@
 #include <QTemporaryDir>
 
 namespace openoffice::tools {
+WordStats analyzeDocxText(const QStringList& lines)
+{
+    WordStats stats;
+    for (const auto& line : lines) {
+        ++stats.paragraphs;
+        const int before = stats.charsNoSpaces;
+        bool inWord = false;
+        const auto chars = line.toUcs4();
+        for (qsizetype i = 0; i < chars.size(); ++i) {
+            const auto ch = chars[i];
+            ++stats.charsWithSpaces;
+            if (!QChar::isSpace(ch)) ++stats.charsNoSpaces;
+            if (QChar::script(ch) == QChar::Script_Han) ++stats.cjkChars;
+            if (QChar::isDigit(ch)) ++stats.digits;
+            if (QChar::isPunct(ch)) ++stats.punctuation;
+            if (QChar::script(ch) == QChar::Script_Latin && QChar::isLetter(ch)) {
+                if (!inWord) ++stats.latinWords;
+                inWord = true;
+            } else if (ch != U'\'' && ch != U'’' && ch != U'-' && !QChar::isMark(ch)) {
+                inWord = false;
+            }
+        }
+        if (stats.charsNoSpaces != before) ++stats.nonEmptyParagraphs;
+    }
+    stats.estPages = (stats.charsNoSpaces + 799) / 800;
+    return stats;
+}
+
 namespace {
 QStringList paragraphs(const QString& path){
  QZipReader zip(path);
@@ -38,6 +66,11 @@ QByteArray compressImage(QByteArray data,bool light){
  return data;
 }
 }
+WordStats wordStatsFromFile(const QString& path)
+{
+    return analyzeDocxText(paragraphs(path));
+}
+
 void slim(const QString& src,const QString& path,bool light,Progress progress){
  QTemporaryDir tmp;require(tmp.isValid(),tmp.errorString());
  auto dest=tmp.filePath("out.zip");QZipReader zip(src);QZipWriter writer(dest);

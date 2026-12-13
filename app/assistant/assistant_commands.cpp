@@ -159,6 +159,8 @@ QList<CommandSpec> buildCatalog()
         {QStringLiteral("document.getText"), QStringLiteral("读取全文"),
          QStringLiteral("返回整篇文档的文字（最多 40000 个字符）：标题前加 #，表格每行写成 | 单元格 |。不改变选区。"),
          {}, CommandTarget::Editor, true, false},
+        {"document.rawParagraphs", "读取正文段落", "逐段读取当前正文，不添加编号或格式标记。",
+         {}, CommandTarget::Editor, true, false, "text"},
         {QStringLiteral("document.replaceText"), QStringLiteral("查找替换"),
          QStringLiteral("把文档中所有与 find 完全相同（区分大小写）的文字替换为 replace，返回替换的处数。可用撤销恢复。"),
          {A{QStringLiteral("find"), ArgumentType::String, true, 200, QStringLiteral("要查找的文字，1 到 200 个字符。")},
@@ -189,6 +191,12 @@ QList<CommandSpec> buildCatalog()
         {"document.cleanup", "智能整理", "清理正文多余空行与段首尾空格。",
          {boolArgument("halfWidth", "全角英文字母与数字转半角")}, CommandTarget::Editor, true, true, "text"},
         {"sheet.combine", "合并工作表", "将表头一致的工作表汇总至新表。", {}, CommandTarget::Editor, true, true, "spreadsheet"},
+        {"cells.cleanData", "数据清洗", "清洗当前工作表指定区域或已用区域，可一步撤销。",
+         {{"range", ArgumentType::Address, false, 20, "单元格区域"},
+          boolArgument("trim", "去除首尾空白"), boolArgument("removeEmptyRows", "删除整行空白的行"),
+          boolArgument("numbers", "将文本数字转为数值"),
+          {"delimiter", ArgumentType::String, false, 16, "首列分隔符，省略时不分列"}},
+         CommandTarget::Editor, true, true, "spreadsheet"},
         {"cells.highlightDuplicates", "标出重复值", "在指定区域或当前数据区标记重复值。",
          {{"range", ArgumentType::Address, false, 20, "单元格区域"}}, CommandTarget::Editor, true, true, "spreadsheet"},
         {"page.setup", "设置页面", "设置各节纸张、方向、页边距、分栏或文档水印，只提供需要修改的项目。",
@@ -1303,9 +1311,9 @@ QString describeCommand(const AssistantCommand& command)
             const QString condition = a.value(QStringLiteral("condition")).toString().trimmed();
             static const QRegularExpression text(QStringLiteral("^(=|<>)\\s*(.+)$"));
             const QRegularExpressionMatch match = text.match(condition);
-            bool number = false;
-            if (match.hasMatch()) match.captured(2).trimmed().toDouble(&number);
-            which = match.hasMatch() && !number
+            bool isNumericFilter = false;
+            if (match.hasMatch()) match.captured(2).trimmed().toDouble(&isNumericFilter);
+            which = match.hasMatch() && !isNumericFilter
                 ? QStringLiteral("%1%2“%3”的行").arg(column("column"), match.captured(1) == QStringLiteral("=") ? QStringLiteral("是") : QStringLiteral("不是"),
                                                      match.captured(2).trimmed())
                 : QStringLiteral("%1 %2 的行").arg(column("column"), condition);
