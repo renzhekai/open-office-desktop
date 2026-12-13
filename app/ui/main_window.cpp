@@ -2288,6 +2288,37 @@ void MainWindow::askLocalAi(const QString& text)
         updateAssistantWorking();
         return;
     }
+    const bool layout = !isQuestion(text) && classifyRequest(text, false) != RequestKind::Write;
+    if (layout) {
+        if (const auto direct = directWordLayoutCommand(text)) {
+            const auto check = validateCommand(*direct);
+            if (!check.ok) {
+                m_assistantBall->showCard("排版参数", check.message, {}, false);
+            } else {
+                const auto key = documentKey();
+                auto preview = describeCommand(*direct);
+                if (direct->name == "document.headerFooter" && text.contains("页眉") && !direct->arguments.contains("headerText"))
+                    preview += "。未提供页眉文字，保留现有页眉。";
+                m_assistantBall->showCard(findCommand(direct->name)->title, preview, {
+                    {"执行", [this, key, command = *direct] {
+                        if (key != documentKey() || !m_documentOpened) {
+                            m_assistantBall->showCard("排版提示", "文档已切换，请重新确认。", {}, false);
+                            return;
+                        }
+                        runAssistantCommand(command);
+                    }},
+                    {"不要", [this] { m_assistantBall->showCard("已取消", "文档未改动。", {}); }}
+                }, true);
+            }
+            updateAssistantWorking();
+            return;
+        }
+        if (text.contains("分栏") && text.contains("页边距") && !text.contains(QRegularExpression("[0-9一二两三双]"))) {
+            m_assistantBall->showCard("页面设置", "请指定栏数和页边距（厘米）。", {});
+            updateAssistantWorking();
+            return;
+        }
+    }
     // The document is read first: what the program can do itself (formats, the default
     // style) needs no model at all, so it works before any model is downloaded.
     {
@@ -2325,6 +2356,13 @@ void MainWindow::askLocalAi(const QString& text)
             }
             readForAssistant(QStringLiteral("selection.getText"), [this, text, documentText, document](const CommandOutcome& read) {
                 const QString selection = read.ok ? read.value.value(QStringLiteral("text")).toString() : QString();
+                if (wordLayoutRequest(text) && classifyRequest(text, false) == RequestKind::DocumentLayout) {
+                    whenLocalAiReady([this, text, documentText, selection] {
+                        if (!m_localAi->ask(text, assistantContext(documentText, selection))) showLocalAiCard();
+                        updateAssistantWorking();
+                    });
+                    return;
+                }
                 // A request about a table is planned on the table itself (it needs the
                 // document's structure: is the cursor in a table, how many are there).
                 readForAssistant(QStringLiteral("document.outline"), [this, text, documentText, selection, document, hasSelectionRead = read.ok](const CommandOutcome& outline) {
@@ -3734,7 +3772,8 @@ void MainWindow::handleProposedCommand(const AssistantCommand& proposed)
             command = m_styleTargets.takeFirst().command;
         } else if (command.name != "document.outline" && command.name != "table.read"
                    && command.name != "format.paragraphs" && command.name != "format.text"
-                   && command.name != "format.cells"
+                   && command.name != "format.cells" && command.name != "table.style"
+                   && command.name != "page.setup" && command.name != "document.headerFooter"
                    && !(command.name == "format.selection" && !documentFormatTarget(m_localAi->lastRequest())
                         && !wholeDocumentStyleRequest(m_localAi->lastRequest()))) {
             m_localAi->commandFinished(command, {false, "style_only", QStringLiteral("请按大纲使用段落、文字或表格格式命令。"), {}});

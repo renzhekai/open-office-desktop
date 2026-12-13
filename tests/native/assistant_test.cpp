@@ -35,6 +35,94 @@ class AssistantTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void wordLayoutCommands()
+    {
+        const QList<QPair<AssistantCommand, QString>> cases{
+            {{"page.setup", {{"paperSize", "B5"}, {"orientation", "landscape"}, {"marginTopCm", 0.5},
+                             {"marginBottomCm", 10}, {"marginLeftCm", 2}, {"marginRightCm", 2}, {"columns", 3},
+                             {"columnSpacingCm", 0.2}, {"watermark", "none"}}}, "清除水印"},
+            {{"document.headerFooter", {{"headerText", "年度报告"}, {"footerText", "报告"}, {"pageNumbers", true},
+                                         {"differentFirstPage", false}, {"alignment", "center"}}}, "添加自动页码"},
+            {{"document.insertBreak", {{"kind", "section"}, {"position", "afterParagraph"}, {"paragraph", 1}}}, "第 1 段后插入分节符"},
+            {{"document.insertToc", {}}, "文档开头插入 3 级自动目录"},
+            {{"document.insertToc", {{"levels", 6}, {"position", "cursor"}, {"title", "目录"}}}, "光标处插入 6 级"},
+            {{"document.insertRule", {}}, "1 磅，#CBD5E1"},
+            {{"document.insertRule", {{"color", "#010203"}, {"widthPt", 0.5}, {"position", "end"}}}, "文末插入水平分割线"},
+            {{"format.paragraphs", {{"paragraphs", "1-2"}, {"shading", "#AABBCC"}, {"borderTop", true}, {"borderBottom", false},
+                                    {"borderLeft", false}, {"borderRight", true}, {"borderWidthPt", 0.75}, {"borderColor", "#001122"},
+                                    {"leftIndentChars", 1}, {"rightIndentChars", 20}, {"hangingIndentChars", 2},
+                                    {"letterSpacingPt", -2}, {"listType", "numbered"}, {"lineHeight", 1.5}}}, "悬挂缩进 2 字符"},
+            {{"format.paragraphs", {{"paragraphs", "all"}, {"borderBottom", false}}}, "去掉下边框"},
+            {{"format.paragraphs", {{"paragraphs", "2"}, {"listType", "none"}}}, "取消列表"},
+            {{"table.style", {{"preset", "threeLine"}, {"columnWidths", "20,30,50"}}}, "第 1 张表格：学术三线表"},
+            {{"table.style", {{"preset", "zebra"}, {"table", 2}, {"headerFill", "none"}, {"stripeFill", "#C0C0C0"},
+                              {"columnWidths", QJsonArray{"20","30","50"}}}}, "20%、30%、50%"}
+        };
+        for (const auto& [cmd, preview] : cases) {
+            const auto* spec = externalCommand(cmd.name);
+            QVERIFY(spec && spec->target == CommandTarget::Editor && spec->changesDocument && spec->needsDocument);
+            QVERIFY(commandFitsDocument(*spec, "text"));
+            QVERIFY(!commandFitsDocument(*spec, "spreadsheet") && !commandFitsDocument(*spec, "presentation"));
+            const auto check = validateCommand({cmd.name, cmd.arguments, CommandSource::External});
+            QVERIFY2(check.ok, qPrintable(check.message));
+            QVERIFY2(describeCommand(cmd).contains(preview), qPrintable(describeCommand(cmd)));
+            auto bad = cmd;
+            bad.arguments["unknown"] = true;
+            QVERIFY(!validateCommand(bad).ok);
+        }
+        const QList<AssistantCommand> invalid{
+            {"page.setup", {}}, {"page.setup", {{"paperSize", "A5"}}}, {"page.setup", {{"orientation", "vertical"}}},
+            {"page.setup", {{"columns", 4}}}, {"page.setup", {{"marginLeftCm", 0.49}}}, {"page.setup", {{"columnSpacingCm", 5.1}}},
+            {"document.headerFooter", {{"pageNumbers", 1}}}, {"document.headerFooter", {{"alignment", "justify"}}},
+            {"document.insertBreak", {}}, {"document.insertBreak", {{"kind", "page"}, {"position", "afterParagraph"}}},
+            {"document.insertToc", {{"levels", 7}}}, {"document.insertToc", {{"position", "end"}}},
+            {"document.insertRule", {{"widthPt", 0.49}}}, {"document.insertRule", {{"color", "none"}}},
+            {"document.insertRule", {{"position", "afterParagraph"}, {"paragraph", 0}}},
+            {"format.paragraphs", {{"paragraphs", "1"}, {"borderTop", "thin"}}},
+            {"format.paragraphs", {{"paragraphs", "1"}, {"letterSpacingPt", -2.1}}},
+            {"format.paragraphs", {{"paragraphs", "1"}, {"listType", "decimal"}}},
+            {"format.paragraphs", {{"paragraphs", "1"}, {"hangingIndentChars", 21}}},
+            {"table.style", {{"table", 0}, {"preset", "grid"}}}, {"table.style", {{"preset", "unknown"}}},
+            {"table.style", {{"columnWidths", "20,30,49"}}}, {"table.style", {{"columnWidths", "0,100"}}},
+            {"table.style", {{"columnWidths", QJsonArray{"40","60",""}}}}, {"table.style", {{"columnWidths", "100,NaN"}}}
+        };
+        for (const auto& cmd : invalid) QVERIFY2(!validateCommand(cmd).ok, qPrintable(cmd.name));
+    }
+
+    void directWordLayout()
+    {
+        for (const auto& word : {"分成两栏", "双栏", "三栏", "横向 A4", "页边距 2 厘米", "加机密水印", "去掉水印",
+                                  "加上页眉‘年度报告’和自动页码", "插入目录", "插入分节符", "插入分页符", "插入分栏符",
+                                  "插入分割线", "把表格做成斑马纹", "把第一张表格改成学术三线表", "第一段加项目符号",
+                                  "全文设为编号列表", "第一段去掉底纹", "全文加段落边框"}) {
+            QVERIFY2(!unsupportedDocumentLayout(word), word);
+            auto cmd = directWordLayoutCommand(word);
+            QVERIFY2(cmd && validateCommand(*cmd).ok, word);
+        }
+        QVERIFY(!directWordLayoutCommand("怎么插入目录？"));
+        QVERIFY(!directWordLayoutCommand("不要分成两栏"));
+        QVERIFY(!directWordLayoutCommand("写一篇关于水印的文章"));
+        QVERIFY(layoutGuidance("在双栏页面插入尾注").contains("引用 → 脚注 → 插入尾注"));
+        QVERIFY(!layoutGuidance("在双栏页面插入尾注").contains("布局"));
+    }
+
+    void freezeCommandSchema()
+    {
+        const auto* spec = findCommand(QStringLiteral("sheet.freeze"));
+        QVERIFY(spec);
+        QVERIFY(commandFitsDocument(*spec, QStringLiteral("spreadsheet")));
+        QVERIFY(!commandFitsDocument(*spec, QStringLiteral("text")));
+        const AssistantCommand valid{QStringLiteral("sheet.freeze"), {{"rows", 1}, {"columns", 2}}};
+        QVERIFY(validateCommand(valid).ok);
+        QVERIFY(describeCommand(valid).contains(QStringLiteral("前 1 行")));
+        QVERIFY(!validateCommand({QStringLiteral("sheet.freeze"), {{"rows", -1}}}).ok);
+        QVERIFY(!validateCommand({QStringLiteral("sheet.freeze"), {{"columns", 16384}}}).ok);
+        QVERIFY(validateCommand({QStringLiteral("sheet.freeze"), {{"unfreeze", true}}}).ok);
+        const AssistantCommand stringCounts{QStringLiteral("sheet.freeze"), {{"rows", "2"}, {"columns", "3"}}};
+        QVERIFY(validateCommand(stringCounts).ok);
+        QVERIFY(describeCommand(stringCounts).contains(QStringLiteral("前 2 行、前 3 列")));
+        QCOMPARE(describeCommand({QStringLiteral("sheet.freeze"), {}}), QStringLiteral("取消冻结窗格。"));
+    }
     void sessionMemoryAndTaskContext()
     {
         LocalAssistant ai;
@@ -286,7 +374,7 @@ private slots:
         QCOMPARE(combined.size(), 1);
         QCOMPARE(combined.first().command.arguments.value("lineHeight").toDouble(), 1.5);
         QCOMPARE(combined.first().command.arguments.value("firstLineIndentChars").toInt(), 2);
-        QVERIFY(layoutGuidance(QStringLiteral("分成两栏")).contains(QStringLiteral("布局 → 列 → 二")));
+        QVERIFY(layoutGuidance("分成两栏").isEmpty());
         for (auto word : QStringLiteral("分栏 双栏 多栏 页眉 页脚 目录 水印 脚注 尾注 批注").split(' ')) {
             QCOMPARE(classifyRequest(word, false), RequestKind::DocumentLayout);
             QCOMPARE(classifyRequest(word, true), RequestKind::DocumentLayout);
@@ -883,6 +971,8 @@ private slots:
                 list << value.toObject().value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
             return list;
         };
+        for (auto name : {"page_setup", "document_headerFooter", "document_insertToc", "document_insertRule",
+                          "document_insertBreak", "format_paragraphs", "table_style"}) QVERIFY2(names().contains(name), name);
         QVERIFY(names().contains(QStringLiteral("text_insert")) && !names().contains(QStringLiteral("cells_set")));
         assistant.setDocumentKind(QStringLiteral("spreadsheet"));
         QVERIFY(names().contains(QStringLiteral("cells_set")) && names().contains(QStringLiteral("sheet_read"))

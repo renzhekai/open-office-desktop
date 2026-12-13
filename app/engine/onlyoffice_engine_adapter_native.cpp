@@ -290,13 +290,15 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("document.replaceText"), QStringLiteral("edit.undo"),
                                    QStringLiteral("edit.redo"), QStringLiteral("document.outline"),
                                    QStringLiteral("table.read"), QStringLiteral("table.setCell"),
+                                   "page.setup", "document.headerFooter", "document.insertBreak",
+                                   "document.insertToc", "document.insertRule", "table.style",
                                    QStringLiteral("format.cells"), QStringLiteral("format.paragraphs"),
                                    QStringLiteral("format.text"), QStringLiteral("selection.select"),
                                    QStringLiteral("format.read"), QStringLiteral("format.selection"),
                                    QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"),
+                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.freeze"),
                                    QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     return names;
 }
@@ -305,10 +307,12 @@ const QStringList& editorCommandNames()
 bool commandFitsKind(const QString& name, DocumentKind kind)
 {
     if (name == QStringLiteral("edit.undo") || name == QStringLiteral("edit.redo")) return true;
+    if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
+        || name == "table.style" || name == "format.paragraphs") return kind == DocumentKind::Text;
     static const QStringList sheet{QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
-                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit")};
+                                   QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.freeze")};
     static const QStringList slides{QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
     if (kind == DocumentKind::Spreadsheet) return sheet.contains(name);
     if (kind == DocumentKind::Presentation) return slides.contains(name);
@@ -326,7 +330,7 @@ struct EngineArgument {
     char kind = 's'; // s text, i integer (minimum..maximum), b true/false, c color #RRGGBB, n color or "none",
                      // a cell address (A1 or A1:C3), g rows of texts (maximum rows), l lines (maximum lines),
                      // k a column (C, or a cell of it), A up to 4 addresses split by commas, w a worksheet name
-    int minimum = 0;
+    double minimum = 0;
     int maximum = 0;
 };
 
@@ -347,6 +351,7 @@ bool engineValueValid(const EngineArgument& argument, const QJsonValue& value)
 {
     static const QRegularExpression hex(QStringLiteral("^#?[0-9A-Fa-f]{6}$"));
     switch (argument.kind) {
+    case 'p': return value.isString() || value.isArray(); // 百分比、总和及列数由共享命令校验器复核
     case 'd': return value.isDouble() && value.toDouble() >= argument.minimum && value.toDouble() <= argument.maximum;
     case 'i': {
         bool ok = value.isDouble();
@@ -419,7 +424,31 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
         {QStringLiteral("format.cells"), {table(true), {"rows", false, 40, {}}, {"columns", false, 40, {}}, flag("bold"),
                                           flag("italic"), fontSize(), {"color", false, 0, {}, 'c'}, {"fill", false, 0, {}, 'n'},
                                           align()}},
+        {"page.setup", {{"paperSize", false, 0, {"A4", "A3", "B5", "Letter"}},
+                        {"orientation", false, 0, {"portrait", "landscape"}},
+                        {"marginTopCm", false, 0, {}, 'd', 0.5, 10}, {"marginBottomCm", false, 0, {}, 'd', 0.5, 10},
+                        {"marginLeftCm", false, 0, {}, 'd', 0.5, 10}, {"marginRightCm", false, 0, {}, 'd', 0.5, 10},
+                        {"columns", false, 0, {}, 'i', 1, 3}, {"columnSpacingCm", false, 0, {}, 'd', 0.2, 5},
+                        {"watermark", false, 256, {}}}},
+        {"document.headerFooter", {{"headerText", false, 2000, {}}, {"footerText", false, 2000, {}},
+                                   flag("pageNumbers"), flag("differentFirstPage"), {"alignment", false, 0, {"left", "center", "right"}}}},
+        {"document.insertBreak", {{"kind", true, 0, {"page", "section", "column"}},
+                                  {"position", false, 0, {"cursor", "end", "afterParagraph"}},
+                                  {"paragraph", false, 0, {}, 'i', 1, 2147483647}}},
+        {"document.insertToc", {{"position", false, 0, {"start", "cursor"}}, {"title", false, 256, {}},
+                                {"levels", false, 0, {}, 'i', 1, 6}}},
+        {"document.insertRule", {{"color", false, 0, {}, 'c'}, {"widthPt", false, 0, {}, 'd', 0.5, 6},
+                                 {"position", false, 0, {"cursor", "end", "afterParagraph"}},
+                                 {"paragraph", false, 0, {}, 'i', 1, 2147483647}}},
+        {"table.style", {{"table", false, 0, {}, 'i', 1, 2147483647}, {"preset", false, 0, {"threeLine", "zebra", "grid", "minimal"}},
+                         {"headerFill", false, 0, {}, 'n'}, {"stripeFill", false, 0, {}, 'n'}, {"borderColor", false, 0, {}, 'c'},
+                         {"columnWidths", false, 20, {}, 'p', 0, 100}}},
         {QStringLiteral("format.paragraphs"), {{"paragraphs", true, 40, {}}, flag("bold"), flag("italic"), fontSize(), {"font", false, 80, {}}, {"firstLineIndentChars", false, 0, {}, 'd', 0, 20}, {"lineHeight", false, 0, {}, 'd', 1, 10}, {"spaceBefore", false, 0, {}, 'd', 0, 720}, {"spaceAfter", false, 0, {}, 'd', 0, 720},
+                                               {"shading", false, 0, {}, 'n'}, flag("borderTop"), flag("borderBottom"), flag("borderLeft"), flag("borderRight"),
+                                               {"borderColor", false, 0, {}, 'c'}, {"borderWidthPt", false, 0, {}, 'd', 0.5, 6},
+                                               {"leftIndentChars", false, 0, {}, 'd', 0, 20}, {"rightIndentChars", false, 0, {}, 'd', 0, 20},
+                                               {"hangingIndentChars", false, 0, {}, 'd', 0, 20}, {"letterSpacingPt", false, 0, {}, 'd', -2, 10},
+                                               {"listType", false, 0, {"none", "bullet", "numbered"}},
                                                {"color", false, 0, {}, 'c'}, align(),
                                                {"style", false, 0, {QStringLiteral("heading1"), QStringLiteral("heading2"),
                                                                     QStringLiteral("heading3"), QStringLiteral("normal")}}}},
@@ -450,6 +479,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                           edge("borderRight"), edge("borderInsideH"), edge("borderInsideV"), sheet()}},
         {QStringLiteral("cells.fit"), {{"range", false, 20, {}, 'a'}, sheet()}},
         {QStringLiteral("sheet.printFit"), {{"pagesWide", false, 0, {}, 'i', 0, 10}, sheet()}},
+        {QStringLiteral("sheet.freeze"), {{"rows", false, 0, {}, 'i', 0, 1048575}, {"columns", false, 0, {}, 'i', 0, 16383}, sheet(), flag("unfreeze")}},
         {QStringLiteral("cells.sort"), {{"by", true, 40, {}, 'k'}, {"order", false, 0, {QStringLiteral("asc"), QStringLiteral("desc")}},
                                         {"range", false, 20, {}, 'a'}, flag("header"), sheet()}},
         {QStringLiteral("cells.filter"), {{"column", true, 40, {}, 'k'}, {"values", false, 100, {}, 'l', 0, 20},
@@ -478,6 +508,9 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
 // Formatting commands must say what to change; selection.select needs exactly one target.
 bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 {
+    // 复用命令层的跨字段约束，例如 afterParagraph、列宽总和及互斥缩进。
+    if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
+        || name == "table.style" || name == "format.paragraphs") return validateCommand({name, arguments}).ok;
     static const QStringList formats{QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("underline"),
                                      QStringLiteral("fontSize"), QStringLiteral("color"), QStringLiteral("fill"),
                                      QStringLiteral("font"), QStringLiteral("firstLineIndentChars"), QStringLiteral("lineHeight"), QStringLiteral("spaceBefore"), QStringLiteral("spaceAfter"),
@@ -651,12 +684,205 @@ edit(function(){for(var i=0;i<targets.length;i++){var cell=targets[i],content=ce
   return{table:t,cells:targets.length};},'formatted');
 )JS";
 
+const char* const kPageSetupScript = R"JS(
+var a=args,doc=B.GetDocument(),sections=doc.GetAllSections&&doc.GetAllSections();
+if(!sections||!sections.length)sections=[doc.GetFinalSection()];
+var paper={A4:[11906,16838],A3:[16838,23811],B5:[10319,14570],Letter:[12240,15840]};
+var sides=['Left','Top','Right','Bottom'],cm=function(n){return Math.round(n*567);};
+var margins=sides.some(function(s){return has(a['margin'+s+'Cm']);});
+edit(function(){
+  for(var i=0;i<sections.length;i++){
+    var sec=sections[i],raw=sec.Section||{};
+    if(a.paperSize||a.orientation){
+      var page=raw.PageSize||{},w=sec.GetPageWidth?sec.GetPageWidth():Math.round(page.W*1440/25.4);
+      var h=sec.GetPageHeight?sec.GetPageHeight():Math.round(page.H*1440/25.4);
+      var dims=paper[a.paperSize]||(w&&h?[Math.min(w,h),Math.max(w,h)]:paper.A4);
+      var portrait=a.orientation?a.orientation==='portrait':!(w>h);
+      sec.SetPageSize(dims[portrait?0:1],dims[portrait?1:0],portrait);
+    }
+    if(margins){
+      var old=sec.GetPageMargins&&sec.GetPageMargins();
+      var values=sides.map(function(side,index){
+        var v=a['margin'+side+'Cm'],getter='GetPageMargin'+side;
+        if(has(v))return cm(v);
+        if(sec[getter])return sec[getter]();
+        if(old){
+          if(has(old[side]))return old[side];
+          if(has(old[side.toLowerCase()]))return old[side.toLowerCase()];
+          if(has(old[index]))return old[index];
+        }
+        return raw.PageMargins&&has(raw.PageMargins[side])?Math.round(raw.PageMargins[side]*1440/25.4):1440;
+      });
+      sec.SetPageMargins(values[0],values[1],values[2],values[3]);
+    }
+    if(has(a.columns)||has(a.columnSpacingCm)){
+      var count=+a.columns||(sec.GetColumnsCount&&sec.GetColumnsCount())||(raw.Columns&&raw.Columns.Num)||1;
+      sec.SetEqualColumns(count,has(a.columnSpacingCm)?cm(a.columnSpacingCm):720);
+    }
+  }
+  if(a.watermark==='none')doc.RemoveWatermark();else if(a.watermark)doc.InsertWatermark(a.watermark,true);
+  return {sections:sections.length};
+},'page_setup');
+)JS";
+
+const char* const kHeaderFooterScript = R"JS(
+var a=args,doc=B.GetDocument(),sec=doc.GetFinalSection();
+edit(function(){
+  if(has(a.differentFirstPage))sec.SetTitlePage(bool(a.differentFirstPage));
+  var update=function(content,text,number){
+    if(!content)return;
+    if(text!==undefined)content.RemoveAllElements();
+    var p=content.GetElement(0);
+    if(!p||p.GetClassType()!=='paragraph'){p=B.CreateParagraph();content.Push(p);}
+    if(a.alignment)p.SetJc(a.alignment);
+    if(text)p.AddText(text+(bool(number)?'  ':''));
+    if(has(number)){
+      // 仅切换页码时保留页脚的文字、段落及其他域。
+      for(var j=0;j<content.GetElementsCount();j++){
+        var para=content.GetElement(j);
+        if(para.GetClassType()!=='paragraph')continue;
+        for(var n=para.GetElementsCount()-1;n>=0;n--){
+          var item=para.GetElement(n),type=item&&item.GetClassType();
+          if(type==='pageNumber'||type==='pageNum'||(type==='field'&&item.GetFieldCode&&/^\s*PAGE\b/i.test(item.GetFieldCode())))
+            para.RemoveElement(n);
+        }
+      }
+      if(bool(number))p.AddPageNumber();
+    }
+  };
+  var header=a.headerText!==undefined,footer=a.footerText!==undefined||has(a.pageNumbers);
+  if(header||(a.alignment&&!footer))update(sec.GetHeader('default',header),a.headerText);
+  if(footer||(a.alignment&&!header))update(sec.GetFooter('default',footer),a.footerText,a.pageNumbers);
+  return {};
+},'header_footer');
+)JS";
+
+// 段落编号与 document.outline 一致，只计算正文的顶层段落。
+const char* const kBreakOrRuleScript = R"JS(
+var a=args,doc=B.GetDocument(),target=null;
+if(a.position==='afterParagraph'){
+  target=kinds('paragraph')[+a.paragraph-1];
+  if(!target){reply(false,'no_paragraph',null);return;}
+}
+edit(function(){
+  if(a.position==='end'){logic.RemoveSelection();logic.MoveCursorToEndPos(false);}
+  if(target){target.Select();logic.MoveCursorRight(false,false);}
+  if(!a.kind){
+    var line=B.CreateParagraph(),c=rgb(a.color||'#CBD5E1');
+    line.GetParaPr().SetBottomBorder('single',Math.round((a.widthPt||1)*8),4,c[0],c[1],c[2]);
+    if(a.position==='end')doc.Push(line);
+    else if(target)doc.AddElement(target.GetPosInParent()+1,line);
+    else doc.InsertContent([line],true);
+    return {code:'rule_inserted'};
+  }
+  var cp=logic.GetCurrentParagraph(),p=target||(cp&&B.GetByInternalId(cp.GetId()));
+  if(!p)return {refused:'no_position'};
+  if(a.kind==='section')doc.CreateSection(p);
+  else if(!target&&a.position!=='end'){
+    var split=B.CreateParagraph();
+    if(a.kind==='column')split.AddColumnBreak();else split.AddPageBreak();
+    doc.InsertContent([split],false);
+  }else if(a.kind==='column')p.AddColumnBreak();else p.AddPageBreak();
+  return {kind:a.kind};
+},'break_inserted');
+)JS";
+
+const char* const kTocScript = R"JS(
+var doc=B.GetDocument(),levels=+args.levels||3;
+edit(function(){
+  logic.RemoveSelection();
+  if(args.position!=='cursor')logic.MoveCursorToStartPos(false);
+  if(args.title){
+    var title=B.CreateParagraph();
+    title.SetJc('center');title.AddText(args.title);title.SetBold(true);
+    doc.InsertContent([title],true);
+  }
+  doc.AddTableOfContents({ShowPageNums:true,RightAlgn:true,LeaderType:'dot',FormatAsLinks:true,
+    BuildFrom:{OutlineLvls:levels},TocStyle:'standard'});
+  return {levels:levels};
+},'toc_inserted');
+)JS";
+
+const char* const kTableStyleScript = R"JS(
+var a=args,t=+a.table||1,tables=B.GetDocument().GetAllTables(),tbl=tables[t-1];
+if(!tbl){reply(false,'no_table',{table:t,tables:tables.length});return;}
+var widths=a.columnWidths;
+if(typeof widths==='string')widths=widths.split(',');
+var rows=tbl.GetRowsCount(),cells=0;
+for(var r=0;r<rows;r++){
+  var count=tbl.GetRow(r).GetCellsCount();
+  if(widths&&widths.length!==count){reply(false,'width_mismatch',{row:r+1,columns:count});return;}
+  cells+=count;
+}
+edit(function(){
+  var preset=a.preset,three=preset==='threeLine',grid=preset==='grid'||(!preset&&a.borderColor);
+  var color=rgb(a.borderColor||'#334155'),tpr=tbl.GetTablePr();
+  if(preset||a.borderColor){
+    ['Top','Bottom','Left','Right','InsideH','InsideV'].forEach(function(side){
+      var on=grid||(three&&(side==='Top'||side==='Bottom'));
+      tpr['SetTableBorder'+side](on?'single':'none',on?(three?12:4):0,0,color[0],color[1],color[2]);
+    });
+  }
+  if(widths)tbl.SetWidth('percent',100);
+  var header=a.headerFill||(preset==='zebra'||grid?'#E2E8F0':'none');
+  var stripe=a.stripeFill||(preset==='zebra'?'#F1F5F9':'none');
+  for(var i=0;i<rows;i++){
+    var row=tbl.GetRow(i);
+    for(var j=0;j<row.GetCellsCount();j++){
+      var cell=row.GetCell(j);
+      if(widths)cell.SetWidth('percent',+widths[j]);
+      if(preset||(i===0?a.headerFill:a.stripeFill)){
+        var fill=i===0?header:(i%2===0?stripe:'none');
+        if(fill==='none')cell.SetShd('nil',0,0,0);
+        else{var c=rgb(fill);cell.SetShd('clear',c[0],c[1],c[2]);}
+      }
+      if(i===0&&preset){
+        var content=cell.GetContent(),underline=three||preset==='minimal'||grid;
+        cell.GetCellPr().SetCellBorderBottom(underline?'single':'none',underline?6:0,0,color[0],color[1],color[2]);
+        for(var k=0;k<content.GetElementsCount();k++){
+          var p=content.GetElement(k);
+          if(p.GetClassType()==='paragraph'){p.SetBold(true);p.SetJc('center');}
+        }
+      }
+    }
+  }
+  return {table:t,cells:cells};
+},'formatted');
+)JS";
+
 const char* const kFormatParagraphsScript = R"JS(
 var a=args,ps=kinds('paragraph'),idx=span(a.paragraphs,ps.length);
 if(!idx||!idx.length){reply(false,'bad_range',{what:'paragraphs',paragraphs:ps.length});return;}
 var style=null;if(has(a.style)){style=B.GetDocument().GetStyle({heading1:'Heading 1',heading2:'Heading 2',heading3:'Heading 3',normal:'Normal'}[a.style]);
   if(!style){reply(false,'no_style',{style:a.style});return;}}
-edit(function(){for(var i=0;i<idx.length;i++){var p=ps[idx[i]];if(style)p.SetStyle(style);if(has(a.align))p.SetJc(alignOf(a.align));textFormat(p.GetRange(),a);paraLayout(p,a);}
+edit(function(){
+  var lvl=null;
+  if(a.listType&&a.listType!=='none')lvl=B.GetDocument().CreateNumbering(a.listType).GetLevel(0);
+  var sides=['Top','Bottom','Left','Right'],allBorders=(has(a.borderColor)||has(a.borderWidthPt))&&
+    !sides.some(function(side){return has(a['border'+side]);});
+  var color=rgb(a.borderColor||'#000000'),size=Math.round((a.borderWidthPt||1)*8);
+  for(var i=0;i<idx.length;i++){
+    var p=ps[idx[i]];
+    if(style)p.SetStyle(style);
+    if(a.listType)p.SetNumbering(lvl);
+    if(has(a.align))p.SetJc(alignOf(a.align));
+    textFormat(p.GetRange(),a);paraLayout(p,a);
+    var pr=p.GetParaPr();
+    if(a.shading==='none')pr.SetShd('nil',0,0,0);
+    else if(a.shading){var sh=rgb(a.shading);pr.SetShd('clear',sh[0],sh[1],sh[2]);}
+    sides.forEach(function(side){
+      var enabled=a['border'+side],set='Set'+side+'Border';
+      if(allBorders||bool(enabled))pr[set]('single',size,4,color[0],color[1],color[2]);
+      else if(has(enabled))pr[set]('none',0,0,0,0,0);
+    });
+    if(has(a.leftIndentChars)||has(a.rightIndentChars)||has(a.hangingIndentChars)){
+      var unit=20*(a.fontSize||looks(p.GetRange()).size||11),hanging=Math.round(unit*(a.hangingIndentChars||0));
+      if(has(a.leftIndentChars)||has(a.hangingIndentChars))pr.SetIndLeft(Math.round(unit*(a.leftIndentChars||0))+hanging);
+      if(has(a.rightIndentChars))pr.SetIndRight(Math.round(unit*a.rightIndentChars));
+      if(has(a.hangingIndentChars))pr.SetIndFirstLine(-hanging);
+    }
+    if(has(a.letterSpacingPt))p.SetSpacing(Math.round(a.letterSpacingPt*20));
+  }
   return{paragraphs:idx.length};},'formatted');
 )JS";
 
@@ -1257,6 +1483,19 @@ target.Select();
         body = officeScript(kSheetHelpers, kCellsFitScript, arguments);
     } else if (name == QStringLiteral("sheet.printFit")) {
         body = officeScript(kSheetHelpers, kSheetPrintFitScript, arguments);
+    } else if (name == QStringLiteral("sheet.freeze")) {
+        body = officeScript(kSheetHelpers, R"JS(
+var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
+edit(function(){
+  if(has(args.sheet))sh.SetActive();
+  var rows=+args.rows||0,cols=+args.columns||0,panes=sh.GetFreezePanes();
+  if(bool(args.unfreeze)||(!rows&&!cols))panes.Unfreeze();
+  else if(!cols)panes.FreezeRows(rows);
+  else if(!rows)panes.FreezeColumns(cols);
+  else panes.FreezeAt(sh.GetRange(name(rows-1,cols-1)));
+  return {rows:rows,columns:cols};
+},'frozen');
+)JS", arguments);
     } else if (name == QStringLiteral("cells.sort")) {
         body = officeScript(kSheetHelpers, kCellsSortScript, arguments);
     } else if (name == QStringLiteral("cells.filter")) {
@@ -1291,6 +1530,16 @@ target.Select();
         body = structureScript(kSetCellScript, arguments);
     } else if (name == QStringLiteral("format.cells")) {
         body = structureScript(kFormatCellsScript, arguments);
+    } else if (name == "page.setup") {
+        body = structureScript(kPageSetupScript, arguments);
+    } else if (name == "document.headerFooter") {
+        body = structureScript(kHeaderFooterScript, arguments);
+    } else if (name == "document.insertBreak" || name == "document.insertRule") {
+        body = structureScript(kBreakOrRuleScript, arguments);
+    } else if (name == "document.insertToc") {
+        body = structureScript(kTocScript, arguments);
+    } else if (name == "table.style") {
+        body = structureScript(kTableStyleScript, arguments);
     } else if (name == QStringLiteral("format.paragraphs")) {
         body = structureScript(kFormatParagraphsScript, arguments);
     } else if (name == QStringLiteral("format.text")) {
@@ -1436,6 +1685,12 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
         return QStringLiteral("已修改第 %1 张表格第 %2 行第 %3 列，可以撤销。").arg(value.value(QStringLiteral("table")).toInt())
             .arg(value.value(QStringLiteral("row")).toInt()).arg(value.value(QStringLiteral("column")).toInt());
     if (code == QStringLiteral("unchanged")) return QStringLiteral("这一格本来就是这些文字，没有改动。");
+    if (code == "page_setup") return "已更新页面设置，可以撤销。";
+    if (code == "header_footer") return "已更新页眉页脚设置，可以撤销。";
+    if (code == "rule_inserted") return "已插入水平分割线，可以撤销。";
+    if (code == "break_inserted") return "已插入分隔符，可以撤销。";
+    if (code == "toc_inserted") return "已插入自动目录，可以撤销。";
+    if (code == "width_mismatch") return QString("第 %1 行有 %2 列，与指定的列宽数量不符。").arg(value["row"].toInt()).arg(value["columns"].toInt());
     if (code == QStringLiteral("formatted")) {
         if (value.contains(QStringLiteral("cells")))
             return QStringLiteral("已设置 %1 个单元格的格式，可以撤销。").arg(value.value(QStringLiteral("cells")).toInt());

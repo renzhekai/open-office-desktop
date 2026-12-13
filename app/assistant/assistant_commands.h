@@ -44,8 +44,8 @@ struct CommandArgument {
     int maxLength = 0; // String only; 0 = no limit
     QString description;
     QStringList choices; // Choice only: the allowed values
-    int minimum = 0;     // Integer only
-    int maximum = 0;     // Integer only
+    double minimum = 0;  // Number 和 Integer 共用，允许小数下限
+    int maximum = 0;     // 数值上限或数组长度上限
     bool allowNone = false; // Color only: "none" removes the color
 };
 

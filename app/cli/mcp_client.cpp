@@ -54,7 +54,7 @@ QJsonObject example(const CommandSpec& s)
         QJsonValue v("正文");
         if (!a.choices.isEmpty()) v=a.choices.first();
         if (a.type==ArgumentType::DocumentKind) v="text";
-        if (a.type==ArgumentType::Integer || a.type==ArgumentType::Number) v=qMax(1,a.minimum);
+        if (a.type==ArgumentType::Integer || a.type==ArgumentType::Number) v=qMax(1.0,a.minimum);
         if (a.type==ArgumentType::Address || a.type==ArgumentType::Areas) v="A1:B2";
         if (a.type==ArgumentType::Column) v="A";
         if (a.type==ArgumentType::Grid) v=QJsonArray{QJsonValue(QJsonArray{"标题"})};
@@ -62,6 +62,9 @@ QJsonObject example(const CommandSpec& s)
         if ((a.name=="paragraphs" || a.name=="columns" || a.name=="rows") && a.type==ArgumentType::String) v="1";
         values[a.name]=v;
     }
+    if (s.name=="page.setup") values["columns"]=2;
+    if (s.name=="document.headerFooter") values["pageNumbers"]=true;
+    if (s.name=="table.style") values["preset"]="threeLine";
     if (s.name=="selection.select") values["paragraph"]=1;
     if (s.name=="cells.filter") values["top"]=1;
     if (s.name=="format.paragraphs") { values["paragraphs"]="1"; values["lineHeight"]=1.5; }

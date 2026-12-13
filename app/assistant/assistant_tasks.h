@@ -71,6 +71,8 @@ QJsonObject explicitBodyFormat(const QString& text);
 bool needsDraftExpansion(const QString& markdown, const DraftLength& length, bool retried);
 QString layoutGuidance(const QString& text);
 bool wholeDocumentStyleRequest(const QString& text);
+bool wordLayoutRequest(const QString& text);
+std::optional<AssistantCommand> directWordLayoutCommand(const QString& text);
 bool unsupportedDocumentLayout(const QString& text);
 bool isQuestion(const QString& request);
 

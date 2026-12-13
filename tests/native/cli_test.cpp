@@ -59,6 +59,20 @@ private slots:
         auto result=invoke({"batch-convert",in,"--out",temp.filePath("输出"),"--to","pdf","--jobs","2"});
         QCOMPARE(result["succeeded"].toInt(),2);
     }
+    void wordTools()
+    {
+        QSet<QString> names;
+        for (const auto& tool : run({"tools"}, RUNTIME).toArray()) names.insert(tool.toObject()["name"].toString());
+        for (auto name : {"page.setup", "document.headerFooter", "document.insertBreak", "document.insertToc",
+                          "document.insertRule", "format.paragraphs", "table.style"}) QVERIFY2(names.contains(name), name);
+        const auto help = invoke({"tool-help", "page.setup"});
+        const auto props = help["inputSchema"].toObject()["properties"].toObject();
+        QCOMPARE(props["columns"].toObject()["maximum"].toInt(), 3);
+        QCOMPARE(props["marginTopCm"].toObject()["minimum"].toDouble(), 0.5);
+        QCOMPARE(props["columnSpacingCm"].toObject()["minimum"].toDouble(), 0.2);
+        QCOMPARE(help["example"].toObject()["columns"].toInt(), 2);
+        QCOMPARE(status({"call", "page.setup", "--arg", "columns=4"}), 2);
+    }
     void catalog()
     {
         const auto tools=run({"tools"},RUNTIME).toArray();

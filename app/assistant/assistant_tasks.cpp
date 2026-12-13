@@ -493,13 +493,13 @@ RequestKind classifyRequest(const QString& text, bool hasSelection)
     if (!hasSelection && brief.match(request).hasMatch() && requirements.match(request).hasMatch() && !existing.match(request).hasMatch())
         return RequestKind::Write;
     if (hasSelection && (customStyleRequest(request) || wholeDocumentStyleRequest(request))) return RequestKind::Chat;
-    if (hasSelection && (unsupportedDocumentLayout(request) || !explicitBodyFormat(request).isEmpty())) return RequestKind::DocumentLayout;
+    if (hasSelection && (unsupportedDocumentLayout(request) || wordLayoutRequest(request) || !explicitBodyFormat(request).isEmpty())) return RequestKind::DocumentLayout;
     if (hasSelection && documentFormatTarget(request) && namesAFormat(request)) return RequestKind::DocumentLayout;
     if (hasSelection && request.size() <= 60 && !elsewhere.match(request).hasMatch()) return RequestKind::ReworkSelection;
     static const QRegularExpression write(QStringLiteral(
         "^(请你?|麻烦你?|你)?(帮我|给我|替我)?(写|起草|草拟|拟|撰写|编写|生成|写作)"));
     if (write.match(request).hasMatch()) return RequestKind::Write;
-    if (unsupportedDocumentLayout(request)) return RequestKind::DocumentLayout;
+    if (unsupportedDocumentLayout(request) || wordLayoutRequest(request)) return RequestKind::DocumentLayout;
     return RequestKind::Chat;
 }
 
@@ -2729,26 +2729,131 @@ bool needsDraftExpansion(const QString& markdown, const DraftLength& length, boo
     return !retried && length.minimum > 0 && countDraftBodyChars(markdown) < length.minimum;
 }
 
+bool wordLayoutRequest(const QString& text)
+{
+    static const auto supported = phrase(
+        R"(分栏|多栏|[单一两二双三123]\s*栏|页眉|页脚|页码|首页不同|目录|水印|页边距|纸张|页面方向|横向\s*(?:A[34]|B5|Letter)|纵向\s*(?:A[34]|B5|Letter)|分页符|分节符|分割线|三线表|斑马纹|字[符]?间距|底纹|段落边框|项目符号|编号列表|悬挂缩进|[左右]缩进)");
+    return supported.match(text).hasMatch();
+}
+
+// 只在目标和参数明确时直通。未识别的修饰语交给带工具的对话，避免丢掉部分要求。
+std::optional<AssistantCommand> directWordLayoutCommand(const QString& text)
+{
+    if (isQuestion(text) || text.contains(phrase("如何|怎么|不要|别改|示例|举例|解释"))) return {};
+    QString s = text.trimmed();
+    s.remove(phrase(R"(^(?:请你?|麻烦你?)?(?:帮我|给我|替我)?)")).remove(phrase("[。！!]+$"));
+    const auto command = [](const QString& name, const QJsonObject& args) {
+        return AssistantCommand{name, args, CommandSource::User};
+    };
+    auto match = phrase(R"(^(?:把|将|给)?(?:第\s*([一二三四五六七八九十0-9]+)\s*[张个]?)?(?:表格?|这张表格?)?(?:做成|改成|改为|设为|设置为|变成|套用|应用|加上)?(?:学术)?(三线表|斑马纹|网格表|极简表)(?:样式|风格)?$)").match(s);
+    if (match.hasMatch()) {
+        static const QHash<QString, QString> presets{{"三线表", "threeLine"}, {"斑马纹", "zebra"}, {"网格表", "grid"}, {"极简表", "minimal"}};
+        const int table = match.captured(1).isEmpty() ? 1 : ordinal(match.captured(1));
+        return command("table.style", {{"table", table}, {"preset", presets.value(match.captured(2))}});
+    }
+    match = phrase(R"(^(?:在)?(?:文档)?(开头|文首|光标处?)?(?:插入|添加|加上|生成)?(?:一个)?([一二两三四五六1-6])?级?(?:自动)?目录$)").match(s);
+    if (match.hasMatch()) {
+        QJsonObject a{{"position", match.captured(1).startsWith("光标") ? "cursor" : "start"}};
+        if (!match.captured(2).isEmpty()) a["levels"] = match.captured(2) == "两" ? 2 : ordinal(match.captured(2));
+        return command("document.insertToc", a);
+    }
+    match = phrase(R"(^(?:在)?(?:文档)?(?:(文末|末尾|最后|光标处?)|第\s*([一二三四五六七八九十0-9]+)\s*段(?:之)?后)?(?:插入|加上|添加|加)?(?:一[个条])?(分页符|分节符|分栏符|水平分割线|分割线)$)").match(s);
+    if (match.hasMatch()) {
+        QJsonObject a;
+        if (!match.captured(2).isEmpty()) {
+            a["position"] = "afterParagraph";
+            a["paragraph"] = ordinal(match.captured(2));
+        } else if (!match.captured(1).isEmpty() && !match.captured(1).startsWith("光标")) a["position"] = "end";
+        if (match.captured(3).endsWith("线")) return command("document.insertRule", a);
+        a["kind"] = match.captured(3) == "分页符" ? "page" : match.captured(3) == "分节符" ? "section" : "column";
+        return command("document.insertBreak", a);
+    }
+    match = phrase(R"(^(?:给文档)?(?:添加|加上|加|插入|设置)?[‘“'「]?([^‘’“”'「」。，、]{1,40}?)[’”'」]?水印$)").match(s);
+    if (match.hasMatch()) {
+        const auto mark = match.captured(1).trimmed();
+        if (mark == "去掉" || mark == "删除" || mark == "清除" || mark == "移除" || mark == "取消")
+            return command("page.setup", {{"watermark", "none"}});
+        if (!mark.contains(phrase("^(?:加上?|添加|插入|设置)$|页眉|页脚|页码|并|和|分栏|边距")))
+            return command("page.setup", {{"watermark", mark}});
+    }
+    if (s.contains(phrase("页眉|页脚|页码|首页不同"))) {
+        QJsonObject a;
+        auto rest = s;
+        const auto field = phrase(R"re((页眉|页脚)\s*(?:设为|为|是|[:：])?\s*[‘“'"「]([^’”'"」]+)[’”'"」])re");
+        for (auto it = field.globalMatch(s); it.hasNext();) {
+            const auto part = it.next();
+            a[part.captured(1) == "页眉" ? "headerText" : "footerText"] = part.captured(2);
+        }
+        rest.remove(field);
+        const auto toggle = phrase("(去掉|删除|清除|取消|移除)?(自动页码|页码|首页不同)");
+        for (auto it = toggle.globalMatch(rest); it.hasNext();) {
+            const auto part = it.next();
+            a[part.captured(2) == "首页不同" ? "differentFirstPage" : "pageNumbers"] = part.captured(1).isEmpty();
+        }
+        rest.remove(toggle);
+        if (rest.contains("居中")) a["alignment"] = "center";
+        else if (rest.contains("左对齐")) a["alignment"] = "left";
+        else if (rest.contains("右对齐")) a["alignment"] = "right";
+        rest.remove(phrase(R"(给文档|添加|加上?|插入|设置|并且|以及|和|并|居中|左对齐|右对齐|[，,、\s])"));
+        if (rest == "页眉" && a.contains("pageNumbers")) rest.clear(); // 未给页眉文字时只确认页码
+        if (rest.isEmpty() && !a.isEmpty()) return command("document.headerFooter", a);
+        return {};
+    }
+    match = phrase(R"(^(?:把|将|给)?(?:全文|所有段落|全部段落|第\s*([一二三四五六七八九十0-9]+)\s*段)(?:加上|添加|加|改成|设为|设置为?|改为|变成|去掉|取消|清除)?(?:段落)?(底纹|边框|项目符号|编号列表)\s*(?:设为|为|改成)?\s*(#[0-9a-f]{6})?$)").match(s);
+    if (match.hasMatch()) {
+        QJsonObject a{{"paragraphs", match.captured(1).isEmpty() ? QString("all") : QString::number(ordinal(match.captured(1)))}};
+        const auto item = match.captured(2), color = match.captured(3);
+        const bool clear = s.contains(phrase("去掉|取消|清除"));
+        if (item == "边框") {
+            for (auto side : {"borderTop", "borderBottom", "borderLeft", "borderRight"}) a[side] = !clear;
+            if (!color.isEmpty()) a["borderColor"] = color;
+        } else if (item == "底纹") {
+            if (!clear && color.isEmpty()) return {};
+            a["shading"] = clear ? "none" : color;
+        } else a["listType"] = clear ? "none" : item == "项目符号" ? "bullet" : "numbered";
+        return command("format.paragraphs", a);
+    }
+    s.remove(phrase(R"(\s+)"));
+    QJsonObject a;
+    const auto paper = phrase("A4|A3|B5|Letter");
+    const auto size = paper.match(s).captured();
+    if (!size.isEmpty()) a["paperSize"] = size.size() == 2 ? size.toUpper() : QString("Letter");
+    if (s.contains("横向")) a["orientation"] = "landscape";
+    else if (s.contains("纵向")) a["orientation"] = "portrait";
+    const auto columns = phrase("([单一两二双三123])栏(?!符)");
+    const auto count = columns.match(s).captured(1);
+    if (!count.isEmpty()) a["columns"] = QString("单一1").contains(count) ? 1 : QString("三3").contains(count) ? 3 : 2;
+    const auto margin = phrase(R"((?:页边距)?(上下左右|左右上下|上下|左右|上|下|左|右)?(?:页?边距)?(?:设为|为|统一为|都是|各)?([0-9]+(?:\.[0-9]+)?)(?:厘米|cm))");
+    if (s.contains("边距")) {
+        for (auto it = margin.globalMatch(s); it.hasNext();) {
+            const auto part = it.next();
+            const auto sides = part.captured(1).isEmpty() ? QString("上下左右") : part.captured(1);
+            const double value = part.captured(2).toDouble();
+            if (sides.contains("上")) a["marginTopCm"] = value;
+            if (sides.contains("下")) a["marginBottomCm"] = value;
+            if (sides.contains("左")) a["marginLeftCm"] = value;
+            if (sides.contains("右")) a["marginRightCm"] = value;
+        }
+        s.remove(margin);
+    }
+    s.remove(paper).remove(columns).remove(phrase(
+        "纸张大小|纸张方向|页面方向|纸张|页面|文档|全文|整篇|分成|分为|改成|改为|设成|设为|设置为?|调整为|横向|纵向|[的把将给和并，,、]"));
+    if (!a.isEmpty() && s.isEmpty()) return command("page.setup", a);
+    return {};
+}
+
 QString layoutGuidance(const QString& text)
 {
     static const QList<QPair<QRegularExpression, QString>> paths{
-        {phrase("分栏|[两二双2]栏|分成?\\s*[两二2]\\s*栏"), QStringLiteral("布局 → 列")},
-        {phrase("多栏|[三四五3-9]栏"), QStringLiteral("布局 → 列 → 自定义列")},
-        {phrase("页眉|页脚"), QStringLiteral("插入 → 页眉和页脚")},
-        {phrase("目录"), QStringLiteral("引用 → 目录")},
-        {phrase("水印"), QStringLiteral("布局 → 水印")},
+        {phrase("[四五六七八九4-9]栏"), QStringLiteral("布局 → 列 → 自定义列")},
         {phrase("脚注"), QStringLiteral("引用 → 脚注")},
         {phrase("尾注"), QStringLiteral("引用 → 脚注 → 插入尾注")},
-        {phrase("批注"), QStringLiteral("插入 → 批注")},
-        {phrase("页边距"), QStringLiteral("布局 → 页边距")},
-        {phrase("字符间距|字间距"), QStringLiteral("开始 → 字体高级设置 ↘ → 字体")},
-        {phrase("底纹|段落边框"), QStringLiteral("开始 → 段落设置 ↘ → 边框和填充")}
+        {phrase("批注"), QStringLiteral("插入 → 批注")}
     };
     QStringList menus;
     for (const auto& path : paths)
         if (path.first.match(text).hasMatch()) menus << path.second;
     if (menus.isEmpty()) return {};
-    if (phrase("[两二双2]\\s*栏").match(text).hasMatch()) menus[0] += QStringLiteral(" → 二");
     return QStringLiteral("目前还不支持自动设置这项排版，文档未改动。请在上方“%1”中设置。").arg(menus.join(QStringLiteral("”、“")));
 }
 

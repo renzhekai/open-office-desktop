@@ -201,6 +201,8 @@ public:
                                QStringLiteral("edit.redo"), QStringLiteral("document.outline"),
                                QStringLiteral("table.read"), QStringLiteral("table.setCell"),
                                QStringLiteral("format.cells"), QStringLiteral("format.paragraphs"),
+                               "page.setup", "document.headerFooter", "document.insertToc", "document.insertRule",
+                               "document.insertBreak", "table.style",
                                QStringLiteral("format.text"), QStringLiteral("selection.select"),
                                QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
@@ -1509,7 +1511,7 @@ private slots:
             QTest::qWait(520);
             QTRY_COMPARE(bar->value(), bar->maximum());
             bar->triggerAction(QAbstractSlider::SliderToMinimum);
-            ball.showCard(QStringLiteral("排版提示"), openoffice::layoutGuidance(QStringLiteral("分成两栏")), {});
+            ball.showCard(QStringLiteral("排版提示"), openoffice::layoutGuidance(QStringLiteral("插入脚注")), {});
             QTest::qWait(480);
             QCOMPARE(bar->value(), 0);
             auto marks = ball.findChildren<QWidget*>(QStringLiteral("assistantStatusMark"));
@@ -1703,6 +1705,57 @@ private slots:
         QCOMPARE(fake.chatRequests().size(), 4);
     }
 
+    void wordLayoutConfirmationAndEngineArguments()
+    {
+        ControlledEngine engine;
+        engine.answerReads = true;
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        openFixture(window, engine, "text-table.docx");
+        panel->expand();
+        struct Case { QString request, name, preview; QJsonObject args; };
+        const QJsonObject margins{{"orientation", "landscape"}, {"paperSize", "A4"}, {"marginTopCm", 2},
+                                  {"marginBottomCm", 2}, {"marginLeftCm", 2}, {"marginRightCm", 2}};
+        const QList<Case> cases{
+            {"把文档分成两栏", "page.setup", "2 栏", {{"columns", 2}}},
+            {"设成横向 A4，页边距上下左右 2 厘米", "page.setup", "右边距 2 厘米", margins},
+            {"横向 A4 页边距 2 厘米", "page.setup", "横向", margins},
+            {"加机密水印", "page.setup", "机密", {{"watermark", "机密"}}},
+            {"去掉水印", "page.setup", "清除水印", {{"watermark", "none"}}},
+            {"加上页眉‘年度报告’和自动页码", "document.headerFooter", "年度报告", {{"headerText", "年度报告"}, {"pageNumbers", true}}},
+            {"加页眉和页码", "document.headerFooter", "自动页码", {{"pageNumbers", true}}},
+            {"把第一张表格改成学术三线表", "table.style", "三线表", {{"table", 1}, {"preset", "threeLine"}}},
+            {"表格改成三线表", "table.style", "三线表", {{"table", 1}, {"preset", "threeLine"}}},
+            {"把第二张表格做成斑马纹", "table.style", "斑马纹", {{"table", 2}, {"preset", "zebra"}}},
+            {"在开头插入目录", "document.insertToc", "自动目录", {{"position", "start"}}},
+            {"插入分页符", "document.insertBreak", "分页符", {{"kind", "page"}}},
+            {"在第二段后插入分割线", "document.insertRule", "分割线", {{"position", "afterParagraph"}, {"paragraph", 2}}},
+            {"第一段加项目符号", "format.paragraphs", "项目符号", {{"paragraphs", "1"}, {"listType", "bullet"}}}
+        };
+        int calls = 0;
+        for (const auto& item : cases) {
+            panel->submitText(item.request);
+            QTRY_VERIFY2(panel->lastMessageText().contains(item.preview), qPrintable(item.request + panel->lastMessageText()));
+            QVERIFY(!panel->lastMessageText().contains("目前还不支持"));
+            QCOMPARE(engine.editorCommandCalls, calls);
+            QPushButton* execute = nullptr;
+            for (auto* button : panel->findChildren<QPushButton*>())
+                if (button->isEnabled() && button->text() == "执行") execute = button;
+            QVERIFY(execute);
+            execute->click();
+            ++calls;
+            QCOMPARE(engine.editorCommandCalls, calls);
+            QCOMPARE(engine.lastCommandName, item.name);
+            QCOMPARE(engine.lastCommandArguments, item.args);
+            engine.completeCommand(engine.lastCommandId, true, "已完成");
+            QTRY_VERIFY(!panel->working());
+        }
+        panel->submitText("插入脚注");
+        QTRY_VERIFY(panel->lastMessageText().contains("引用 → 脚注"));
+        QCOMPARE(engine.editorCommandCalls, calls);
+        QCOMPARE(engine.readCalls, 0);
+    }
+
     void localLayoutAndStyleCardsWithoutModel()
     {
         ControlledEngine engine;
@@ -1713,7 +1766,7 @@ private slots:
         openFixture(window, engine, "text-table.docx");
         panel->expand();
         panel->submitText(QStringLiteral("分成两栏"));
-        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("布局 → 列 → 二")));
+        QTRY_VERIFY(panel->lastMessageText().contains("分为 2 栏"));
         panel->submitText(QStringLiteral("优化样式"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("保留正文字体")));
         QVERIFY(window.localAssistant()->state() != openoffice::LocalAiState::Thinking);
@@ -2721,7 +2774,7 @@ private slots:
         QTRY_VERIFY(panel->correctionCount() == 1);
         QTRY_VERIFY(!panel->working());
         panel->submitText(QStringLiteral("分栏并调整页边距"));
-        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("目前还不支持")));
+        QTRY_VERIFY(panel->lastMessageText().contains("请指定栏数和页边距"));
         QCOMPARE(fake.chatRequests().size(), 0);
         QCOMPARE(engine.editorCommandCalls, 0);
     }
