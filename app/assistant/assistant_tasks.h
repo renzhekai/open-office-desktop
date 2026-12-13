@@ -60,6 +60,9 @@ struct DraftLength { int minimum = 0; QString label; int maximum = 0; };
 DraftLength draftLength(const QString& request);
 int countDraftBodyChars(const QString& markdown);
 QJsonObject explicitBodyFormat(const QString& text);
+bool needsDraftExpansion(const QString& markdown, const DraftLength& length, bool retried);
+QString layoutGuidance(const QString& text);
+bool wholeDocumentStyleRequest(const QString& text);
 bool unsupportedDocumentLayout(const QString& text);
 bool isQuestion(const QString& request);
 
@@ -166,6 +169,7 @@ struct TaskInput {
     QString documentName; // for context only
     bool insist = false;  // a second try: the first result was the original again
     QStringList options;  // Choice: the ids the answer must be one of
+    int paragraph = 0; // 指定改写的顶层段落，0 表示当前选区
 };
 
 // Characters of document text a task sends to the model at most.
@@ -210,6 +214,8 @@ struct OutlineParagraph {
     double size = 0; // points; 0: mixed or not known
     QString color;  // "#RRGGBB"; empty: automatic or mixed
 };
+// 0 表示未指定段落，-1 表示找不到唯一的目标。
+int rewriteParagraph(const QString& request, const QList<OutlineParagraph>& paragraphs);
 QList<OutlineParagraph> outlineParagraphs(const QJsonArray& blocks);
 // Formats the program reads from a request about a document's paragraphs or words, clause
 // by clause, with no model: where (标题、第 N 段、最后 N 段、“X”开头的段落、含有“X”的段落、
@@ -235,6 +241,8 @@ bool asksForTextChanges(const QString& request);
 // a document gets its title centred, bold and larger, its numbered subheadings (一、 （一）
 // 1.) bold, and a closing department name or date right-aligned.
 QList<PlannedEdit> defaultTableStyle(const TableGrid& grid, int table);
+struct DocumentStyle;
+QList<PlannedEdit> documentStylePlan(const QList<OutlineParagraph>& paragraphs, const DocumentStyle& style);
 QList<PlannedEdit> defaultDocumentStyle(const QList<OutlineParagraph>& paragraphs);
 
 // After inserting text with tables: each table meant (as markdownTables made it regular)
@@ -267,7 +275,6 @@ QString sheetContext(const QJsonObject& read);
 // row. Otherwise the start as given.
 QString alignedFormulaStart(const QString& start, const QJsonArray& rows);
 QString slidesContext(const QJsonObject& read);
-struct DocumentStyle;
 // "美化表格" on a spreadsheet, by the program (sheet.read of the whole sheet), in this order: a
 // lone title above the table (only its first cell filled, names in the next row) bold 14pt on
 // the left with no fill or lines; thin borders in the style's line colour and 10pt text over

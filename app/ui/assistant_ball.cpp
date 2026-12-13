@@ -381,6 +381,17 @@ public:
     }
 
 protected:
+    // 行布局的可用宽度可能大于气泡。按气泡实际宽度计算换行后的高度。
+    bool event(QEvent* event) override
+    {
+        const bool handled = QFrame::event(event);
+        if ((event->type() == QEvent::LayoutRequest || event->type() == QEvent::Resize) && layout() && width() > 0) {
+            const int needed = layout()->totalHeightForWidth(width());
+            if (needed >= 0 && minimumHeight() != needed) setMinimumHeight(needed);
+        }
+        return handled;
+    }
+
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
@@ -435,16 +446,72 @@ void fitWidth(QLabel* label, int limit)
     int widest = 0;
     for (const QString& line : label->text().split(QLatin1Char('\n')))
         widest = qMax(widest, metrics.horizontalAdvance(line));
-    label->setMinimumWidth(qMin(widest + 6, limit));
+    label->setMinimumWidth(qMin(widest + 6, qMin(235, limit)));
 }
+
+// 每个操作保留其完整的文字与内边距，按气泡实际宽度重排。
+class CardButtons final : public QWidget {
+public:
+    explicit CardButtons(QWidget* parent) : QWidget(parent)
+    {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setObjectName(QStringLiteral("assistantActions"));
+    }
+
+    void add(QPushButton* button)
+    {
+        button->setParent(this);
+        m_buttons.append(button);
+        arrange();
+    }
+
+    QSize sizeHint() const override { return {kTextWidth, minimumHeight()}; }
+
+protected:
+    void resizeEvent(QResizeEvent*) override { arrange(); }
+    void changeEvent(QEvent* event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) arrange();
+    }
+
+private:
+    void arrange()
+    {
+        int x = 0, y = 0, row = 0;
+        for (auto* button : m_buttons) {
+            button->ensurePolished();
+            const auto size = button->sizeHint().expandedTo(QSize(button->fontMetrics().horizontalAdvance(button->text()) + 32, 30));
+            if (x && x + size.width() > width()) {
+                y += row + 7;
+                x = row = 0;
+            }
+            button->setGeometry(QRect(QPoint(x, y), size));
+            x += size.width() + 7;
+            row = qMax(row, size.height());
+        }
+        setFixedHeight(y + row);
+    }
+
+    QList<QPushButton*> m_buttons;
+};
 
 class StatusMark final : public QWidget {
 public:
-    StatusMark(bool ok, const Colors& colors, QWidget* parent)
-        : QWidget(parent), m_ok(ok), m_color(ok ? colors.ok : colors.warn)
+    StatusMark(bool ok, bool completed, const Colors& colors, QWidget* parent)
+        : QWidget(parent), m_ok(ok && completed), m_info(ok && !completed), m_color(!ok ? colors.danger : completed ? colors.ok : colors.accentA)
     {
         setFixedSize(16, 16);
-        setAccessibleName(ok ? QStringLiteral("成功") : QStringLiteral("未完成"));
+        setObjectName(QStringLiteral("assistantStatusMark"));
+        setAccessibleName(!ok ? QStringLiteral("失败") : completed ? QStringLiteral("成功") : QStringLiteral("提示"));
+    }
+
+    void fail(const Colors& colors)
+    {
+        m_ok = m_info = false;
+        m_color = colors.danger;
+        setAccessibleName(QStringLiteral("失败"));
+        update();
     }
 
 protected:
@@ -458,6 +525,9 @@ protected:
         painter.setPen(QPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         if (m_ok) {
             painter.drawPolyline(QPolygonF{{4.6, 8.2}, {7.0, 10.6}, {11.4, 5.6}});
+        } else if (m_info) {
+            painter.drawPoint(QPointF(8, 4.5));
+            painter.drawLine(QPointF(8, 7.4), QPointF(8, 11.4));
         } else {
             painter.drawLine(QPointF(8, 4.4), QPointF(8, 8.8));
             painter.drawPoint(QPointF(8, 11.4));
@@ -465,7 +535,7 @@ protected:
     }
 
 private:
-    bool m_ok;
+    bool m_ok, m_info;
     QColor m_color;
 };
 
@@ -586,6 +656,19 @@ AssistantBall::AssistantBall(QWidget* anchor)
     welcome->addWidget(m_caption);
     m_messages->addWidget(m_welcome);
     m_scroll->setWidget(list);
+    auto* scroll = m_scroll->verticalScrollBar();
+    m_scrollAnimation = new QVariantAnimation(this);
+    m_scrollAnimation->setEasingCurve(QEasingCurve::OutCubic);
+    m_scrollAnimation->setDuration(145);
+    connect(m_scrollAnimation, &QVariantAnimation::valueChanged, scroll, [scroll](const QVariant& value) {
+        scroll->setValue(value.toInt());
+    });
+    connect(scroll, &QScrollBar::actionTriggered, this, [this, scroll](int) {
+        if (m_messagesPage) return;
+        m_scrollAnimation->stop();
+        m_followBottom = scroll->sliderPosition() >= scroll->maximum() - 2;
+    });
+    connect(scroll, &QScrollBar::rangeChanged, this, [this] { followBottom(); });
 
     // Quick actions next to the capsule: what they act on, then the chips.
     m_actionBar = new QWidget(m_content);
@@ -1366,6 +1449,14 @@ void AssistantBall::showRichCard(const QString& title, const QString& html, cons
     showCard(title, html, actions, ok);
 }
 
+void AssistantBall::showSuccess(const QString& title, const QString& text)
+{
+    if (!m_expanded) expand();
+    m_welcome->hide();
+    addAssistantMessage(title, text, true, {}, false, true);
+    emit cardShown(title, text, true);
+}
+
 void AssistantBall::showCard(const QString& title, const QString& text, const QList<CardAction>& actions, bool ok)
 {
     if (!m_expanded) expand();
@@ -1374,31 +1465,9 @@ void AssistantBall::showCard(const QString& title, const QString& text, const QL
     m_richCard = false;
     addAssistantMessage(title, text, ok, {}, rich);
     emit cardShown(title, text, ok);
-    if (actions.isEmpty()) return;
-    // The new card is the last row; give it a row of buttons.
-    QWidget* bubble = nullptr;
-    auto* inner = lastBubbleLayout(&bubble);
-    if (!inner) return;
-    auto* buttons = new QHBoxLayout;
-    buttons->setSpacing(8);
-    QList<QPointer<QPushButton>> created;
-    for (int i = 0; i < actions.size(); ++i) {
-        auto* button = new QPushButton(actions[i].first, bubble);
-        button->setObjectName(i == 0 ? QStringLiteral("assistantPrimary") : QStringLiteral("assistantSecondary"));
-        button->setCursor(Qt::PointingHandCursor);
-        created.append(button);
-        buttons->addWidget(button);
-    }
-    buttons->addStretch(1);
-    inner->addLayout(buttons);
-    for (int i = 0; i < actions.size(); ++i) {
-        const std::function<void()> action = actions[i].second;
-        connect(created[i], &QPushButton::clicked, this, [created, action] {
-            for (const QPointer<QPushButton>& button : created)
-                if (button) button->setEnabled(false); // a card's choice is made once
-            if (action) action();
-        });
-    }
+    QList<ReplyAction> buttons;
+    for (const auto& action : actions) buttons.append({action.first, action.second});
+    if (!buttons.isEmpty()) addButtons(buttons);
 }
 
 void AssistantBall::showWritingProgress(int chars)
@@ -1460,10 +1529,10 @@ void AssistantBall::appendReply(const QString& text)
         m_replyBody->setTextFormat(m_replyMarkdown ? Qt::RichText : Qt::PlainText);
         m_replyBody->setText(shown);
     }
-    if (m_replyMarkdown) m_replyBody->setMinimumWidth(kTextWidth);
+    if (m_replyMarkdown) m_replyBody->setMinimumWidth(235);
     else fitWidth(m_replyBody, kTextWidth);
     m_lastMessageText = m_replyText;
-    QTimer::singleShot(0, this, [this] { m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum()); });
+    followBottom();
 }
 
 void AssistantBall::replaceReply(const QString& text)
@@ -1503,13 +1572,17 @@ void AssistantBall::endReply(const QString& text, bool ok)
         if (m_replyMarkdown && ok) {
             m_replyBody->setTextFormat(Qt::RichText);
             m_replyBody->setText(markdownToHtml(finalText, MarkdownTarget::Bubble));
-            m_replyBody->setMinimumWidth(kTextWidth);
+            m_replyBody->setMinimumWidth(235);
         } else {
             m_replyBody->setTextFormat(Qt::PlainText);
             m_replyBody->setText(finalText);
             fitWidth(m_replyBody, kTextWidth);
         }
         const QString title = m_replyTitle ? m_replyTitle->text() : QStringLiteral("本地 AI");
+        if (!ok) {
+            if (auto* mark = dynamic_cast<StatusMark*>(m_replyRow->findChild<QWidget*>(QStringLiteral("assistantStatusMark"))))
+                mark->fail(colorsFor(m_dark));
+        }
         if (!ok && m_replyTitle) m_replyTitle->setText(m_replyTitle->text() + QStringLiteral(" · 没有完成"));
         m_lastMessageText = finalText;
         record(QStringLiteral("assistant"), title, finalText, ok, m_replyMarkdown && ok);
@@ -1518,7 +1591,7 @@ void AssistantBall::endReply(const QString& text, bool ok)
     m_replyBody = nullptr;
     m_replyTitle = nullptr;
     m_replyText.clear();
-    QTimer::singleShot(0, this, [this] { m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum()); });
+    followBottom();
 }
 
 void AssistantBall::endReply(const QString& text, bool ok, const QList<ReplyAction>& actions)
@@ -1540,8 +1613,7 @@ void AssistantBall::addButtons(const QList<ReplyAction>& actions)
     QWidget* bubble = nullptr;
     auto* inner = lastBubbleLayout(&bubble);
     if (!inner || !bubble) return;
-    auto* row = new QHBoxLayout;
-    row->setSpacing(8);
+    auto* row = new CardButtons(bubble);
     QList<QPointer<QPushButton>> exclusive;
     QList<QPushButton*> created;
     for (int i = 0; i < actions.size(); ++i) {
@@ -1551,10 +1623,10 @@ void AssistantBall::addButtons(const QList<ReplyAction>& actions)
         button->setCursor(Qt::PointingHandCursor);
         if (actions[i].once) exclusive.append(button);
         created.append(button);
-        row->addWidget(button);
+        row->add(button);
     }
-    row->addStretch(1);
-    inner->addLayout(row);
+    inner->addWidget(row);
+    followBottom();
     for (int i = 0; i < actions.size(); ++i) {
         const ReplyAction action = actions[i];
         QPushButton* button = created[i];
@@ -1888,7 +1960,7 @@ void AssistantBall::showCorrections(const QString& title, const QList<Correction
         text->setText((heading + QStringLiteral("<br><span style=\"color:%3\">%4</span>"))
                           .arg(items[i].original.toHtmlEscaped(), items[i].corrected.toHtmlEscaped(),
                                colors.secondary.name(), items[i].reason.toHtmlEscaped()));
-        text->setMinimumWidth(kTextWidth - 70);
+        text->setMinimumWidth(160);
         row->addWidget(text, 1);
         auto* fix = new QPushButton(slidePlan ? QStringLiteral("执行") : QStringLiteral("改"), bubble);
         if (slidePlan && i > 0) fix->setEnabled(false);
@@ -1938,8 +2010,9 @@ void AssistantBall::showOutcome(const AssistantCommand& command, const CommandOu
 {
     if (!m_expanded) expand(); // results are always shown next to the ball
     const CommandSpec* spec = findCommand(command.name);
-    const QString title = spec ? spec->title : command.name;
-    QString text = outcome.message;
+    const bool targeted = command.name == QStringLiteral("selection.replace") && command.arguments.contains("paragraph");
+    const QString title = targeted ? QStringLiteral("替换段落") : spec ? spec->title : command.name;
+    QString text = targeted && outcome.ok ? QStringLiteral("已替换目标段落，可以撤销。") : outcome.message;
     QString quote;
     if (outcome.ok && command.name == QStringLiteral("assistant.listCommands")) {
         QStringList lines;
@@ -1952,7 +2025,7 @@ void AssistantBall::showOutcome(const AssistantCommand& command, const CommandOu
     } else if (outcome.ok && command.name == QStringLiteral("selection.getText")) {
         quote = outcome.value.value(QStringLiteral("text")).toString();
     }
-    addAssistantMessage(title, text, outcome.ok, quote);
+    addAssistantMessage(title, text, outcome.ok, quote, false, outcome.ok);
     if (outcome.ok && (command.name == QStringLiteral("text.insert") || command.name == QStringLiteral("selection.replace"))) {
         record(QStringLiteral("assistant"), title, text + QStringLiteral("\n\n") + command.arguments.value(QStringLiteral("text")).toString(), true);
         return;
@@ -1964,6 +2037,7 @@ void AssistantBall::showOutcome(const AssistantCommand& command, const CommandOu
 
 void AssistantBall::addUserMessage(const QString& text)
 {
+    m_followBottom = true;
     auto* row = new QWidget;
     auto* rowLayout = new QHBoxLayout(row);
     rowLayout->setContentsMargins(0, 0, 0, 0);
@@ -1981,7 +2055,7 @@ void AssistantBall::addUserMessage(const QString& text)
     record(QStringLiteral("user"), QString(), text, true);
 }
 
-void AssistantBall::addAssistantMessage(const QString& title, const QString& text, bool ok, const QString& quote, bool rich)
+void AssistantBall::addAssistantMessage(const QString& title, const QString& text, bool ok, const QString& quote, bool rich, bool completed)
 {
     const Colors colors = colorsFor(m_dark);
     auto* row = new QWidget;
@@ -1993,7 +2067,7 @@ void AssistantBall::addAssistantMessage(const QString& title, const QString& tex
     inner->setSpacing(6);
     auto* heading = new QHBoxLayout;
     heading->setSpacing(7);
-    heading->addWidget(new StatusMark(ok, colors, bubble));
+    heading->addWidget(new StatusMark(ok, completed, colors, bubble));
     heading->addWidget(label(title, "assistantBubbleTitle", bubble), 1);
     inner->addLayout(heading);
     auto* body = new StreamingReplyLabel(text, bubble);
@@ -2083,10 +2157,24 @@ void AssistantBall::appendMessage(QWidget* row)
         });
         animation->start(QAbstractAnimation::DeleteWhenStopped);
     }
-    for (const int delay : {0, 360})
-        QTimer::singleShot(delay, this, [this] {
-            m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
-        });
+    followBottom();
+}
+
+void AssistantBall::followBottom()
+{
+    if (!m_followBottom || m_messagesPage) return;
+    auto* scroll = m_scroll->verticalScrollBar();
+    if (scroll->isSliderDown()) return;
+    const int end = scroll->maximum();
+    if (m_scrollAnimation->state() == QAbstractAnimation::Running && m_scrollAnimation->endValue().toInt() == end) return;
+    m_scrollAnimation->stop();
+    if (motionDisabled() || end - scroll->value() < 6) {
+        scroll->setValue(end);
+        return;
+    }
+    m_scrollAnimation->setStartValue(scroll->value());
+    m_scrollAnimation->setEndValue(end);
+    m_scrollAnimation->start();
 }
 
 void AssistantBall::updateSendState()
@@ -2151,6 +2239,8 @@ void AssistantBall::record(const QString& role, const QString& title, const QStr
 
 void AssistantBall::clearConversation()
 {
+    m_followBottom = true;
+    m_scrollAnimation->stop();
     hideConversationList();
     if (m_replyRow) {
         m_waitTimer->stop();
@@ -2191,7 +2281,7 @@ void AssistantBall::restoreConversation(const QList<ConversationMessage>& messag
             if (auto* body = bubble ? bubble->findChild<QLabel*>(QStringLiteral("assistantBody")) : nullptr) {
                 body->setTextFormat(Qt::RichText);
                 body->setText(markdownToHtml(message.text, MarkdownTarget::Bubble));
-                body->setMinimumWidth(kTextWidth);
+                body->setMinimumWidth(235);
             }
         }
     }

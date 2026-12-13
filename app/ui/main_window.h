@@ -290,6 +290,8 @@ private:
     // Any list of one-by-one changes (a table plan, a format plan): 改 each, or 全部改正.
     void showPlan(const QString& title, const QString& nothingToDo, const QList<PlannedEdit>& plan, const QString& intro = QString());
     // "帮我优化一下样式": the program's default style for one table, every table or the document.
+    void offerDocumentStyle(const QJsonObject& outline, const QString& request, int choice = 0);
+    void applyDocumentStyle(QList<PlannedEdit> edits, const QString& packId, const QString& key, int done = 0);
     void offerDefaultStyle(const QJsonObject& outline, int table, bool allTables);
     // "美化表格" in a spreadsheet: the program's plan in the style the weights choose.
     void offerSheetStyle(const QJsonObject& read);

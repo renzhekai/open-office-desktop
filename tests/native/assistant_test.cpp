@@ -118,6 +118,68 @@ private slots:
         QCOMPARE(plan.first().command.arguments.value(QStringLiteral("firstLineIndentChars")).toInt(), 2);
     }
 
+    void conversationalSpacingAndLayoutHints()
+    {
+        const QList<OutlineParagraph> paragraphs{{1, QStringLiteral("标题")}, {2, QStringLiteral("正文")}};
+        for (const auto& request : {QStringLiteral("行距调成1.5倍"), QStringLiteral("行距改成1.5倍"), QStringLiteral("行距设为1.5"),
+                                    QStringLiteral("1.5倍行距"), QStringLiteral("双倍行距"), QStringLiteral("单倍行距")}) {
+            const double spacing = request.startsWith(QStringLiteral("双")) ? 2 : request.startsWith(QStringLiteral("单")) ? 1 : 1.5;
+            for (bool selected : {true, false}) {
+                bool understood = false;
+                const auto edits = requestedDocumentFormats(request, paragraphs, selected, &understood);
+                QVERIFY(understood);
+                QCOMPARE(edits.size(), 1);
+                QCOMPARE(edits.first().command.name, selected ? QStringLiteral("format.selection") : QStringLiteral("format.paragraphs"));
+                QCOMPARE(edits.first().command.arguments.value("lineHeight").toDouble(), spacing);
+                QVERIFY(validateCommand(edits.first().command).ok);
+            }
+        }
+        bool understood = false;
+        const auto combined = requestedDocumentFormats(QStringLiteral("帮我把这段首行缩进2字符，行距调成1.5倍"), {}, true, &understood);
+        QVERIFY(understood);
+        QCOMPARE(combined.size(), 1);
+        QCOMPARE(combined.first().command.arguments.value("lineHeight").toDouble(), 1.5);
+        QCOMPARE(combined.first().command.arguments.value("firstLineIndentChars").toInt(), 2);
+        QVERIFY(layoutGuidance(QStringLiteral("分成两栏")).contains(QStringLiteral("布局 → 列 → 二")));
+        for (auto word : QStringLiteral("分栏 双栏 多栏 页眉 页脚 目录 水印 脚注 尾注 批注").split(' ')) {
+            QCOMPARE(classifyRequest(word, false), RequestKind::DocumentLayout);
+            QCOMPARE(classifyRequest(word, true), RequestKind::DocumentLayout);
+        }
+    }
+
+    void rewritePositionAndStylePacks()
+    {
+        const QList<OutlineParagraph> paragraphs{{1, QStringLiteral("论文"), QStringLiteral("Heading 1")},
+            {2, QStringLiteral("引言")}, {3, QStringLiteral("中职学习与职业发展。")}, {4, QStringLiteral("结论")},
+            {5, QStringLiteral("中职专业学习与未来职业发展是普遍联系的。")}, {6, {}}};
+        for (auto word : QStringLiteral("开头段 第一段 第1段 引言").split(' '))
+            QCOMPARE(rewriteParagraph(QStringLiteral("润色") + word, paragraphs), 3);
+        for (auto word : QStringLiteral("最后一段 结尾段 第2段 结论").split(' '))
+            QCOMPARE(rewriteParagraph(QStringLiteral("把") + word + QStringLiteral("改得更有力量一点"), paragraphs), 5);
+        QCOMPARE(rewriteParagraph(QStringLiteral("精简第 3 段"), paragraphs), -1);
+        QCOMPARE(rewriteParagraph(QStringLiteral("最后一段右对齐"), paragraphs), 0);
+        for (auto word : QStringLiteral("帮我把这篇论文整体美化一下样式 美化一下样式 统一排版美化 换个好看的风格").split(' '))
+            QVERIFY(wholeDocumentStyleRequest(word));
+        for (const auto& pack : builtinStylePacks()) {
+            const auto plan = documentStylePlan(paragraphs, documentStyle(pack));
+            QCOMPARE(plan.size(), 3);
+            for (const auto& edit : plan) QVERIFY(validateCommand(edit.command).ok);
+            QVERIFY(!plan.last().command.arguments.contains("font"));
+            QVERIFY(!plan.last().command.arguments.contains("lineHeight"));
+        }
+    }
+
+    void strictDraftLowerBound()
+    {
+        const auto range = draftLength(QStringLiteral("600–800字"));
+        for (int count : {568, 599, 600, 800}) {
+            const QString text = QStringLiteral("# 标题\n**姓名：【】**\n") + QString(count, QChar(0x6587));
+            QCOMPARE(countDraftBodyChars(text), count);
+            QCOMPARE(needsDraftExpansion(text, range, false), count < 600);
+            QVERIFY(!needsDraftExpansion(text, range, true));
+        }
+    }
+
     void initTestCase()
     {
         // The Ollama tests below talk to a fake Ollama; the built-in engine tests switch back themselves.

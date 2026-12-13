@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-12，Codex。第 99 条完成阶段 2 A2 首页懒加载、编辑器生命周期与两次真实试装，本轮未提交、未发布。
+最后更新于 2026-12-12，Antigravity（监督员）＋ Codex（官方 `gpt-6.3-astra` / `high`）。第 100 条完成阶段 3（工具栏 `↘` 小箭头＋真人小白 7 项 AI 修复）、全套真机复测与最终安装包验证（364.35 MB），三阶段成果统一归档推送 Git。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -17,7 +17,7 @@
 
 ## 0. 当前速览
 
-**2026-12-12，Codex，第 99 条。** 最新本机包为 `dist/OpenOffice-Setup-0.1.0-dev-20261212-2-win64.exe`，默认打包源为 `build/full-source-run-phase2-a2`。宿主和插件必须配套，实测见 `build/assistant-live/phase2-lazy/summary.json`。保留 r22、r23、WASM、A1 原目录和旧安装包。以下旧版本记录仅作历史参考。
+**2026-12-12，Antigravity＋Codex，第 100 条。** 最新本机包为 `dist/OpenOffice-Setup-0.1.0-dev-20261212-3-win64.exe`（364,353,476 字节，SHA-256 `d429a4fdbd8e04f05440722fd925a877b4d9b35056c53aa4e68362168b76effb`，`test_ok: true`），默认打包源为 `build/full-source-run-phase3-ux`（集齐阶段 1 A1 瘦身去重＋阶段 2 A2 零 CEF 懒加载与单实例＋阶段 3 工具栏 `↘` 小箭头与小白 7 项 AI 修复）。宿主和插件必须配套，实测证据见 `build/assistant-live/phase3-ux/`。保留 r22、r23、WASM、A1、A2 原目录和旧安装包。以下旧版本记录仅作历史参考。
 
 **最终目标：** 用户自己的 Windows 开源办公软件。第一版不含 AI，功能接近 Microsoft Office，所有功能免费，文件兼容性高；第二阶段再加本地部署的 AI 助手和专用 MCP。底座已定为 ONLYOFFICE v10.0.0，保留其署名和标识。详见第 2 节和附录 A。
 
@@ -240,12 +240,15 @@
 | 2026-11-22 | 现在再试（发布 r18） | 第 68 条 |
 | 2026-11-22～23 | 继续做 / 继续 | 第 69 条：助手直接改表格和幻灯片（r19） |
 | 2026-12-12 | A2 方案已批准，直接实现、编译、CTest、装配、性能及 Windows 验收。禁改 upstream 和旧目录，禁提交 | 第 99 条，已完成本机验证，保留性能差距 |
+| 2026-12-12 | 阶段 3：工具栏补齐微软 Office 风格 `↘` 扩展设置小箭头＋修复真人小白 7 项 AI 问题，并完成复测与最终安装包验收 | 第 100 条，0 警告、CTest 157/157、全套截图与最终安装包 `test_ok: true`，三阶段归档推送 Git |
 
 ## 3. 目录、代码与运行入口
 
 | 路径 | 作用与边界 |
 | --- | --- |
-| `build/full-source-run-phase2-a2/` | A2 当前默认目录，`OpenOffice.exe` 与 `openoffice_native_engine.dll` 的哈希来自同一构建记录。旧版目录只读。 |
+| `build/full-source-run-phase3-ux/` | 阶段 3 当前默认目录（含 A1 瘦身、A2 零 CEF 懒加载与单实例、阶段 3 工具栏 `↘` 与 7 项 AI 修复）。旧版目录只读。 |
+| `app/engine/ribbon_launchers.js` | 宿主端注入脚本（零改 `upstream/`），为文字「开始」字体/段落与「布局」页面设置组注入微软 Office 风格 `↘` 按钮并调起原生高级弹窗。 |
+| `build/full-source-run-phase2-a2/` | A2 历史验收目录（只读留底），`OpenOffice.exe` 与 `openoffice_native_engine.dll` 的哈希来自同一构建记录。 |
 | `app/engine/onlyoffice_engine_adapter_lazy.cpp`、`native_backend.h` | 运行依赖检查、工厂和信号转发。原生实现位于插件，首页不依赖 CEF。 |
 | `app/ui/single_instance.cpp`、`app/hardware_limits.cpp` | 单实例通信与 Windows 物理内存、Job 限额检查。 |
 | `build/full-source-run-host-saveas-r2/OpenOffice.exe` | 回退：上一个默认入口（2026-11-06 至 11-07），安装包装的是它；在 `build/full-source-run-wasm-candidate` 基础上只换了宿主（新建、另存为、同进程换文档、中文提示按钮）；差异见目录内 `openoffice-host-candidate.json` |
@@ -1685,6 +1688,12 @@ python -B scripts/verify_full_source_docx_sample.py
     - **真实编辑与退出**。首页直接退出 34.26 ms。空白 DOCX 新建 2,122.40 ms，写入撤销重做、另存、关窗 184.07 ms。首次打开 paper.docx 2,367.75 ms，读回 781 字，与 A1 可见窗口截图逐像素一致。写入撤销重做、保存和压缩包 XML 复核通过。回首页 750 ms 采样已无 renderer，2.9 秒进程树 WS 784.84→314.91 MiB、Private 732.48→307.45 MiB，保留 GPU 和两个 utility。重开 XLSX 1,777.38 ms，H1 写入读回保存，再直接换回 DOCX 复核，关窗 219.44 ms。命令行直开至就绪 2,863.91 ms，读写保存后关窗 200.14 ms。四条路径退出码全为 0，Job 内残留均为 0。仅 System32、软件渲染、中文空格文件及目录、2 个逻辑核加 3 GiB Job 均完成真文档读回。模拟限制不能代替跨设备测试。
     - **安装**。`python -I scripts/build_installer.py --source build/full-source-run-phase2-a2 --same-day 2 --test`。编译 63.69 秒，364,255,565 字节，SHA-256 `ce81e5a0432aa74d42ce9182434c47d2db7a16de3b4f2dc60708147227684b3e`。插件与安装包均为未签名本机构建，插件按构建哈希校验，编译器和 CRT 签名有效。载荷 6,541、独立压缩源 5,957，减少重复 584 个、79,901,463 字节。默认试装 6,543 文件，载荷全部哈希一致，0 链接。另用中文空格安装路径完成并行及文档实测。两次卸载目录和 HKCU 卸载项均已清除。
     - **证据**。`build/assistant-live/phase2-lazy/` 内的 `matrix.py`、`installed.py`、`audit.py`、`summary.py` 和 `summary.json`。看 `final/`、`installed/`、`visible/`、各 `*-background/`、`baseline-render2/layout/` 下的 report.json、截图和事件日志。早期 probe 目录用于定位问题，未计入终版结论。
+
+100. **阶段 3：微软 Office 风格工具栏 `↘` 小箭头与真人小白 7 项 AI 助手问题修复（2026-12-12，Codex 官方 `gpt-6.3-astra` / `high` 实现，Antigravity 监督员复审与终版复测）**。代码基于 `7c23592`（A1 `afbf1ea`＋A2 `7c23592` 已本地存档），零修改 `upstream/` 与旧运行目录。
+    - **工具栏 `↘` 扩展设置小箭头**。新增宿主端 Qt 资源脚本 `app/engine/ribbon_launchers.js` 并在文档就绪及外观切换时由 `onlyoffice_engine_adapter_native.cpp` 注入：文字文档「开始」选项卡字体组右下角 `↘` 直达 ONLYOFFICE 原生 `ParagraphSettingsAdvanced`「字体」页，段落组右下角 `↘` 直达「缩进和间距」页，「布局」选项卡页面设置组右下角 `↘` 直达原生「边距」设置窗；采用矢量 SVG 图标，浅深色模式、窗口缩放及 1.0×/1.25× DPI 下无重叠无裁切，控制台零报错（截图证据 `build/assistant-live/phase3-ux/ribbon/text/`）。
+    - **真人小白 7 项 AI 修复**。① `app/ui/assistant_ball.{h,cpp}` 新增自适应折行 `CardButtons` 与气泡 `totalHeightForWidth(width())` 高度重算，彻底消除窄侧栏 5 按钮截字及多行气泡垂直裁切；② 补全 `documentClauseFormats` 等对 `"行距调成1.5倍"` 等自然口语行距识别；③ 识别 `"帮我把这篇论文整体美化一下样式"` 等整篇美化请求并输出可执行样式美化计划卡（支持切换风格包且保留正文指定字体/字号/首行缩进/行距）；④ 识别未选区局部段落定位改写（如 `"把最后一段改得更有力量一点"`）并生成带「替换原文」按钮的改写卡，支持一步撤销/重做；⑤ 补齐 `"分成两栏"` 等未支持排版关键词，35 ms 秒回菜单路径指引（`布局 → 列 → 二`），并修正 `StatusMark` 区分绿勾（已完成）、蓝 `i`（提示/计划）、红错（失败）；⑥ 字数不足自动补写下限收紧为严格 `< min`；⑦ 新增 `followBottom()` 平滑滚底逻辑，确保长改写/预览卡底部按钮完整入屏。
+    - **运行时资源补强与构建验收**。`scripts/complete_runtime_extras.py` 增补 `formats@2.5x.svg` 文件格式图标图集与英文离线帮助直连（仅作用于装配副本）；`scripts/build_installer.py` 默认源更新为 `build/full-source-run-phase3-ux`。`scripts/build_full_source_host.cmd phase3-ux-3` 编译 **0 警告**，CTest **157/157 全通过**（`engine_contract` 24、`native_ui` 69、`assistant` 64，0 跳过）。PE 静态导入表复查仍无 CEF/ONLYOFFICE/QtMultimedia，`phase12`（Clean PATH、`--disable-gpu`、单实例 IPC、回首页释放 renderer 后重开 XLSX）4 项全通过。
+    - **真人小白复测与最终安装包**。`codex` 在收尾打包命令处触达官方额度上限后，监督员未改一行产品代码，独立执行两项收尾验证：① 跑通 `build/assistant-live/phase3-ux/novice.py novice-retest-final`（真实本机 `qwen3-4b`），全套指标全绿（正文实写 786 字符合 600–800 字、窄侧栏 5 按钮完整折行无裁切、1.5 倍行距 XML `line="360"`、`"分成两栏"` 35 ms 回蓝 `i` 提示、无选区末段替换＋撤销/重做通过、整体美化套用学院酒红后 PDF 渲染与正文格式均肉眼验收通过；细微待优：深色预览卡中风格包内联深色标题字偏暗）；② 执行 `python -I scripts/build_installer.py --source build/full-source-run-phase3-ux --same-day 3 --test`，58.0 秒产出最终安装包 `dist/OpenOffice-Setup-0.1.0-dev-20261212-3-win64.exe`（**364,353,476 字节**，较 r23 降 **45.15%**，SHA-256 `d429a4fdbd8e04f05440722fd925a877b4d9b35056c53aa4e68362168b76effb`），`test_ok: true`（`cef_initialized: false`、`runtime_check_us: 150`、本地 CRT 加载、卸载 0 残留、0 残留进程）。同步更新双份交接文档，校验通过后统一推送三阶段提交至 `origin/main`。
 
 ## 附录 A：requirements.md 完整原文
 

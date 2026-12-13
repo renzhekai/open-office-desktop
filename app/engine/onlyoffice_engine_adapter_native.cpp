@@ -410,7 +410,8 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
           {"format", false, 0, {QStringLiteral("plain"), QStringLiteral("markdown")}},
           {"position", false, 0, {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end")}},
           {"html", false, 400000, {}}, fontSize(), {"font", false, 80, {}}, {"firstLineIndentChars", false, 0, {}, 'd', 0, 20}, {"lineHeight", false, 0, {}, 'd', 1, 10}, {"spaceBefore", false, 0, {}, 'd', 0, 720}, {"spaceAfter", false, 0, {}, 'd', 0, 720}}},
-        {QStringLiteral("selection.replace"), {{"text", true, 20000, {}}, {"expected", false, 20000, {}}}},
+        {QStringLiteral("selection.getText"), {{"paragraph", false, 0, {}, 'i', 1, 100000}}},
+        {QStringLiteral("selection.replace"), {{"text", true, 20000, {}}, {"expected", false, 20000, {}}, {"paragraph", false, 0, {}, 'i', 1, 100000}}},
         {QStringLiteral("document.replaceText"), {{"find", true, 200, {}}, {"replace", true, 200, {}}}},
         {QStringLiteral("table.read"), {table(true)}},
         {QStringLiteral("table.setCell"), {table(true), {"row", true, 0, {}, 'i', 1, 500}, {"column", true, 0, {}, 'i', 1, 100},
@@ -1170,7 +1171,14 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
                    .arg(jsValue(arguments, "text"), jsValue(arguments, "html"), jsValue(arguments, "position"), paste);
         if (!layout.isEmpty()) body = officeScript(kStructureHelpers, body.toUtf8().constData(), layout);
     } else if (name == QStringLiteral("selection.getText")) {
-        body = QStringLiteral("var s=api.asc_GetSelectedText(false,{Numbering:true});"
+        if (arguments.contains(QStringLiteral("paragraph"))) {
+            body = structureScript(R"JS(
+var p=kinds('paragraph')[args.paragraph-1];
+if(!p){reply(false,'no_paragraph',null);return;}
+var s=String(p.GetText({Numbering:false})||'').replace(/[\r\n]+$/,'');
+reply(true,'ok',{text:s.slice(0,20000),length:s.length,truncated:s.length>20000,paragraphs:1});
+)JS", arguments);
+        } else body = QStringLiteral("var s=api.asc_GetSelectedText(false,{Numbering:true});"
                               "s=(s===undefined||s===null)?'':String(s);var n=0;"
                               "try{if(s&&logic&&B&&logic.IsSelectionUse()){var r=B.GetDocument().GetRangeBySelect();"
                               "var ps=r&&r.GetAllParagraphs();n=ps?ps.length:0;}}catch(e){}"
@@ -1196,6 +1204,15 @@ QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& 
             "setTimeout(function(){finish(false);},12000);"
             "api.pluginMethod_ReplaceTextSmart(parts,'\\t','\\r\\n');")
                    .arg(jsValue(arguments, "text"), jsValue(arguments, "expected"));
+        if (arguments.contains(QStringLiteral("paragraph"))) {
+            // 预览后可能移动了光标或修改了文档。只在原位置与全文完全匹配时才选中并复用原生智能替换。
+            body.prepend(structureScript(R"JS(
+var target=kinds('paragraph')[args.paragraph-1];
+if(!target || !args.expected || String(target.GetText({Numbering:false})||'').replace(/[\r\n]+$/,'')!==args.expected){
+  reply(false,'selection_changed',null);return;}
+target.Select();
+)JS", arguments));
+        }
     } else if (name == QStringLiteral("document.getText")) {
         // Top-level paragraphs and tables, without touching the selection:
         // headings keep a Markdown marker, list numbers stay, table rows become
@@ -1346,7 +1363,9 @@ QString writingFeelScript(const WritingFeel& feel, bool dark, bool install)
     static const QString body = [] {
         QFile file(QStringLiteral(":/writing_feel.js"));
         if (!file.open(QIODevice::ReadOnly)) return QString();
-        const QString source = QString::fromUtf8(file.readAll());
+        QFile ribbon(QStringLiteral(":/ribbon_launchers.js"));
+        if (!ribbon.open(QIODevice::ReadOnly)) return QString();
+        const QString source = QString::fromUtf8(file.readAll()) + QStringLiteral("\n;") + QString::fromUtf8(ribbon.readAll());
         QString ascii;
         ascii.reserve(source.size() + 64);
         for (const QChar character : source) {

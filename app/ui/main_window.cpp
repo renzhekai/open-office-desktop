@@ -2047,6 +2047,11 @@ void MainWindow::askLocalAi(const QString& text)
         });
         return;
     }
+    if (!isQuestion(text) && unsupportedDocumentLayout(text) && classifyRequest(text, false) != RequestKind::Write) {
+        m_assistantBall->showCard(QStringLiteral("排版提示"), layoutGuidance(text), {});
+        updateAssistantWorking();
+        return;
+    }
     // The document is read first: what the program can do itself (formats, the default
     // style) needs no model at all, so it works before any model is downloaded.
     {
@@ -2061,8 +2066,8 @@ void MainWindow::askLocalAi(const QString& text)
                     const int tables = outline.value.value(QStringLiteral("tables")).toInt();
                     const bool inTable = cursor.contains(QStringLiteral("table"));
                     const bool multiCell = selection.contains(QLatin1Char('\t'));
-                    if (!selection.trimmed().isEmpty() && !isQuestion(text) && unsupportedDocumentLayout(text)) {
-                        routeTypedRequest(text, documentText, selection);
+                    if (outline.ok && wholeDocumentStyleRequest(text) && classifyRequest(text, false) != RequestKind::Write) {
+                        offerDocumentStyle(outline.value, text);
                         return;
                     }
                     // "帮我优化一下样式": the program's default style, change by change.
@@ -2103,6 +2108,28 @@ void MainWindow::askLocalAi(const QString& text)
                             return;
                         }
                     }
+                    if (!selected && outline.ok && classifyRequest(text, false) != RequestKind::Write) {
+                        const int number = rewriteParagraph(text, outlineParagraphs(outline.value.value("blocks").toArray()));
+                        if (number < 0 || (number && outline.value.value("truncated").toBool())) {
+                            m_assistantBall->showCard(QStringLiteral("改写段落"), QStringLiteral("无法确定目标段落，请选中原文后再试。"), {});
+                            updateAssistantWorking();
+                            return;
+                        }
+                        if (number > 0) {
+                            readForAssistant(QStringLiteral("selection.getText"), [this, text, number](const CommandOutcome& result) {
+                                const QString original = result.value.value("text").toString();
+                                if (!result.ok || original.trimmed().isEmpty() || original.size() > kTaskTextLimit || result.value.value("truncated").toBool()) {
+                                    m_assistantBall->showCard(QStringLiteral("改写段落"), QStringLiteral("无法读取完整段落，请选中较短的原文再试。"), {}, false);
+                                    updateAssistantWorking();
+                                    return;
+                                }
+                                TaskInput input{original, text, currentDocumentName()};
+                                input.paragraph = number;
+                                whenLocalAiReady([this, input] { startTask(*findTask(QStringLiteral("rework")), input); });
+                            }, {{"paragraph", number}});
+                            return;
+                        }
+                    }
                     whenLocalAiReady([this, text, documentText, selection] { routeTypedRequest(text, documentText, selection); });
                 });
             });
@@ -2117,7 +2144,7 @@ void MainWindow::routeTypedRequest(const QString& text, const QString& documentT
     switch (classifyRequest(text, !selection.trimmed().isEmpty())) {
     case RequestKind::DocumentLayout:
         m_assistantBall->showCard(QStringLiteral("修改格式"), unsupportedDocumentLayout(text)
-            ? QStringLiteral("目前还不支持自动设置这项排版格式，可以在顶部菜单的“段落”或“布局”里调整。")
+            ? layoutGuidance(text)
             : QStringLiteral("没有定位到要修改的段落。请重新选中文字后再试。"), {}, false);
         updateAssistantWorking();
         return;
@@ -2350,7 +2377,9 @@ void MainWindow::showDraftStyle(const StylePack* pack, const QString& why)
     actions.append(Action{QStringLiteral("复制"), [text] { QGuiApplication::clipboard()->setText(text); }, false});
     const DraftLength length = draftLength(m_draftInput.detail);
     const int chars = countDraftBodyChars(text);
-    const QString lengthNote = length.minimum ? QStringLiteral("<p>当前正文约 %1 字（要求%2）</p>").arg(chars).arg(length.label.toHtmlEscaped()) : QString();
+    QString lengthNote = length.minimum ? QStringLiteral("<p>当前正文约 %1 字（要求%2）</p>").arg(chars).arg(length.label.toHtmlEscaped()) : QString();
+    if (length.maximum && chars > length.maximum)
+        lengthNote += QStringLiteral("<p>超出上限 %1 字，可点“重写”调整。</p>").arg(chars - length.maximum);
     if (chars < length.minimum) actions.append(Action{QStringLiteral("再扩写"), [this, text] {
         TaskInput next = m_draftInput;
         next.text = text;
@@ -2363,16 +2392,25 @@ void MainWindow::showDraftStyle(const StylePack* pack, const QString& why)
     }
     // The beginning of the draft in this look (a table that starts there is shown whole).
     QStringList preview;
-    int lines = 0;
+    int lines = 0, previewChars = 0;
     const QStringList all = text.split(QLatin1Char('\n'));
     for (const QString& line : all) {
-        if ((lines >= 12 && !line.trimmed().startsWith(QLatin1Char('|'))) || preview.size() >= 40) break;
+        if (((lines >= 8 || previewChars >= 340) && !line.trimmed().startsWith(QLatin1Char('|'))) || preview.size() >= 40) break;
         preview.append(line);
+        previewChars += int(line.size());
         if (!line.trimmed().isEmpty()) ++lines;
     }
     if (preview.size() < all.size()) preview.append(QStringLiteral("……"));
     const DocumentStyle style = documentStyle(*pack);
-    const QString html = lengthNote + QStringLiteral("<p style=\"color:#6B6B6B\">%1%2</p>").arg(pack->description.toHtmlEscaped(), why.toHtmlEscaped())
+    if (chars >= length.minimum && preview.size() < all.size()) {
+        actions.append(Action{QStringLiteral("查看全文"), [this, text, style, bodyFormat, lengthNote, actions] {
+            m_assistantBall->showRichReply(QStringLiteral("全文预览"), lengthNote
+                + markdownToHtml(text, MarkdownTarget::Bubble, &style, bodyFormat), actions);
+        }});
+    }
+    const QString description = bodyFormat.isEmpty() ? pack->description
+        : QStringLiteral("正文优先使用你指定的格式，其他部分按“%1”排版。").arg(pack->name);
+    const QString html = lengthNote + QStringLiteral("<p>%1%2</p>").arg(description.toHtmlEscaped(), why.toHtmlEscaped())
         + markdownToHtml(preview.join(QLatin1Char('\n')), MarkdownTarget::Bubble, &style, bodyFormat);
     m_assistantBall->showRichReply(QStringLiteral("排版：") + pack->name, html, actions);
 }
@@ -2393,9 +2431,9 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
     const TaskSpec* spec = findTask(id);
     if (!spec) return;
     using Action = AssistantBall::ReplyAction;
-    const auto retry = [this, spec] {
+    const auto retry = [this, spec, input = m_lastTaskInput] {
         m_assistantBall->addRequest(QStringLiteral("再来一次"));
-        whenLocalAiReady([this, spec] { startTask(*spec, m_lastTaskInput); });
+        whenLocalAiReady([this, spec, input] { startTask(*spec, input); });
     };
     if (id == QStringLiteral("styleChoice")) {
         // The model's pick among the candidates; anything else (no answer, an id that was not
@@ -2478,11 +2516,12 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
                 false, {Action{QStringLiteral("重试"), retry}});
             return;
         }
-        m_assistantBall->endReply(result, true, {
-            Action{QStringLiteral("替换原文"), [this, result, original] {
-                runAssistantCommand({QStringLiteral("selection.replace"),
-                                     {{QStringLiteral("text"), result}, {QStringLiteral("expected"), original}},
-                                     CommandSource::Assistant}, {}, false);
+        const int number = m_lastTaskInput.paragraph;
+        QList<Action> actions{
+            Action{QStringLiteral("替换原文"), [this, result, original, number] {
+                QJsonObject arguments{{QStringLiteral("text"), result}, {QStringLiteral("expected"), original}};
+                if (number) arguments.insert(QStringLiteral("paragraph"), number);
+                runAssistantCommand({QStringLiteral("selection.replace"), arguments, CommandSource::Assistant}, {}, false);
             }},
             Action{QStringLiteral("插到后面"), [this, result] {
                 runAssistantCommand({QStringLiteral("text.insert"),
@@ -2490,7 +2529,9 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
                                      CommandSource::Assistant}, {}, false);
             }},
             Action{QStringLiteral("复制"), [result] { QGuiApplication::clipboard()->setText(result); }, false},
-            Action{QStringLiteral("重写"), retry}});
+            Action{QStringLiteral("重写"), retry}};
+        if (number) actions.removeAt(1); // 光标并不在目标段落，不能提供“插到后面”。
+        m_assistantBall->endReply(result, true, actions);
         return;
     }
     if (spec->output == TaskOutput::Markdown) {
@@ -2510,7 +2551,7 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
             // A draft gets a look before it goes in: the program scores the style packs, the
             // model picks among the best, and the card shows the draft in that look.
             const DraftLength length = draftLength(m_lastTaskInput.detail);
-            if (!m_lastTaskInput.insist && countDraftBodyChars(draftMarkdown(result)) < length.minimum * 0.9) {
+            if (needsDraftExpansion(result, length, m_lastTaskInput.insist)) {
                 TaskInput next = m_lastTaskInput;
                 next.text = result;
                 next.insist = true;
@@ -2597,6 +2638,62 @@ void MainWindow::finishTask(const QString& id, const QString& text, bool ok, con
 void MainWindow::showTablePlan(const QList<PlannedEdit>& plan)
 {
     showPlan(QStringLiteral("修改表格"), QStringLiteral("按这个要求，第 %1 张表格没有需要修改的地方。").arg(m_planTable), plan);
+}
+
+void MainWindow::offerDocumentStyle(const QJsonObject& outline, const QString& request, int choice)
+{
+    const auto paragraphs = outlineParagraphs(outline.value("blocks").toArray());
+    const auto scenes = detectScenes(QString(), request + (paragraphs.isEmpty() ? QString() : paragraphs.first().text));
+    const auto profile = loadStyleProfile();
+    auto packs = scoreStylePacks(builtinStylePacks(), scenes, stylePreferences(profile, scenes), [] { return 0.0; });
+    packs.removeIf([&](const ScoredStyle& item) { return profile.manual.value(item.pack->id) < 0; });
+    std::stable_sort(packs.begin(), packs.end(), [](const auto& l, const auto& r) { return l.score > r.score; });
+    if (packs.isEmpty()) {
+        m_assistantBall->showCard(QStringLiteral("样式美化"), QStringLiteral("请先在排版偏好中启用一种风格。"), {});
+        updateAssistantWorking();
+        return;
+    }
+    const StylePack& pack = *packs[choice % packs.size()].pack;
+    const auto plan = documentStylePlan(paragraphs, documentStyle(pack));
+    if (plan.isEmpty()) {
+        offerDefaultStyle(outline, 0, true);
+        return;
+    }
+    QStringList lines{QStringLiteral("推荐“%1”。保留正文字体、字号、首行缩进和行距，只调整下列项目。").arg(pack.name)};
+    if (outline.value("truncated").toBool()) lines << QStringLiteral("仅处理大纲可见的前 400 个内容块。");
+    for (const auto& item : plan) lines << item.place + QStringLiteral("：") + item.after;
+    const QString key = documentKey();
+    QList<AssistantBall::CardAction> actions{
+        {QStringLiteral("套用风格"), [this, key, plan, id = pack.id, outline] {
+            readForAssistant(QStringLiteral("document.outline"), [this, key, plan, id, outline](const CommandOutcome& current) {
+                if (!current.ok || key != documentKey() || current.value.value("blocks") != outline.value("blocks")) {
+                    m_assistantBall->showCard(QStringLiteral("样式美化"), QStringLiteral("文档已变化，请重新生成美化计划。"), {});
+                    updateAssistantWorking();
+                    return;
+                }
+                applyDocumentStyle(plan, id, key);
+            });
+        }}};
+    if (packs.size() > 1) actions.append({QStringLiteral("换个风格"), [this, outline, request, choice] {
+        offerDocumentStyle(outline, request, choice + 1);
+    }});
+    m_assistantBall->showCard(QStringLiteral("样式美化计划"), lines.join(QLatin1Char('\n')), actions);
+    updateAssistantWorking();
+}
+
+void MainWindow::applyDocumentStyle(QList<PlannedEdit> edits, const QString& packId, const QString& key, int done)
+{
+    if (key != documentKey()) return;
+    if (done == edits.size()) {
+        m_documentStyles.insert(key, packId);
+        m_assistantBall->showSuccess(QStringLiteral("样式美化"), QStringLiteral("已套用“%1”，共调整 %2 组格式，均可撤销。")
+            .arg(findStylePack(packId)->name).arg(done));
+        return;
+    }
+    runAssistantCommand(edits[done].command, [this, edits, packId, key, done](const CommandOutcome& outcome) {
+        if (outcome.ok) applyDocumentStyle(edits, packId, key, done + 1);
+        else m_assistantBall->showCard(QStringLiteral("美化未完成"), QStringLiteral("已调整 %1 组。").arg(done) + outcome.message, {}, false);
+    }, true);
 }
 
 void MainWindow::offerDefaultStyle(const QJsonObject& outline, int table, bool allTables)
@@ -2754,10 +2851,14 @@ void MainWindow::applyRemainingCorrections(int fixed)
         });
         return;
     }
-    m_assistantBall->showCard(m_editsTitle.isEmpty() ? QStringLiteral("全文校对") : m_editsTitle,
+    if (m_correctionState.contains(2)) {
+        m_assistantBall->showCard(m_editsTitle, QStringLiteral("已改好 %1 处，另有 %2 处修改失败。").arg(fixed).arg(m_correctionState.count(2)), {}, false);
+        return;
+    }
+    m_assistantBall->showSuccess(m_editsTitle.isEmpty() ? QStringLiteral("全文校对") : m_editsTitle,
         (m_editsTitle == QStringLiteral("起草演示文稿")
              ? QStringLiteral("已执行 ") + QString::number(fixed) + QStringLiteral(" 页，每页都可以用撤销恢复。")
-             : QStringLiteral("已改好 ") + QString::number(fixed) + QStringLiteral(" 处，每处都可以用撤销恢复。")), {}, true);
+             : QStringLiteral("已改好 ") + QString::number(fixed) + QStringLiteral(" 处，每处都可以用撤销恢复。")));
 }
 
 AiSettingsDialog* MainWindow::openAiSettings()

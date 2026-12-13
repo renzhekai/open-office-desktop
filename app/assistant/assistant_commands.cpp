@@ -140,12 +140,13 @@ QList<CommandSpec> buildCatalog()
             {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end")}}},
          CommandTarget::Editor, true, true},
         {QStringLiteral("selection.getText"), QStringLiteral("读取选中文字"),
-         QStringLiteral("返回编辑器中当前选中的文字（最多 20000 个字符）和选中的段落数。"), {}, CommandTarget::Editor, true, false},
+         QStringLiteral("返回编辑器中当前选中的文字（最多 20000 个字符）和选中的段落数。"), {A{QStringLiteral("paragraph"), ArgumentType::Integer, false, 0, QStringLiteral("指定顶层段落编号，省略时使用选区。"), {}, 1, 100000}}, CommandTarget::Editor, true, false},
         {QStringLiteral("selection.replace"), QStringLiteral("替换选中文字"),
          QStringLiteral("用新文字替换当前选中的文字，尽量保留原来的字体和段落格式；换行会成为新段落。"
                         "给出 expected（原来选中的文字）时，选区变了就不替换。可用撤销恢复。"),
          {A{QStringLiteral("text"), ArgumentType::String, true, 20000, QStringLiteral("新文字，1 到 20000 个字符。")},
-          A{QStringLiteral("expected"), ArgumentType::String, false, 20000, QStringLiteral("原来选中的文字，用来确认选区没有变。")}},
+          A{QStringLiteral("expected"), ArgumentType::String, false, 20000, QStringLiteral("原来选中的文字，用来确认选区没有变。")},
+          A{QStringLiteral("paragraph"), ArgumentType::Integer, false, 0, QStringLiteral("指定顶层段落编号，省略时使用选区。"), {}, 1, 100000}},
          CommandTarget::Editor, true, true},
         {QStringLiteral("document.getText"), QStringLiteral("读取全文"),
          QStringLiteral("返回整篇文档的文字（最多 40000 个字符）：标题前加 #，表格每行写成 | 单元格 |。不改变选区。"),
@@ -605,6 +606,9 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             && !comparison.match(command.arguments.value(QStringLiteral("condition")).toString().trimmed()).hasMatch())
             return failure("invalid_argument", QStringLiteral("condition 要以 >、>=、<、<=、=、<> 开头，例如 >1000。"));
     }
+    if (command.name == QStringLiteral("selection.replace") && command.arguments.contains(QStringLiteral("paragraph"))
+        && command.arguments.value(QStringLiteral("expected")).toString().trimmed().isEmpty())
+        return {false, QStringLiteral("invalid_argument"), QStringLiteral("替换指定段落需要提供原文。"), {}};
     if (command.name == QStringLiteral("selection.select")) {
         const int ways = int(command.arguments.contains(QStringLiteral("find"))) + int(command.arguments.contains(QStringLiteral("paragraph")))
             + int(command.arguments.contains(QStringLiteral("table")));

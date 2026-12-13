@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from gold_runtime import gold_files
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "build" / "full-source-run-phase2-a2"  # --source overrides
+SOURCE = ROOT / "build" / "full-source-run-phase3-ux"  # --source overrides
 MANIFESTS = ROOT / "build" / "installer-manifests"
 CRT = Path(r"D:\Microsoft Visual Studio\18\Community\VC\Redist\MSVC\14.51.36231\x64\Microsoft.VC145.CRT")
 CRT_FILES = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
@@ -297,7 +297,7 @@ def main():
     plugin = SOURCE / "openoffice_native_engine.dll"
     plugin_record = marker.get("native_engine")
     plugin_signature = None
-    if plugin_record or plugin.exists() or SOURCE.name == "full-source-run-phase2-a2":
+    if plugin_record or plugin.exists() or SOURCE.name in ("full-source-run-phase2-a2", "full-source-run-phase3-ux"):
         if not plugin_record or not plugin.is_file() or sha256(plugin) != plugin_record["sha256"]:
             sys.exit("native engine differs from candidate marker")
         plugin_signature = signature(plugin)

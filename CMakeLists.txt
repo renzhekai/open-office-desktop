@@ -62,7 +62,7 @@ target_include_directories(office_engine PUBLIC app)
 # PrintSupport: the editor prints through a QPrinter the window sets up (printRequested).
 target_link_libraries(office_engine PUBLIC Qt6::Widgets Qt6::PrintSupport)
 # 创作手感 of the text editor: run inside the editor page (setWritingFeel).
-qt_add_resources(office_engine "writing_feel" PREFIX "/" BASE "app/engine" FILES app/engine/writing_feel.js)
+qt_add_resources(office_engine "writing_feel" PREFIX "/" BASE "app/engine" FILES app/engine/writing_feel.js app/engine/ribbon_launchers.js)
 if(OPEN_OFFICE_WITH_ONLYOFFICE)
     add_library(openoffice_native_engine SHARED app/engine/onlyoffice_engine_adapter_native.cpp)
     target_compile_definitions(office_engine PUBLIC OPEN_OFFICE_WITH_ONLYOFFICE=1)

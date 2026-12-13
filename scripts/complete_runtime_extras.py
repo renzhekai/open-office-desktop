@@ -12,7 +12,7 @@
    throws, and the presentation editor then turns read-only ("使用文档时出错"). Missing keys
    are filled with the English text, in every editor's main/locale/zh.json.
 
-Nothing that is there is changed except those zh.json files. A report of every file added
+3. 生成文件格式 SVG 图集，并让离线帮助直接使用已安装的语言。 A report of every file added
 or changed (with SHA-256) goes to evidence/host-candidate/runtime-extras-<runtime>.json.
 
 Usage:
@@ -26,6 +26,7 @@ import json
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +111,46 @@ def locales(runtime, report):
     report["locales"] = changed
 
 
+def editor_resources(runtime, report):
+    """只处理已装配副本。参考 web-apps/build/sprites 的 docformats symbol 规则。"""
+    apps = runtime / "editors/web-apps/apps"
+    icons = apps / "common/main/resources/img/doc-formats"
+    sprite = icons / "formats@2.5x.svg"
+    if not sprite.exists():
+        ns = "http://www.w3.org/2000/svg"
+        ET.register_namespace("", ns)
+        svg = ET.Element(f"{{{ns}}}svg")
+        for path in sorted(icons.glob("*.svg")):
+            symbol = ET.parse(path).getroot()
+            symbol.tag = f"{{{ns}}}symbol"
+            symbol.set("id", path.stem)
+            w, h = symbol.attrib.pop("width"), symbol.attrib.pop("height")
+            symbol.attrib.setdefault("viewBox", f"0 0 {w} {h}")
+            # 不同源文件可能复用同名的剪裁路径。
+            for child in symbol.iter():
+                if child is not symbol and child.get("id"):
+                    child.set("id", path.stem + "-" + child.get("id"))
+                for key, value in child.attrib.items():
+                    if "url(#" in value:
+                        child.set(key, value.replace("url(#", "url(#" + path.stem + "-"))
+            svg.append(symbol)
+        if not len(svg):
+            raise ValueError(f"未找到文件格式图标 {icons}")
+        ET.ElementTree(svg).write(sprite, encoding="utf-8", xml_declaration=False)
+        report["format_icons"] = {"count": len(svg), "sha256": sha256(sprite)}
+
+    # 当前中文包只有英文离线帮助。直接走内置默认语言路径，避免探测不存在的 zh/Contents.json，
+    # 同时保持目录、公式直链、图片等内容共用同一个真实的英文根目录。
+    desktop = apps / "common/main/lib/controller/Desktop.js"
+    source = desktop.read_bytes()
+    key = b"build_url('resources/help/', Common.Locale.getCurrentLanguage(),"
+    help_dirs = list(apps.glob("*/main/resources/help/en/Contents.json"))
+    if help_dirs and not any(apps.glob("*/main/resources/help/zh/Contents.json")) and source.count(key) == 2:
+        before = sha256(desktop)
+        desktop.write_bytes(source.replace(key, b"build_url('resources/help/', Common.Locale.getDefaultLanguage(),"))
+        report["offline_help"] = {"sha256_before": before, "sha256_after": sha256(desktop), "roots": len(help_dirs)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("runtime", type=Path)
@@ -128,6 +169,7 @@ def main():
               "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat()}
     ok = themes(runtime, work, report)
     locales(runtime, report)
+    editor_resources(runtime, report)
     report["ok"] = ok
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     with open(record_path, "x", encoding="utf-8", newline="\n") as handle:

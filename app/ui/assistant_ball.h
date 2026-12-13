@@ -73,6 +73,7 @@ public:
     // A reply card with buttons (setup steps, "run this?" confirmations).
     // Each button works once; afterwards the card's buttons are disabled.
     using CardAction = QPair<QString, std::function<void()>>;
+    void showSuccess(const QString& title, const QString& text);
     void showCard(const QString& title, const QString& text, const QList<CardAction>& actions, bool ok = true);
     // A card whose body is formatted (a preview of what goes into the document: tables,
     // headings, lists), given as the HTML markdownToHtml writes for bubbles.
@@ -202,7 +203,7 @@ private:
     void animateScale(qreal target);
     void submit();
     void addUserMessage(const QString& text);
-    void addAssistantMessage(const QString& title, const QString& text, bool ok, const QString& quote = {}, bool rich = false);
+    void addAssistantMessage(const QString& title, const QString& text, bool ok, const QString& quote = {}, bool rich = false, bool completed = false);
     bool m_richCard = false; // the next card's body is HTML
     QVBoxLayout* lastBubbleLayout(QWidget** bubble) const;
     void addButtons(const QList<ReplyAction>& actions);
@@ -219,6 +220,9 @@ private:
     QPointer<QWidget> m_anchor;
     QPointer<QWidget> m_area;
     QWidget* m_content = nullptr; // capsule input and messages; fades with expansion
+    void followBottom();
+    bool m_followBottom = true;
+    QVariantAnimation* m_scrollAnimation = nullptr;
     QScrollArea* m_scroll = nullptr;
     QVBoxLayout* m_messages = nullptr;
     QWidget* m_welcome = nullptr;

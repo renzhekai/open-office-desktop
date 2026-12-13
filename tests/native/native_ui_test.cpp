@@ -37,6 +37,8 @@
 #include <QPointer>
 #include <QPrinter>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QEventLoop>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -1471,6 +1473,67 @@ private slots:
             if (config.stiffness == kSpringPop.stiffness) QVERIFY(peak > 1.05);
         }
         QCOMPARE(kSpringSlide.precision, 0.35);
+    }
+
+    void narrowCardsWrapAndFollowOnlyAtBottom()
+    {
+        for (bool dark : {false, true}) {
+            QWidget anchor;
+            anchor.resize(dark ? 320 : 360, 620);
+            anchor.show();
+            openoffice::AssistantBall ball(&anchor);
+            ball.setDarkTheme(dark);
+            ball.setDocked(true);
+            ball.show();
+            QList<openoffice::AssistantBall::ReplyAction> actions;
+            for (auto title : QStringLiteral("插入文档 换个风格 重写 复制 再扩写").split(' ')) actions.append({title, {}});
+            ball.showRichReply(QStringLiteral("排版"), QStringLiteral("中职专业学习与未来职业发展。").repeated(100), actions);
+            auto* scroll = ball.findChild<QScrollArea*>(QStringLiteral("assistantScroll"));
+            auto* bar = scroll->verticalScrollBar();
+            auto* area = ball.findChild<QWidget*>(QStringLiteral("assistantActions"));
+            QVERIFY(area);
+            QTRY_VERIFY(area->height() >= 60 && bar->maximum() > 0);
+            QTest::qWait(480);
+            QTRY_COMPARE(bar->value(), bar->maximum());
+            const auto buttons = area->findChildren<QPushButton*>();
+            QCOMPARE(buttons.size(), 5);
+            for (auto* button : buttons) {
+                QVERIFY(button->width() >= button->fontMetrics().horizontalAdvance(button->text()) + 28);
+                QVERIFY(area->rect().contains(button->geometry()));
+                QVERIFY(scroll->viewport()->rect().contains(QRect(button->mapTo(scroll->viewport(), QPoint()), button->size())));
+            }
+            ball.beginReply(QStringLiteral("按要求改写"));
+            ball.endReply(QStringLiteral("改写后的段落。").repeated(120), true, {{QStringLiteral("替换原文"), {}}});
+            QTest::qWait(520);
+            QTRY_COMPARE(bar->value(), bar->maximum());
+            bar->triggerAction(QAbstractSlider::SliderToMinimum);
+            ball.showCard(QStringLiteral("排版提示"), openoffice::layoutGuidance(QStringLiteral("分成两栏")), {});
+            QTest::qWait(480);
+            QCOMPARE(bar->value(), 0);
+            auto marks = ball.findChildren<QWidget*>(QStringLiteral("assistantStatusMark"));
+            QCOMPARE(marks.last()->accessibleName(), QStringLiteral("提示"));
+            ball.beginReply(QStringLiteral("改写"));
+            ball.endReply(QStringLiteral("没有完成"), false);
+            QCOMPARE(ball.findChildren<QWidget*>(QStringLiteral("assistantStatusMark")).last()->accessibleName(), QStringLiteral("失败"));
+            ball.showSuccess(QStringLiteral("修改格式"), QStringLiteral("已改好"));
+            QCOMPARE(ball.findChildren<QWidget*>(QStringLiteral("assistantStatusMark")).last()->accessibleName(), QStringLiteral("成功"));
+        }
+    }
+
+    void localLayoutAndStyleCardsWithoutModel()
+    {
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.outlineValue = {{"blocks", QJsonArray{QJsonObject{{"id", "P1"}, {"text", QStringLiteral("中职专业学习与未来职业发展。")}}}}};
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.findChild<openoffice::AssistantBall*>();
+        openFixture(window, engine, "text-table.docx");
+        panel->expand();
+        panel->submitText(QStringLiteral("分成两栏"));
+        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("布局 → 列 → 二")));
+        panel->submitText(QStringLiteral("帮我把这篇论文整体美化一下样式"));
+        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("保留正文字体")));
+        QVERIFY(window.localAssistant()->state() != openoffice::LocalAiState::Thinking);
     }
 
     void copyFeedbackButtonHolds2500msAndFadesOut()

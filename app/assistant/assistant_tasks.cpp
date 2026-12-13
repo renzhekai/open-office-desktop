@@ -251,6 +251,7 @@ RequestKind classifyRequest(const QString& text, bool hasSelection)
     static const QRegularExpression write(QStringLiteral(
         "^(请你?|麻烦你?|你)?(帮我|给我|替我)?(写|起草|草拟|拟|撰写|编写|生成|写作)"));
     if (write.match(request).hasMatch()) return RequestKind::Write;
+    if (unsupportedDocumentLayout(request)) return RequestKind::DocumentLayout;
     return RequestKind::Chat;
 }
 
@@ -373,8 +374,12 @@ QJsonArray taskMessages(const TaskSpec& spec, const TaskInput& input)
         user = spec.id == QStringLiteral("write")
             ? QStringLiteral("请按下面的要求写：\n") + input.detail.trimmed()
             : QStringLiteral("请写一份%1。用户提供的信息：\n%2").arg(spec.title, input.detail.trimmed());
+        const DraftLength length = draftLength(input.detail);
+        if (length.maximum > 0) {
+            user += QStringLiteral("\n仅统计正文汉字和字母数字，不含标题、个人信息、标点和空白。正文目标 %1 字，不超过 %2 字。")
+                .arg((length.minimum + length.maximum) / 2).arg(length.maximum);
+        }
         if (input.insist && !input.text.isEmpty()) {
-            const DraftLength length = draftLength(input.detail);
             user += QStringLiteral("\n上一稿正文约 %1 字，要求%2，距目标还差约 %3 字。请扩写内容，保留原有结构及【】空栏，返回完整新稿。\n%4")
                 .arg(countDraftBodyChars(input.text)).arg(length.label).arg(qMax(0, length.minimum - countDraftBodyChars(input.text))).arg(input.text);
         }
@@ -2364,11 +2369,14 @@ QJsonObject explicitBodyFormat(const QString& text)
         const double n = ind.captured(1).toDouble(&ok);
         out.insert(QStringLiteral("firstLineIndentChars"), ok ? n : 2);
     }
-    static const QRegularExpression spacing(QStringLiteral("([0-9]+(?:\\.[0-9]+)?|单|双)\\s*倍\\s*行距"));
+    static const QRegularExpression spacing(QStringLiteral(
+        "([0-9]+(?:\\.[0-9]+)?|单|双)\\s*倍\\s*行距|"
+        "行距\\s*(?:调整|设置|改|调|设|变)?[成为到是：:]?\\s*([0-9]+(?:\\.[0-9]+)?|单|双)(?![0-9.]|\\s*(?:磅|pt|厘米))\\s*倍?"));
     const auto line = spacing.match(text);
     if (line.hasMatch()) {
-        const QString n = line.captured(1);
-        out.insert(QStringLiteral("lineHeight"), n == QStringLiteral("单") ? 1 : n == QStringLiteral("双") ? 2 : n.toDouble());
+        const QString n = line.captured(1).isEmpty() ? line.captured(2) : line.captured(1);
+        const double value = n == QStringLiteral("单") ? 1 : n == QStringLiteral("双") ? 2 : n.toDouble();
+        if (value >= 1 && value <= 10) out.insert(QStringLiteral("lineHeight"), value);
     }
     static const QRegularExpression gap(QStringLiteral("段(前|后)\\s*([0-9]+(?:\\.[0-9]+)?)\\s*磅"));
     for (auto it = gap.globalMatch(text); it.hasNext();) {
@@ -2392,18 +2400,89 @@ DraftLength draftLength(const QString& request)
 
 int countDraftBodyChars(const QString& markdown)
 {
-    QString body = stripThinking(markdown);
-    body.remove(QRegularExpression(QStringLiteral("^\\s*(?:#{1,6}\\s+[^\\n]+|(?:班级|姓名|学号)[：:].*)$"), QRegularExpression::MultilineOption));
+    QString body = draftMarkdown(markdown);
+    body.remove(QRegularExpression(QStringLiteral("^\\s*(?:#{1,6}\\s+[^\\n]+|(?:\\*{1,2})?(?:班级|姓名|学号)[：:].*)$"), QRegularExpression::MultilineOption));
     body.replace(QRegularExpression(QStringLiteral("\\[([^\\]]+)\\]\\([^)]*\\)")), QStringLiteral("\\1"));
     int count = 0;
     for (const auto point : body.toUcs4()) if (QChar::isLetterOrNumber(point)) ++count;
     return count;
 }
 
+bool needsDraftExpansion(const QString& markdown, const DraftLength& length, bool retried)
+{
+    return !retried && length.minimum > 0 && countDraftBodyChars(markdown) < length.minimum;
+}
+
+QString layoutGuidance(const QString& text)
+{
+    static const QList<QPair<QRegularExpression, QString>> paths{
+        {phrase("分栏|[两二双2]栏|分成?\\s*[两二2]\\s*栏"), QStringLiteral("布局 → 列")},
+        {phrase("多栏|[三四五3-9]栏"), QStringLiteral("布局 → 列 → 自定义列")},
+        {phrase("页眉|页脚"), QStringLiteral("插入 → 页眉和页脚")},
+        {phrase("目录"), QStringLiteral("引用 → 目录")},
+        {phrase("水印"), QStringLiteral("布局 → 水印")},
+        {phrase("脚注"), QStringLiteral("引用 → 脚注")},
+        {phrase("尾注"), QStringLiteral("引用 → 脚注 → 插入尾注")},
+        {phrase("批注"), QStringLiteral("插入 → 批注")},
+        {phrase("页边距"), QStringLiteral("布局 → 页边距")},
+        {phrase("字符间距|字间距"), QStringLiteral("开始 → 字体高级设置 ↘ → 字体")},
+        {phrase("底纹|段落边框"), QStringLiteral("开始 → 段落设置 ↘ → 边框和填充")}
+    };
+    QStringList menus;
+    for (const auto& path : paths)
+        if (path.first.match(text).hasMatch()) menus << path.second;
+    if (menus.isEmpty()) return {};
+    if (phrase("[两二双2]\\s*栏").match(text).hasMatch()) menus[0] += QStringLiteral(" → 二");
+    return QStringLiteral("目前还不支持自动设置这项排版，文档未改动。请在上方“%1”中设置。").arg(menus.join(QStringLiteral("”、“")));
+}
+
 bool unsupportedDocumentLayout(const QString& text)
 {
-    static const QRegularExpression pattern(QStringLiteral("分栏|字符间距|字间距|页边距|底纹|段落边框|底纹边框"));
-    return pattern.match(text).hasMatch();
+    return !layoutGuidance(text).isEmpty();
+}
+
+bool wholeDocumentStyleRequest(const QString& text)
+{
+    return !isQuestion(text) && !phrase("表格|单元格|选中|这段|这一段|第.{1,3}段").match(text).hasMatch()
+        && phrase("整体美化|美化(?:一下)?(?:样式|排版|全文|整篇)|统一排版美化|换个.{0,8}风格|(?:论文|全文|整篇|文档).{0,8}美化").match(text).hasMatch();
+}
+
+static bool headingParagraph(const OutlineParagraph& p)
+{
+    return phrase("^(?:Heading|Title|标题)").match(p.style).hasMatch()
+        || (p.text.size() <= 40 && (p.bold || p.size >= 15 || p.align == QStringLiteral("center")))
+        || phrase("^(?:[一二三四五六七八九十]+、|\\d+[.、]\\s*)?（?(引言|结论|结语|前言)）?$").match(p.text.trimmed()).hasMatch();
+}
+
+int rewriteParagraph(const QString& request, const QList<OutlineParagraph>& paragraphs)
+{
+    if (isQuestion(request) || !phrase("改写|重写|润色|扩写|精简|缩写|改得|改成|改为|优化|修改|加强|生动|有力量").match(request).hasMatch())
+        return 0;
+    static const QRegularExpression position(QStringLiteral("最后\\s*[一1]?\\s*段|结尾段|末段|开头段|首段|第\\s*([0-9一二三四五六七八九十]+)\\s*段|引言|结论"));
+    auto matches = position.globalMatch(request);
+    if (!matches.hasNext()) return 0;
+    const auto m = matches.next();
+    if (matches.hasNext() || request.contains(QStringLiteral("倒数"))) return -1;
+    const QString where = m.captured();
+    const bool section = where == QStringLiteral("引言") || where == QStringLiteral("结论");
+    QList<int> body;
+    bool inSection = false;
+    for (const auto& p : paragraphs) {
+        const QString text = p.text.trimmed();
+        if (text.isEmpty() || phrase("^(班级|姓名|学号)[：:]").match(text).hasMatch()) continue;
+        if (section && text.contains(where) && headingParagraph(p)) { inSection = true; continue; }
+        if (headingParagraph(p)) {
+            if (inSection) return -1;
+            continue;
+        }
+        if (inSection || (section && text.startsWith(where))) return p.number;
+        body << p.number;
+    }
+    if (body.isEmpty()) return -1;
+    if (where.startsWith(QStringLiteral("最后")) || where == QStringLiteral("末段") || where == QStringLiteral("结尾段")
+        || where == QStringLiteral("结论")) return body.last();
+    const int index = m.captured(1).isEmpty() ? 1 : ordinal(m.captured(1));
+    return body.value(index - 1, -1);
 }
 
 QList<PlannedEdit> requestedDocumentFormats(const QString& request, const QList<OutlineParagraph>& paragraphs,
@@ -2440,6 +2519,13 @@ QList<PlannedEdit> requestedDocumentFormats(const QString& request, const QList<
         if (target.found) current = target;
         if (formats.isEmpty()) continue;
         anyFormat = true;
+        if (!current.found && !hasSelection && !shown.isEmpty()
+            && explicitBodyFormat(clause).contains(QStringLiteral("lineHeight"))
+            && !phrase("第|选中|这段|那段|最后|开头|结尾|标题|正文|当前|段落").match(clause).hasMatch()) {
+            current.found = true;
+            current.paragraphs = shown.keys();
+            std::sort(current.paragraphs.begin(), current.paragraphs.end());
+        }
         if (!current.found) {
             if (!hasSelection) {
                 clear = false;
@@ -2513,7 +2599,8 @@ QList<PlannedEdit> requestedDocumentFormats(const QString& request, const QList<
         for (int number : current.paragraphs) people << shown.value(number);
         QStringList numbers;
         for (int number : current.paragraphs) numbers << QString::number(number);
-        arguments.insert(QStringLiteral("paragraphs"), numbers.join(QLatin1Char(',')));
+        arguments.insert(QStringLiteral("paragraphs"), current.paragraphs.size() == shown.size() && numbers.size() > 1
+            ? QStringLiteral("all") : numbers.join(QLatin1Char(',')));
         QString place = numbersText(people, QStringLiteral("段"));
         if (current.paragraphs.size() == 1 && byNumber.value(current.paragraphs.first())) {
             QString text = byNumber.value(current.paragraphs.first())->text.simplified();
@@ -2639,6 +2726,45 @@ QList<PlannedEdit> defaultTableStyle(const TableGrid& grid, int table)
                           {QStringLiteral("format.cells"), column, CommandSource::Assistant}});
         }
     return edits;
+}
+
+QList<PlannedEdit> documentStylePlan(const QList<OutlineParagraph>& paragraphs, const DocumentStyle& style)
+{
+    const auto& pack = style.pack;
+    QList<int> titles, headings, bodies;
+    bool first = true;
+    for (const auto& p : paragraphs) {
+        const auto text = p.text.trimmed();
+        if (text.isEmpty()) continue;
+        if (first && text.size() <= 48 && !phrase("[。！？，；]$").match(text).hasMatch()) titles << p.number;
+        else if (headingParagraph(p) && !phrase("^(班级|姓名|学号)[：:]").match(text).hasMatch()) headings << p.number;
+        else bodies << p.number;
+        first = false;
+    }
+    QList<PlannedEdit> result;
+    const auto add = [&result](const QList<int>& numbers, const QString& label, QJsonObject format) {
+        // 命令协议中段落范围最多 40 个字符，长文按组拆分。
+        QStringList group;
+        for (int number : numbers) {
+            group << QString::number(number);
+            if (group.join(QLatin1Char(',')).size() < 35 && number != numbers.last()) continue;
+            format.insert(QStringLiteral("paragraphs"), group.join(QLatin1Char(',')));
+            AssistantCommand command{QStringLiteral("format.paragraphs"), format, CommandSource::Assistant};
+            result.append({label, {}, describeCommand(command).section(QChar(0xff1a), -1), {}, command});
+            group.clear();
+        }
+    };
+    const auto heading = [&](bool title) {
+        return QJsonObject{{"bold", true}, {"color", style.palette.ink}, {"font", pack.headingFont},
+                           {"fontSize", qRound(title ? pack.titleSize : pack.headingSize)},
+                           {"align", title ? pack.titleAlign : QStringLiteral("left")}, {"firstLineIndentChars", 0},
+                           {"spaceBefore", title ? 0 : 8}, {"spaceAfter", title ? 10 : 4}};
+    };
+    add(titles, QStringLiteral("主标题"), heading(true));
+    add(headings, QStringLiteral("小标题"), heading(false));
+    add(bodies, QStringLiteral("正文"), {{"color", style.palette.text}, {"spaceBefore", 0},
+        {"spaceAfter", pack.spaceAfter}, {"align", QStringLiteral("justify")}});
+    return result;
 }
 
 QList<PlannedEdit> defaultDocumentStyle(const QList<OutlineParagraph>& paragraphs)
