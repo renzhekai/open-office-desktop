@@ -35,6 +35,19 @@ class AssistantTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void sheetCommands3a()
+    {
+        const AssistantCommand format{"cells.conditionalFormat", {{"range", "B2:B20"}, {"rule", "greaterThan"}, {"value", "100"}}};
+        QVERIFY(validateCommand(format).ok);
+        QVERIFY(!validateCommand({"cells.conditionalFormat", {{"range", "B2:B20"}, {"rule", "between"}, {"value", "1"}}}).ok);
+        QVERIFY(!validateCommand({"cells.sort", {}}).ok);
+        QVERIFY(validateCommand({"cells.sort", {{"keys", "A:asc,C:desc"}}}).ok);
+        QVERIFY(!validateCommand({"cells.sort", {{"keys", "A:wrong"}}}).ok);
+        for (const auto& text : {"冻结首行", "冻结前 2 行 1 列", "取消冻结", "把 B2:B20 大于 100 的标红", "给 C2:C10 加上色阶", "给 D2:D15 加数据条", "先按 A 列升序再按 C 列降序排序"}) {
+            const auto command = directSheetCommand(text);
+            QVERIFY2(command && validateCommand(*command).ok, text);
+        }
+    }
     void wordLayoutCommands()
     {
         const QList<QPair<AssistantCommand, QString>> cases{

@@ -333,10 +333,17 @@ QList<CommandSpec> buildCatalog()
          {A{QStringLiteral("pagesWide"), ArgumentType::Integer, false, 0, QStringLiteral("横向排成几页宽，1 到 10；0 为取消缩放。不给就是 1。"), {}, 0, 10},
           sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
+        {QStringLiteral("cells.conditionalFormat"), QStringLiteral("条件格式"), QStringLiteral("为单元格区域添加条件格式。"),
+         {addressArgument("range", true, "单元格区域"),
+          A{"rule", ArgumentType::Choice, true, 0, "条件规则", {"greaterThan", "lessThan", "between", "equal", "notEqual", "greaterOrEqual", "lessOrEqual", "textContains", "top10", "colorScale", "dataBar"}},
+          A{"value", ArgumentType::String, false, 100, "条件值"}, A{"value2", ArgumentType::String, false, 100, "第二个条件值"},
+          colorArgument("fillColor", "填充颜色", false), colorArgument("textColor", "文字颜色", false), boolArgument("bold", "加粗"), sheetArgument()},
+         CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
         {QStringLiteral("cells.sort"), QStringLiteral("排序"),
          QStringLiteral("把 range（不给就是整张表的已用范围）的行按 by 这一列排序：order 为 asc 从小到大（默认），desc 从大到小。"
                         "表头那一行不动。可用撤销恢复。"),
-         {A{QStringLiteral("by"), ArgumentType::Column, true, 40, QStringLiteral("按哪一列排序：列字母（例如 C）或表头上的名字（例如 销售额）。")},
+         {A{QStringLiteral("by"), ArgumentType::Column, false, 40, QStringLiteral("按哪一列排序：列字母或表头名称。")},
+          A{"keys", ArgumentType::Lines, false, 40, "排序列和方向，最多五项。", {}, 0, 5}, boolArgument("hasHeader", "首行为表头"),
           A{QStringLiteral("order"), ArgumentType::Choice, false, 0, QStringLiteral("asc（从小到大，默认）或 desc（从大到小）。"),
             {QStringLiteral("asc"), QStringLiteral("desc")}},
           addressArgument(QStringLiteral("range"), false, QStringLiteral("要排序的范围，例如 A1:D9；不给就是已用范围。")),
@@ -620,6 +627,7 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             if (qAbs(total - 100) > 0.010001) return failure("invalid_argument", "各列宽度百分比之和应为 100。");
             continue;
         }
+        if (argument.name == "keys" && value.isString()) continue;
         if (argument.type == ArgumentType::Grid || argument.type == ArgumentType::Lines) {
             // Rows of cells, or lines: arrays of texts (numbers are taken as their text).
             const bool grid = argument.type == ArgumentType::Grid;
@@ -669,6 +677,23 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             return failure("invalid_argument", QStringLiteral("参数 %1 只能是 %2。").arg(argument.name, argument.choices.join(QStringLiteral("、"))));
     }
     const auto& args = command.arguments;
+    if (command.name == "cells.conditionalFormat") {
+        const QString rule = args.value("rule").toString();
+        if (rule != "top10" && rule != "colorScale" && rule != "dataBar" && args.value("value").toString().trimmed().isEmpty())
+            return failure("missing_argument", "请提供条件值。 ");
+        if (rule == "between" && args.value("value2").toString().trimmed().isEmpty())
+            return failure("missing_argument", "请提供第二个条件值。 ");
+    }
+    if (command.name == "cells.sort") {
+        if (!args.contains("by") && !args.contains("keys")) return failure("missing_argument", "请指定排序列。 ");
+        if (args.contains("keys")) {
+            const auto v = args.value("keys");
+            const auto list = v.isString() ? v.toString().split(',') : v.toVariant().toStringList();
+            static const QRegularExpression keyPattern("^[A-Za-z]{1,3}(?::(?:asc|desc))?$");
+            if (list.isEmpty() || list.size() > 5) return failure("invalid_argument", "排序键须为一至五项。 ");
+            for (const auto& key : list) if (!keyPattern.match(key.trimmed()).hasMatch()) return failure("invalid_argument", "排序键格式无效。 ");
+        }
+    }
     if ((command.name == "page.setup" || command.name == "document.headerFooter" || command.name == "table.style")
         && args.size() == int(args.contains("table")))
         return failure("missing_argument", "请指定至少一项要修改的设置。");
@@ -901,6 +926,18 @@ QString describeCommand(const AssistantCommand& command)
         const QString range = a.value(QStringLiteral("range")).toString().trimmed().toUpper();
         return range.isEmpty() ? QStringLiteral("整张表") : range + QLatin1Char(' ');
     };
+    if (command.name == "cells.conditionalFormat")
+        return onSheet + QStringLiteral("给 %1 添加条件格式 %2").arg(a["range"].toString(), a["rule"].toString());
+    if (command.name == "cells.sort" && a.contains("keys")) {
+        const auto v = a.value("keys");
+        const QStringList keys = v.isString() ? v.toString().split(',') : v.toVariant().toStringList();
+        QStringList parts;
+        for (const QString& key : keys) {
+            const auto p = key.trimmed().split(':');
+            parts << QStringLiteral("按%1%2").arg(columnWords(p.value(0)), p.value(1) == "desc" ? "降序" : "升序");
+        }
+        return onSheet + whole() + parts.join("，再") + "排序";
+    }
     if (command.name == QStringLiteral("cells.sort"))
         return onSheet + QStringLiteral("%1按%2%3排序（表头不动）").arg(whole(), column("by"),
             a.value(QStringLiteral("order")).toString() == QStringLiteral("desc") ? QStringLiteral("从大到小") : QStringLiteral("从小到大"));

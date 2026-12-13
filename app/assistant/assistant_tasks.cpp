@@ -2842,6 +2842,29 @@ std::optional<AssistantCommand> directWordLayoutCommand(const QString& text)
     return {};
 }
 
+std::optional<AssistantCommand> directSheetCommand(const QString& text)
+{
+    if (isQuestion(text)) return {};
+    QString s = text.trimmed();
+    auto cmd = [](const QString& n, const QJsonObject& a) { return AssistantCommand{n, a, CommandSource::User}; };
+    if (phrase("取消冻结").match(s).hasMatch()) return cmd("sheet.freeze", {{"unfreeze", true}});
+    auto m = phrase(R"(冻结(?:首行|第一行|前\s*([0-9一二三四五六七八九十]+)\s*行)(?:\s*前?\s*([0-9一二三四五六七八九十]+)\s*列)?)").match(s);
+    if (m.hasMatch() && s.contains("冻结")) {
+        int rows = s.contains("首行") || s.contains("第一行") ? 1 : m.captured(1).isEmpty() ? 0 : ordinal(m.captured(1));
+        int cols = m.captured(2).isEmpty() ? 0 : ordinal(m.captured(2));
+        return cmd("sheet.freeze", {{"rows", rows}, {"columns", cols}});
+    }
+    m = phrase(R"((?:把|将)?\s*([A-Z]{1,3}[0-9]+:[A-Z]{1,3}[0-9]+)\s*(?:大于|超过)\s*([0-9.]+)\s*(?:的)?标红)").match(s);
+    if (m.hasMatch()) return cmd("cells.conditionalFormat", {{"range", m.captured(1)}, {"rule", "greaterThan"}, {"value", m.captured(2)}, {"fillColor", "#FF0000"}});
+    m = phrase(R"(给\s*([A-Z]{1,3}[0-9]+:[A-Z]{1,3}[0-9]+)\s*加上色阶)").match(s);
+    if (m.hasMatch()) return cmd("cells.conditionalFormat", {{"range", m.captured(1)}, {"rule", "colorScale"}});
+    m = phrase(R"(给\s*([A-Z]{1,3}[0-9]+:[A-Z]{1,3}[0-9]+)\s*加数据条)").match(s);
+    if (m.hasMatch()) return cmd("cells.conditionalFormat", {{"range", m.captured(1)}, {"rule", "dataBar"}});
+    m = phrase(R"(先按\s*([A-Z]{1,3})\s*列?升序再按\s*([A-Z]{1,3})\s*列?降序排序)").match(s);
+    if (m.hasMatch()) return cmd("cells.sort", {{"keys", QJsonArray{m.captured(1) + ":asc", m.captured(2) + ":desc"}}});
+    return {};
+}
+
 QString layoutGuidance(const QString& text)
 {
     static const QList<QPair<QRegularExpression, QString>> paths{

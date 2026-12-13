@@ -73,6 +73,13 @@ private slots:
         QCOMPARE(help["example"].toObject()["columns"].toInt(), 2);
         QCOMPARE(status({"call", "page.setup", "--arg", "columns=4"}), 2);
     }
+    void sheetTools()
+    {
+        QSet<QString> names;
+        for (const auto& tool : run({"tools", "--kind", "spreadsheet"}, RUNTIME).toArray()) names.insert(tool.toObject()["name"].toString());
+        QVERIFY(names.contains("cells.conditionalFormat"));
+        QVERIFY(invoke({"tool-help", "cells.conditionalFormat"})["inputSchema"].isObject());
+    }
     void catalog()
     {
         const auto tools=run({"tools"},RUNTIME).toArray();

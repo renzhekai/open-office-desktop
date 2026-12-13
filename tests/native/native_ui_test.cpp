@@ -2351,6 +2351,16 @@ private slots:
         QTRY_VERIFY(window.documentOpened());
         QCOMPARE(window.localAssistant()->documentKind(), QStringLiteral("spreadsheet"));
 
+        for (const auto& request : {QStringLiteral("冻结首行"), QStringLiteral("把 B2:B20 大于 100 的标红"),
+                                    QStringLiteral("先按 A 列升序再按 C 列降序排序")}) {
+            const int calls = engine.editorCommandCalls;
+            panel->submitText(request);
+            QTRY_VERIFY(button(QStringLiteral("执行")) != nullptr);
+            QCOMPARE(engine.editorCommandCalls, calls);
+            QVERIFY(button(QStringLiteral("不要")) != nullptr);
+            button(QStringLiteral("不要"))->click();
+        }
+
         // It says what it can do here.
         panel->expand();
         QTRY_COMPARE(panel->quickContext(), QStringLiteral("公式、排序筛选、图表、美化")); // whole, beside the model button

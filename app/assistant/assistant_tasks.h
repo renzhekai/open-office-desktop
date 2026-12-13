@@ -73,6 +73,7 @@ QString layoutGuidance(const QString& text);
 bool wholeDocumentStyleRequest(const QString& text);
 bool wordLayoutRequest(const QString& text);
 std::optional<AssistantCommand> directWordLayoutCommand(const QString& text);
+std::optional<AssistantCommand> directSheetCommand(const QString& text);
 bool unsupportedDocumentLayout(const QString& text);
 bool isQuestion(const QString& request);
 

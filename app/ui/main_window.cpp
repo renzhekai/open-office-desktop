@@ -2242,6 +2242,26 @@ void MainWindow::askLocalAi(const QString& text)
     // conversation with the commands written for it ("写一页…" adds a slide, not a draft).
     if (m_openedKind != DocumentKind::Text) {
         const bool sheet = m_openedKind == DocumentKind::Spreadsheet;
+        if (sheet) {
+            if (const auto direct = directSheetCommand(text)) {
+                const auto check = validateCommand(*direct);
+                if (!check.ok) m_assistantBall->showCard("表格参数", check.message, {}, false);
+                else {
+                    const auto key = documentKey();
+                    m_assistantBall->showCard(findCommand(direct->name)->title, describeCommand(*direct), {
+                        {"执行", [this, key, command = *direct] {
+                            if (key != documentKey() || !m_documentOpened) {
+                                m_assistantBall->showCard("表格提示", "文档已切换，请重新确认。", {}, false); return;
+                            }
+                            runAssistantCommand(command);
+                        }},
+                        {"不要", [this] { m_assistantBall->showCard("已取消", "表格未改动。", {}); }}
+                    }, true);
+                }
+                updateAssistantWorking();
+                return;
+            }
+        }
         readForAssistant(sheet ? QStringLiteral("sheet.read") : QStringLiteral("slides.read"), [this, text, sheet](const CommandOutcome& read) {
             const QString content = read.ok ? (sheet ? sheetContext(read.value) : slidesContext(read.value)) : QString();
             const auto ask = [this, text](const QString& context) {
@@ -3789,7 +3809,8 @@ void MainWindow::handleProposedCommand(const AssistantCommand& proposed)
     const QString onSheet = command.arguments.value(QStringLiteral("sheet")).toString();
     if (!m_sheetRead.isEmpty() && (onSheet.isEmpty() || onSheet == m_sheetRead.value(QStringLiteral("sheet")).toString())) {
         const QString request = m_localAi->lastRequest();
-        const char* key = command.name == QStringLiteral("cells.sort") ? "by" : command.name == QStringLiteral("cells.filter") ? "column" : nullptr;
+        const char* key = command.name == QStringLiteral("cells.sort") && !command.arguments.contains(QStringLiteral("keys"))
+            ? "by" : command.name == QStringLiteral("cells.filter") ? "column" : nullptr;
         if (key) {
             const QStringList values = filterValues(command.arguments);
             const QString chosen = command.arguments.value(QLatin1String(key)).toString();

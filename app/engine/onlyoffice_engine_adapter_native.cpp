@@ -296,7 +296,7 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("format.text"), QStringLiteral("selection.select"),
                                    QStringLiteral("format.read"), QStringLiteral("format.selection"),
                                    QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
-                                   QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
+                                   QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.freeze"),
                                    QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
@@ -310,7 +310,7 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
     if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
         || name == "table.style" || name == "format.paragraphs") return kind == DocumentKind::Text;
     static const QStringList sheet{QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
-                                   QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
+                                   QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.freeze")};
     static const QStringList slides{QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText")};
@@ -480,8 +480,9 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
         {QStringLiteral("cells.fit"), {{"range", false, 20, {}, 'a'}, sheet()}},
         {QStringLiteral("sheet.printFit"), {{"pagesWide", false, 0, {}, 'i', 0, 10}, sheet()}},
         {QStringLiteral("sheet.freeze"), {{"rows", false, 0, {}, 'i', 0, 1048575}, {"columns", false, 0, {}, 'i', 0, 16383}, sheet(), flag("unfreeze")}},
-        {QStringLiteral("cells.sort"), {{"by", true, 40, {}, 'k'}, {"order", false, 0, {QStringLiteral("asc"), QStringLiteral("desc")}},
-                                        {"range", false, 20, {}, 'a'}, flag("header"), sheet()}},
+        {QStringLiteral("cells.sort"), {{"by", false, 40, {}, 'k'}, {"keys", false, 40, {}, 'l', 0, 5}, {"order", false, 0, {QStringLiteral("asc"), QStringLiteral("desc")}},
+                                        {"range", false, 20, {}, 'a'}, flag("header"), flag("hasHeader"), sheet()}},
+        {QStringLiteral("cells.conditionalFormat"), {{"range", true, 20, {}, 'a'}, {"rule", true, 0, {"greaterThan", "lessThan", "between", "equal", "notEqual", "greaterOrEqual", "lessOrEqual", "textContains", "top10", "colorScale", "dataBar"}}, {"value", false, 100, {}}, {"value2", false, 100, {}}, {"fillColor", false, 0, {}, 'c'}, {"textColor", false, 0, {}, 'c'}, flag("bold"), sheet()}},
         {QStringLiteral("cells.filter"), {{"column", true, 40, {}, 'k'}, {"values", false, 100, {}, 'l', 0, 20},
                                           {"condition", false, 60, {}}, {"top", false, 0, {}, 'i', 1, 500},
                                           {"bottom", false, 0, {}, 'i', 1, 500}, {"range", false, 20, {}, 'a'}, sheet()}},
@@ -547,6 +548,7 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 
 bool editorArgumentsValid(const QString& name, const QJsonObject& arguments)
 {
+    if (name == "cells.sort" || name == "cells.conditionalFormat") return validateCommand({name, arguments}).ok;
     if (name == QStringLiteral("slide.add")) return validateCommand({name, arguments}).ok;
     const QList<EngineArgument> allowed = editorCommandArguments().value(name);
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
@@ -1099,9 +1101,16 @@ edit(function(){if(has(args.sheet))sh.SetActive();view.setPrintScale(pages,0,100
 const char* const kCellsSortScript = R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
 var ws=sh.worksheet,box=rangeOf(ws,args.range);if(!box){reply(false,'bad_address',{range:args.range});return;}
+if(has(args.keys)){
+ var items=Array.isArray(args.keys)?args.keys:String(args.keys).split(','), cols=[];
+ for(var j=0;j<items.length;j++){var p=String(items[j]).trim().split(':'),c=columnIn(ws,box,p[0]);if(c<box.c1||c>box.c2){reply(false,'no_column',{column:p[0]});return;}cols.push({c:c,order:p[1]==='desc'?'xlDescending':'xlAscending'});}
+ var head=headerOf(ws,box,has(args.hasHeader)?args.hasHeader:args.header);
+ edit(function(){if(has(args.sheet))sh.SetActive();var range=sh.GetRange(boxName(box));function sort(part){var a=[];part.forEach(function(k){a.push(name(box.r1,k.c),k.order);});while(a.length<6)a.push(null);a.push(head?'xlYes':'xlNo','xlSortColumns');range.SetSort.apply(range,a);}
+ if(cols.length>3)sort(cols.slice(3));sort(cols.slice(0,3));return {sheet:ws.getName(),range:boxName(box)};},'sorted');return;
+}
 var kc=columnIn(ws,box,args.by);if(kc<0){reply(false,'no_column',{by:args.by});return;}
 if(kc<box.c1||kc>box.c2){reply(false,'outside_range',{by:args.by,range:boxName(box)});return;}
-var header=headerOf(ws,box,args.header),top=box.r1+(header?1:0),desc=args.order==='desc';
+var header=headerOf(ws,box,has(args.hasHeader)?args.hasHeader:args.header),top=box.r1+(header?1:0),desc=args.order==='desc';
 if(box.r2-top<1){reply(false,'too_few_rows',{range:boxName(box)});return;}
 edit(function(){if(has(args.sheet))sh.SetActive();
   sh.GetRange(boxName(box)).SetSort(name(box.r1,kc),desc?'xlDescending':'xlAscending',null,null,null,null,header?'xlYes':'xlNo');
@@ -1495,6 +1504,20 @@ edit(function(){
   else panes.FreezeAt(sh.GetRange(name(rows-1,cols-1)));
   return {rows:rows,columns:cols};
 },'frozen');
+)JS", arguments);
+    } else if (name == QStringLiteral("cells.conditionalFormat")) {
+        body = officeScript(kSheetHelpers, R"JS(
+var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
+edit(function(){if(has(args.sheet))sh.SetActive();var fc=sh.GetRange(args.range).GetFormatConditions(),cond=null;
+ var ops={greaterThan:'xlGreater',lessThan:'xlLess',between:'xlBetween',equal:'xlEqual',notEqual:'xlNotEqual',greaterOrEqual:'xlGreaterEqual',lessOrEqual:'xlLessEqual'};
+ if(ops[args.rule])cond=fc.Add('xlCellValue',ops[args.rule],args.value,args.value2);
+ else if(args.rule==='textContains')cond=fc.Add('xlTextString',undefined,args.value);
+ else if(args.rule==='top10'){cond=fc.AddTop10();if(has(args.value)&&cond&&typeof cond.SetRank==='function')cond.SetRank(+args.value);}
+ else if(args.rule==='colorScale')fc.AddColorScale(args.value==='2'?2:3);else fc.AddDatabar();
+ function color(v){var x=rgb(v);return C.CreateColorFromRGB(x[0],x[1],x[2]);}
+ if(cond&&has(args.fillColor)&&typeof cond.SetFillColor==='function')cond.SetFillColor(color(args.fillColor));
+ var f=cond&&typeof cond.GetFont==='function'?cond.GetFont():null;if(f&&has(args.textColor))f.SetColor(color(args.textColor));if(f&&has(args.bold))f.SetBold(bool(args.bold));
+ return {sheet:sh.GetName(),range:args.range};},'formatted');
 )JS", arguments);
     } else if (name == QStringLiteral("cells.sort")) {
         body = officeScript(kSheetHelpers, kCellsSortScript, arguments);
