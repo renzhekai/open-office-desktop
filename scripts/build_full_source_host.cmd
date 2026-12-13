@@ -17,7 +17,7 @@ if errorlevel 1 goto fail
 if errorlevel 1 goto fail
 "D:\Qt\Tools\CMake_64\bin\ctest.exe" --test-dir "%HOST_ROOT%\build\full-source-host" --output-on-failure >"%HOST_LOG%\ctest.log" 2>&1
 if errorlevel 1 goto fail
-powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $bin=Join-Path $env:HOST_ROOT 'build/full-source-host/bin'; Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bin 'OpenOffice.exe'),(Join-Path $bin 'openoffice_native_engine.dll'),(Join-Path $bin 'openoffice-cli.exe') | Select-Object Hash,Path | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:HOST_LOG 'host-files.json') -Encoding UTF8"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $bin=Join-Path $env:HOST_ROOT 'build/full-source-host/bin'; Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $bin 'OpenOffice.exe'),(Join-Path $bin 'openoffice_native_engine.dll'),(Join-Path $bin 'openoffice-cli.exe'),(Join-Path $bin 'openoffice_pdf_tools.dll') | Select-Object Hash,Path | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:HOST_LOG 'host-files.json') -Encoding UTF8"
 if errorlevel 1 goto fail
 echo SOURCE_HOST_BUILD_AND_TESTS_PASSED
 exit /b 0

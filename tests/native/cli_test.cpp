@@ -16,6 +16,13 @@ class CliTest final : public QObject {
         try { run(a,RUNTIME); return 0; } catch (const Error& e) { return e.status; }
     }
 private slots:
+    void stage7Tools()
+    {
+        for(auto name:{"document.insertFootnote","document.insertEndnote","document.insertImage","slide.insertImage","sheet.pivotSummary"}) {
+            const auto help=invoke({"tool-help",name});QVERIFY(help["inputSchema"].isObject());QVERIFY(validateCommand({name,help["example"].toObject()}).ok);
+        }
+    }
+
     void slideTools()
     {
         QSet<QString> names;

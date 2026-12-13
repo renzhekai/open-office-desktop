@@ -19,6 +19,9 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageReader>
+#include <QBuffer>
+#include <QXmlStreamReader>
 #include <QGuiApplication>
 #include <QHash>
 #include <QJsonArray>
@@ -285,7 +288,7 @@ QString jsString(const QString& text)
 
 const QStringList& editorCommandNames()
 {
-    static const QStringList names{QStringLiteral("text.insert"), QStringLiteral("selection.getText"),
+    static const QStringList names{"document.convertChinese","document.insertFootnote", "document.insertEndnote", "document.insertImage", "slide.insertImage", "sheet.pivotSummary",QStringLiteral("text.insert"), QStringLiteral("selection.getText"),
                                    QStringLiteral("selection.replace"), QStringLiteral("document.getText"),
                                    QStringLiteral("document.replaceText"), QStringLiteral("edit.undo"), "editor.runApi",
                                    QStringLiteral("edit.redo"), QStringLiteral("document.outline"),
@@ -311,11 +314,11 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
     if (name == QStringLiteral("edit.undo") || name == QStringLiteral("edit.redo")) return true;
     if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
         || name == "table.style" || name == "format.paragraphs") return kind == DocumentKind::Text;
-    static const QStringList sheet{"sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
+    static const QStringList sheet{"sheet.pivotSummary","sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
                                    QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze")};
-    static const QStringList slides{QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText"), "slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"};
+    static const QStringList slides{"slide.insertImage",QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText"), "slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"};
     if (kind == DocumentKind::Spreadsheet) return sheet.contains(name);
     if (kind == DocumentKind::Presentation) return slides.contains(name);
     return kind == DocumentKind::Text && !sheet.contains(name) && !slides.contains(name);
@@ -454,7 +457,8 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                                {"borderColor", false, 0, {}, 'c'}, {"borderWidthPt", false, 0, {}, 'd', 0.5, 6},
                                                {"leftIndentChars", false, 0, {}, 'd', 0, 20}, {"rightIndentChars", false, 0, {}, 'd', 0, 20},
                                                {"hangingIndentChars", false, 0, {}, 'd', 0, 20}, {"letterSpacingPt", false, 0, {}, 'd', -2, 10},
-                                               {"listType", false, 0, {"none", "bullet", "numbered"}},
+                                               {"listLevel", false, 0, {}, 'i', 0, 3},
+                                               {"listType", false, 0, {"none", "bullet", "numbered", "multilevel"}},
                                                {"color", false, 0, {}, 'c'}, align(),
                                                {"style", false, 0, {QStringLiteral("heading1"), QStringLiteral("heading2"),
                                                                     QStringLiteral("heading3"), QStringLiteral("normal")}}}},
@@ -551,6 +555,7 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 
 bool editorArgumentsValid(const QString& name, const QJsonObject& arguments)
 {
+    if (name == "document.convertChinese" || name == "document.insertFootnote" || name == "document.insertEndnote" || name == "document.insertImage" || name == "slide.insertImage" || name == "sheet.pivotSummary") return validateCommand({name, arguments}).ok;
     if (name == "cells.sort" || name == "cells.conditionalFormat" || name == "chart.add") return validateCommand({name, arguments}).ok;
     if (name == QStringLiteral("slide.add") || name == "slides.theme" || name == "slide.insertTable" || name == "slide.insertShape" || name == "slide.styleElement") return validateCommand({name, arguments}).ok;
     const QList<EngineArgument> allowed = editorCommandArguments().value(name);
@@ -872,7 +877,7 @@ var style=null;if(has(a.style)){style=B.GetDocument().GetStyle({heading1:'Headin
   if(!style){reply(false,'no_style',{style:a.style});return;}}
 edit(function(){
   var lvl=null;
-  if(a.listType&&a.listType!=='none')lvl=B.GetDocument().CreateNumbering(a.listType).GetLevel(0);
+  if(a.listType&&a.listType!=='none')lvl=B.GetDocument().CreateNumbering(a.listType==='multilevel'?'numbered':a.listType).GetLevel(a.listLevel||0);
   var sides=['Top','Bottom','Left','Right'],allBorders=(has(a.borderColor)||has(a.borderWidthPt))&&
     !sides.some(function(side){return has(a['border'+side]);});
   var color=rgb(a.borderColor||'#000000'),size=Math.round((a.borderWidthPt||1)*8);
@@ -945,13 +950,13 @@ var bool=function(v){return v===true||v==='true';};
 var has=function(v){return v!==undefined&&v!==null&&v!=='';};
 var edit=function(change,code){var settled=false,finish=function(ok,c,v){if(settled)return;settled=true;reply(ok,c,v);};
   var guard=setTimeout(function(){finish(false,'editor_locked',null);},10000);
-  api.runBuilderScript(function(){var value=null,error=null;api._beforeEvalCommand();
-    try{value=change();}catch(e){
+  api.runBuilderScript(function(){var value=null,error=null,details=null;api._beforeEvalCommand();
+    try{value=change();}catch(e){details=e&&e.apiDetails;
       error='脚本执行失败';
       try{error=String((e&&e.message)||e).slice(0,200)||error;}catch(ignored){}
     }
     var end=function(){api.onEndBuilderScript(function(){clearTimeout(guard);
-      if(error)finish(false,'edit_failed',error);
+      if(error)finish(false,'edit_failed',details?Object.assign({error:error},details):error);
       else if(value&&value.refused)finish(false,value.refused,value);
       else finish(true,value&&value.code?value.code:code,value);});};
     if(!AscCommon.History.Is_LastPointEmpty())api._afterEvalCommand(end);else end();},'');};
@@ -1739,7 +1744,9 @@ edit(function(){
     if(!Number.isSafeInteger(index))throw new Error('脚本下标必须是整数');
     return index;
   };
-  var raw=new WeakMap(), views=new WeakMap();
+  var raw=new WeakMap(), views=new WeakMap(), missing=null;
+  function distance(a,b){var row=[];for(var j=0;j<=b.length;j++)row[j]=j;for(var i=1;i<=a.length;i++){var prev=row[0];row[0]=i;for(var j=1;j<=b.length;j++){var old=row[j];row[j]=Math.min(row[j]+1,row[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=old;}}return row[b.length];}
+  function candidates(v,k){var names=[],seen=Object.create(null);for(var p=v;p;p=Object.getPrototypeOf(p)){Object.getOwnPropertyNames(p).forEach(function(n){var d=Object.getOwnPropertyDescriptor(p,n);if(/^[A-Z][A-Za-z0-9_]*$/.test(n)&&d&&typeof d.value==='function'&&!seen[n]){seen[n]=true;names.push(n);}});}var key=k.toLowerCase();function score(n){var a=n.toLowerCase();return distance(a,key)-(a.indexOf(key)>=0||key.indexOf(a)>=0?8:0);}return names.sort(function(a,b){return score(a)-score(b)||a.localeCompare(b);}).slice(0,8);}
   function unwrap(v){
     if(typeof v==='function')throw new Error('不支持向编辑器传递回调');
     if(!v || typeof v!=='object')return v;
@@ -1755,7 +1762,8 @@ edit(function(){
     if(views.has(v))return views.get(v);
     var view=new Proxy(Object.create(null),{
       get:function(_,k){
-        if(typeof k!=='string'||!/^[A-Z][A-Za-z0-9_]*$/.test(k)||typeof v[k]!=='function')return undefined;
+        if(typeof k!=='string'||!/^[A-Z][A-Za-z0-9_]*$/.test(k))return undefined;
+        if(typeof v[k]!=='function'){missing={missingMethod:k,candidates:candidates(v,k)};return undefined;}
         return function(){return expose(v[k].apply(v,Array.prototype.map.call(arguments,unwrap)));};
       },
       set:function(){return false;}
@@ -1775,7 +1783,11 @@ edit(function(){
   var Api=builder.Api;
   var doc=args.kind==='text'?Api.GetDocument():args.kind==='spreadsheet'?Api.GetActiveSheet():Api.GetPresentation();
   if(!doc)throw new Error('当前文档尚未就绪');
-  var result=run(expose(Api),expose(doc),args.kind,__step);
+  var result;
+  try{result=run(expose(Api),expose(doc),args.kind,__step);}catch(e){
+    if(e instanceof TypeError){e.apiDetails=missing||{};if(missing)e.message+=' 方法 '+missing.missingMethod+' 不存在，可用相近方法 '+missing.candidates.join(', ');}
+    throw e;
+  }
   if(Date.now()-__t0>3000)throw new Error('脚本步数或耗时超过安全上限，已中止执行');
   var value={summary:args.summary};
   if(typeof result==='string')value.result=result.slice(0,4096);
@@ -1808,7 +1820,47 @@ QString structureScript(const char* script, const QJsonObject& arguments)
 QString editorCommandScript(quint64 id, const QString& name, const QJsonObject& arguments)
 {
     QString body;
-    if (name == "editor.runApi") {
+    if (name == "document.convertChinese") {
+        body = structureScript(R"JS(
+var simple='万与丑专业丛东丝丢两严丧个丰临为丽举么义乌乐乔习乡书买乱争于亏云亚产亩亲亿仅从仑仓仪们价众优会伞伟传伤伦体余儿兑党兰关兴养兽内冈册写军农冬冲决况冻净凉几凤凯击划刘则刚创删别制剂剑剧劝办务动励劲劳势勋区医华协单卖卢卫却厂厅历厉压厌厕县参双发变叙叶号叹吓吕吗吨听启吴员呕响哑哗唤啸喷嘱团园围国图圆圣场坏块坚坛坝坟坠垄垒垦垫堑墙壮声壳处备复够头夹夺奋奖奥妇妈妆姗娱婴孙学宁宝实审宪宫宽宾寝对寻导寿将尔尘尝层届属岁岂岗岛岭岳峡币帅师帐帘帜带帮庄庆庐库应庙庞废广归当录彦彻征径忆忧怀态怂怜总恋恶恼悦悬惊惧惨惩惯愤愿戏战户扩扫扬扰抚抛抢护报担拟拢拣拥拦拨择挂挚挛挝挞挟挠挡挣挤挥捞损换据掳掷掸掺揽搀搁搂搅携摄摆摇摊撑敌敛数斋斓斗斩断无旧时旷昂昼显晓晕暂术机杀杂权条来杨极构枪柜标栈栋栏树样桥桦桩梦检楼横欢欧歼殁残殒殓毕毙气汉汤沟没沣沤沥沦沧沪泪泼泽洁洒浅浆浇浊测济浑浓涂涛涝涟涡涣涤润涨涩渊渐渔渗温湾湿溃溅滚滞满滤滥滨滩潜潇澜灭灯灵灾灿炉炖炜炫点炼炽烁烂烛烟烦烧烨烩烫热焕爱爷牵牺犊状犹独狭狮狱猎猪猫献环现玺电画畅畴疗疟疡疮疯痈痉痒痪痫瘪瘫皑盖盘着睁睐瞒瞩矿码砖砚硕确碍礼祷祸禀离秃积称秽稳穷窃窍窑窜窝窥竞笃笋笔笺笼筛筝筹签简箩篮篱类粮紧纠红纤约级纪纯纱纲纳纵纷纸纹纺纽线练组细织终绍经绑绒结绕绘给络绝统绣继绩绪续绳维绵综绿缀缆缕编缘缚缝缩缠缴网罗罚罢翘耸聋职联聪肃肠肤肾肿胀胁胆胜胶脉脏脑脚脸腊腻腾舰舱艺节芜芦苇苍苏苹范茎荆荐荚荡荣荤荧药莱莲获莹萝萤营萧萨葱蒋蓝蓟蔷蕴虏虑虚虫虽虾蚀蚁蚂蚕蛮蛰蝉衅补表衬袄袜袭装裤褛见观规觅视览觉觊触誉计订认讨让训议讯记讲讳讶讷许讹论讼讽设访诀证诂评诅识诈诉诊词诏译试诗诘诚诛话诞诠询诣诤该详诧诨诩语误诱诲诵请诸诺读诽课谁调谅谆谈谊谋谍谎谐谒谓谚谜谢谣谤谦谨谩谱谬谭谰讲谷贝贞负财贡贫货贩贪贯责贤败账货质贬购贮贵贷费贴贻贸贺贿赁赂赃资赈赊赋赌赎赏赐赔赖赚赛赞赠赢赵赶趋跃践跷跸踪踌蹑蹒蹿车轧轨轩转轮软轰轱轴轲轻载轿较辅辆辈辉辊辋辍辎辐辑输辕辖辗辘辙辞辩辫边辽达迁过迈运还这进远违连迟迩迪迹适选逊递逻遗遥邓郑酝酱酿释里鉴针钉钓钙钝钟钢钥钦钧钩钮钱钳钻铁铃铅铜铝铡铭铲银链销锁锅锈锋锐错锚锡锣锤锦键锯锰锹锻镀镇镊镍镜长门闪闭问闯闲间闷闸闹闻阀阁阅阔队阳阴阵阶际陆陈险随隐难雏雾静韦页顶顷项顺须顽顾顿颁颂预颅领颇颈频颗题颜额风飘飞饥饭饮饰饱饲饼饿馀馆馈馋馍馏馒马驭驮驯驰驱驳驴驶驹驻驼驾驿骂骄骆骇验骏骑骗骚骤鱼鲁鲜鲤鲸鸟鸡鸣鸭鸽鹅鹊鹏鹤鹰麦黄齐齿龄龙龟';
+var traditional='萬與醜專業叢東絲丟兩嚴喪個豐臨為麗舉麼義烏樂喬習鄉書買亂爭於虧雲亞產畝親億僅從侖倉儀們價眾優會傘偉傳傷倫體餘兒兌黨蘭關興養獸內岡冊寫軍農冬衝決況凍淨涼幾鳳凱擊劃劉則剛創刪別製劑劍劇勸辦務動勵勁勞勢勳區醫華協單賣盧衛卻廠廳歷厲壓厭廁縣參雙發變敘葉號嘆嚇呂嗎噸聽啟吳員嘔響啞嘩喚嘯噴囑團園圍國圖圓聖場壞塊堅壇壩墳墜壟壘墾墊塹牆壯聲殼處備復夠頭夾奪奮獎奧婦媽妝姍娛嬰孫學寧寶實審憲宮寬賓寢對尋導壽將爾塵嘗層屆屬歲豈崗島嶺嶽峽幣帥師帳簾幟帶幫莊慶廬庫應廟龐廢廣歸當錄彥徹徵徑憶憂懷態慫憐總戀惡惱悅懸驚懼慘懲慣憤願戲戰戶擴掃揚擾撫拋搶護報擔擬攏揀擁攔撥擇掛摯攣撾撻挾撓擋掙擠揮撈損換據擄擲撣摻攬攙擱摟攪攜攝擺搖攤撐敵斂數齋斕鬥斬斷無舊時曠昂晝顯曉暈暫術機殺雜權條來楊極構槍櫃標棧棟欄樹樣橋樺樁夢檢樓橫歡歐殲歿殘殞殮畢斃氣漢湯溝沒灃漚瀝淪滄滬淚潑澤潔灑淺漿澆濁測濟渾濃塗濤澇漣渦渙滌潤漲澀淵漸漁滲溫灣濕潰濺滾滯滿濾濫濱灘潛瀟瀾滅燈靈災燦爐燉煒炫點煉熾爍爛燭煙煩燒燁燴燙熱煥愛爺牽犧犢狀猶獨狹獅獄獵豬貓獻環現璽電畫暢疇療瘧瘍瘡瘋癰痙癢瘓癇癟癱皚蓋盤著睜睞瞞矚礦碼磚硯碩確礙禮禱禍稟離禿積稱穢穩窮竊竅窯竄窩窺競篤筍筆箋籠篩箏籌簽簡籮籃籬類糧緊糾紅纖約級紀純紗綱納縱紛紙紋紡紐線練組細織終紹經綁絨結繞繪給絡絕統繡繼績緒續繩維綿綜綠綴纜縷編緣縛縫縮纏繳網羅罰罷翹聳聾職聯聰肅腸膚腎腫脹脅膽勝膠脈臟腦腳臉臘膩騰艦艙藝節蕪蘆葦蒼蘇蘋範莖荊薦莢蕩榮葷熒藥萊蓮獲瑩蘿螢營蕭薩蔥蔣藍薊薔蘊虜慮虛蟲雖蝦蝕蟻螞蠶蠻蟄蟬釁補錶襯襖襪襲裝褲褸見觀規覓視覽覺覬觸譽計訂認討讓訓議訊記講諱訝訥許訛論訟諷設訪訣證詁評詛識詐訴診詞詔譯試詩詰誠誅話誕詮詢詣諍該詳詫諢詡語誤誘誨誦請諸諾讀誹課誰調諒諄談誼謀諜謊諧謁謂諺謎謝謠謗謙謹謾譜謬譚讕講穀貝貞負財貢貧貨販貪貫責賢敗賬貨質貶購貯貴貸費貼貽貿賀賄賃賂贓資賑賒賦賭贖賞賜賠賴賺賽贊贈贏趙趕趨躍踐蹺蹕蹤躊躡蹣躥車軋軌軒轉輪軟轟軲軸軻輕載轎較輔輛輩輝輥輞輟輜輻輯輸轅轄輾轆轍辭辯辮邊遼達遷過邁運還這進遠違連遲邇迪跡適選遜遞邏遺遙鄧鄭醞醬釀釋裏鑒針釘釣鈣鈍鐘鋼鑰欽鈞鉤鈕錢鉗鑽鐵鈴鉛銅鋁鍘銘鏟銀鏈銷鎖鍋鏽鋒銳錯錨錫鑼錘錦鍵鋸錳鍬鍛鍍鎮鑷鎳鏡長門閃閉問闖閒間悶閘鬧聞閥閣閱闊隊陽陰陣階際陸陳險隨隱難雛霧靜韋頁頂頃項順須頑顧頓頒頌預顱領頗頸頻顆題顏額風飄飛飢飯飲飾飽飼餅餓餘館饋饞饃餾饅馬馭馱馴馳驅駁驢駛駒駐駝駕驛罵驕駱駭驗駿騎騙騷驟魚魯鮮鯉鯨鳥雞鳴鴨鴿鵝鵲鵬鶴鷹麥黃齊齒齡龍龜';
+if(simple.length!==traditional.length)throw new Error('离线字表长度不一致');
+var from=args.direction==='traditional'?simple:traditional,to=args.direction==='traditional'?traditional:simple;
+var map=Object.create(null);for(var i=0;i<from.length;i++)if(!map[from[i]])map[from[i]]=to[i];
+var convert=function(s){return s.replace(/[\s\S]/g,function(c){return map[c]||c;});};
+var d=B.GetDocument(),selected=logic.IsSelectionUse(),range=selected?d.GetRangeBySelect():d.GetRange();
+edit(function(){var ps=range.GetAllParagraphs();for(var i=0;i<ps.length;i++){var runs=ps[i].GetElementsCount();for(var j=0;j<runs;j++){var el=ps[i].GetElement(j);if(el&&el.GetClassType()==='run'){var text=el.GetText();var next=convert(text);if(next!==text){el.ClearContent();el.AddText(next);}}}}return {};},'converted');
+)JS",arguments);
+    } else if (name == "document.insertFootnote" || name == "document.insertEndnote") {
+        auto a = arguments; a["endnote"] = name == "document.insertEndnote";
+        body = structureScript(R"JS(
+edit(function(){var d=B.GetDocument();if(args.paragraph){var p=d.GetAllParagraphs()[args.paragraph-1];if(!p)throw new Error('段落不存在');p.GetRange().Select();}
+var note=args.endnote?d.AddEndnote():d.AddFootnote();note.GetElement(0).AddText(args.text);return {};},'note_inserted');
+)JS", a);
+    } else if (name == "document.insertImage" || name == "slide.insertImage") {
+        auto a = arguments; a["presentation"] = name == "slide.insertImage";
+        body = officeScript("", R"JS(
+edit(function(){var A=AscBuilder[args.presentation?'Slide':'Word'].Api;
+var img=A.CreateImage(args.dataUrl,args.imageWidth,args.imageHeight);
+if(args.presentation){var slide=A.GetPresentation().GetSlideByIndex((args.slide||1)-1);if(!slide)throw new Error('幻灯片不存在');img.SetPosition((args.xCm||0)*360000,(args.yCm||0)*360000);slide.AddObject(img);}
+else{var p=A.CreateParagraph();if(args.align)p.SetJc(args.align);p.AddDrawing(img);A.GetDocument().InsertContent([p]);}return {};},'image_inserted');
+)JS", a);
+    } else if (name == "sheet.pivotSummary") {
+        body = officeScript(kSheetHelpers, R"JS(
+var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',null);return;}
+var ws=sh.worksheet,box=usedOf(ws),g=columnIn(ws,box,args.groupBy),v=columnIn(ws,box,args.valueColumn);
+if(g<box.c1||g>box.c2||v<box.c1||v>box.c2||box.r2<1){reply(false,'invalid_source',null);return;}
+var target=args.targetSheet||'分组汇总';if(!sheetName(target)||C.GetSheet(target)){reply(false,'invalid_target',null);return;}
+var groups=[],seen=Object.create(null);for(var r=1;r<=box.r2;r++){var key=valueAt(ws,r,g);if(key!==''&&!seen[key]){seen[key]=true;groups.push(key);}}
+if(!groups.length){reply(false,'empty_source',null);return;}
+edit(function(){var ref="'"+sh.GetName().replace(/'/g,"''")+"'!";
+if(args.mode==='pivot'){C.InsertPivotNewWorksheet(ref+boxName(box),target);return {sheet:target};}
+C.AddSheet(target);var out=C.GetSheet(target);out.GetRange('A1').SetValue(args.groupBy);out.GetRange('B1').SetValue(args.valueColumn);
+var gr=ref+letterOf(g)+'2:'+letterOf(g)+(box.r2+1),vr=ref+letterOf(v)+'2:'+letterOf(v)+(box.r2+1);
+for(var i=0;i<groups.length;i++){var n=i+2;out.GetRange('A'+n).SetValue(groups[i]);out.GetRange('B'+n).SetValue('='+ (args.agg==='count'?'COUNTIF':args.agg==='average'?'AVERAGEIF':'SUMIF')+'('+gr+',A'+n+(args.agg==='count'?'':','+vr)+')');}
+var h=out.GetRange('A1:B1');h.SetBold(true);h.SetFillColor(C.CreateColorFromRGB(40,57,78));h.SetFontColor(C.CreateColorFromRGB(255,255,255));out.SetColumnWidth(0,24);out.SetColumnWidth(1,24);out.SetActive();return {sheet:target,groups:groups.length};},'summary_created');
+)JS", arguments);
+    } else if (name == "editor.runApi") {
         body = officeScript("", kRunApiScript, arguments);
     } else if (name == QStringLiteral("text.insert")) {
         // Plain text at the cursor uses the editor's text paste. HTML (converted
@@ -2362,7 +2414,7 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
     if (code == QStringLiteral("bad_range")) return QStringLiteral("行、列或段落的范围写得不对。");
     if (code == QStringLiteral("no_style")) return QStringLiteral("文档里没有这个样式。");
     if (code == QStringLiteral("editor_locked")) return QStringLiteral("文档现在不能修改（可能正被锁定），请稍后再试。");
-    if (code == QStringLiteral("edit_failed")) return QStringLiteral("编辑器修改时出错：") + detail.left(200);
+    if (code == QStringLiteral("edit_failed")) return QStringLiteral("编辑器修改时出错：") + (value.contains("error") ? value["error"].toString() : detail).left(2000);
     if (code == QStringLiteral("editor_not_ready")) return QStringLiteral("编辑器尚未就绪。");
     return QStringLiteral("编辑器执行命令时出错：") + detail.left(300);
 }
@@ -2528,6 +2580,8 @@ public:
     EngineResult requestCreate(quint64 requestId, DocumentKind kind, const QString& title,
                                bool discardCurrentChanges) override;
     EngineResult requestClose(quint64 requestId, bool discardChanges) override;
+    void flushRecovery() override;
+    EngineResult requestRecovery(quint64 id,const QString& path) override;
     void cancelSaveDestination() override;
     void setEditorAppearance(bool dark) override;
     void setWritingFeel(const WritingFeel& feel) override;
@@ -3739,6 +3793,42 @@ EngineResult NativeAdapter::requestSave(quint64 requestId, const QString& path)
     return accepted;
 }
 
+void NativeAdapter::flushRecovery()
+{
+    if(!native_ || !native_->onOwnerThread() || !native_->editor() || !native_->ready
+        || native_->pending.active || native_->command.active || native_->uiBusy())return;
+    // asc_Save(true) persists native change records. It keeps the source path and unsaved state.
+    native_->editor()->ExecuteEditorScript("var a=(window.Asc&&window.Asc.editor)||window.editor;if(a&&a.asc_Save)a.asc_Save(true);");
+}
+
+EngineResult NativeAdapter::requestRecovery(quint64 id,const QString& path)
+{
+    if(!native_||!native_->onOwnerThread()||!native_->editor()||native_->pending.active)
+        return refused("engine_busy","当前无法恢复草稿。");
+    Native& state=*native_;
+    const QString root=QString::fromStdWString(state.manager->m_oSettings.recover_path);
+    const auto dirs=QDir(root).entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot,QDir::NoSort);
+    int recoveryId=0,matched=-1;
+    DocumentKind recoveredKind=DocumentKind::Unknown;
+    for(const auto& dir:dirs){
+        QDir folder(dir.absoluteFilePath());
+        QFile editorFile(folder.filePath("Editor.bin"));
+        if(!folder.exists("changes/changes0.json")||!folder.exists("asc_name.info")||!editorFile.open(QIODevice::ReadOnly))continue;
+        const QByteArray magic=editorFile.read(4);editorFile.close();
+        const DocumentKind kind=magic=="DOCY"?DocumentKind::Text:magic=="XLSY"?DocumentKind::Spreadsheet:magic=="PPTY"?DocumentKind::Presentation:DocumentKind::Unknown;
+        if(kind==DocumentKind::Unknown)continue;
+        QFile metadata(folder.filePath("asc_name.info"));if(!metadata.open(QIODevice::ReadOnly))continue;
+        QXmlStreamReader xml(&metadata);while(!xml.atEnd())xml.readNext();metadata.close();if(xml.hasError())continue;
+        if(samePath(dir.canonicalFilePath(),QFileInfo(path).canonicalFilePath())){matched=recoveryId;recoveredKind=kind;break;}
+        ++recoveryId;
+    }
+    if(matched<0)return refused("no_recovery","恢复记录不存在或已失效。");
+    const auto accepted=state.begin(id,EngineOperation::Open,path,false,recoveredKind);if(!accepted.ok)return accepted;
+    state.ready=false;state.loadRequested=true;state.show(state.host);
+    state.whenFontsReady(id,[view=QPointer<EditorHost>(state.host),matched]{if(auto* editor=Native::editorOf(view))editor->OpenRecoverFile(matched);});
+    return accepted;
+}
+
 void NativeAdapter::cancelSaveDestination()
 {
     if (native_ && native_->onOwnerThread()) native_->cancelDialog();
@@ -3854,6 +3944,28 @@ EngineResult NativeAdapter::requestEditorCommand(quint64 requestId, const QStrin
         checked["kind"] = kind == DocumentKind::Text ? "text" : kind == DocumentKind::Spreadsheet ? "spreadsheet" : "presentation";
         checked["script"] = script;
         checked["shadow"] = runApiShadowNames().join(',');
+    }
+    if (name == "document.insertImage" || name == "slide.insertImage") {
+        const QString path = checked["path"].toString();
+        const QFileInfo file(path);
+        const QString canonical = file.canonicalFilePath();
+        if (path.startsWith("\\\\") || path.startsWith("//") || path.contains("://") || !file.isAbsolute()
+            || !file.isFile() || canonical.startsWith("//") || canonical.startsWith("\\\\")
+            || !QStringList{"png","jpg","jpeg","bmp","webp"}.contains(file.suffix().toLower()) || file.size() > 32*1024*1024)
+            return refused("invalid_image_path", "仅允许存在的本机图片，拒绝 URL 和网络共享路径。");
+        QImageReader reader(canonical);
+        const QSize size = reader.size();
+        if (!size.isValid() || qint64(size.width()) * size.height() > 40000000)
+            return refused("invalid_image", "图片尺寸无效或过大。");
+        const QImage image = reader.read();
+        QByteArray png; QBuffer buffer(&png); buffer.open(QIODevice::WriteOnly);
+        if (image.isNull() || !image.save(&buffer,"PNG")) return refused("invalid_image", "无法解码图片。");
+        const double width = checked["widthCm"].toDouble(12);
+        checked["dataUrl"] = "data:image/png;base64," + QString::fromLatin1(png.toBase64());
+        checked["imageWidth"] = width * 360000;
+        const double height = checked["heightCm"].toDouble(width * image.height()/image.width());
+        if(height<=0||height>100)return refused("invalid_image","图片宽高超出允许范围。");
+        checked["imageHeight"] = height * 360000;
     }
     state.acceptedIds.insert(requestId);
     state.command = {true, requestId, name};

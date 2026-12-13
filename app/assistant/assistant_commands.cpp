@@ -2,6 +2,7 @@
 #include "document_style.h"
 
 #include <QHash>
+#include <QFileInfo>
 #include <QMap>
 #include <QSet>
 #include <QJsonDocument>
@@ -244,7 +245,8 @@ QList<CommandSpec> buildCatalog()
           {"rightIndentChars", ArgumentType::Number, false, 0, "右缩进（字符）", {}, 0, 20},
           {"hangingIndentChars", ArgumentType::Number, false, 0, "悬挂缩进（字符）", {}, 0, 20},
           {"letterSpacingPt", ArgumentType::Number, false, 0, "字间距（磅）", {}, -2, 10},
-          {"listType", ArgumentType::Choice, false, 0, "取消列表、项目符号或编号列表", {"none", "bullet", "numbered"}},
+          {"listLevel", ArgumentType::Integer, false, 0, "列表级别 0 到 3", {}, 0, 3},
+          {"listType", ArgumentType::Choice, false, 0, "取消列表、项目符号或编号列表", {"none", "bullet", "numbered", "multilevel"}},
           A{QStringLiteral("style"), ArgumentType::Choice, false, 0, QStringLiteral("段落样式：heading1、heading2、heading3 或 normal（正文）。"),
             {QStringLiteral("heading1"), QStringLiteral("heading2"), QStringLiteral("heading3"), QStringLiteral("normal")}}},
          CommandTarget::Editor, true, true},
@@ -487,6 +489,14 @@ QList<CommandSpec> buildCatalog()
           sheetArgument(), boolArgument(QStringLiteral("unfreeze"), QStringLiteral("取消冻结"))},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
     };
+    catalog.append({"document.convertChinese","简繁互转","转换选区或全文，一步撤销",{{"direction",ArgumentType::Choice,true,0,"转换方向",{"traditional","simplified"}}},CommandTarget::Editor,true,true,"text"});
+    const A imagePath{"path", ArgumentType::String, true, 32767, "本机图片完整路径，仅支持 PNG/JPEG/BMP/WebP，拒绝 URL 和网络共享"};
+    const A width{"widthCm", ArgumentType::Number, false, 0, "图片宽度厘米，默认 12", {}, 0.1, 100};
+    catalog.append({"document.insertFootnote", "插入脚注", "在光标或指定段落插入脚注，一步撤销", {{"text",ArgumentType::String,true,20000,"脚注内容"},paragraph},CommandTarget::Editor,true,true,"text"});
+    catalog.append({"document.insertEndnote", "插入尾注", "在光标或指定段落插入尾注，一步撤销", {{"text",ArgumentType::String,true,20000,"尾注内容"},paragraph},CommandTarget::Editor,true,true,"text"});
+    catalog.append({"document.insertImage", "插入本地图片", "按真实宽高比插入本地图片，一步撤销", {imagePath,width,alignArgument()},CommandTarget::Editor,true,true,"text"});
+    catalog.append({"slide.insertImage", "幻灯片插入本地图片", "在指定幻灯片插入本地图片，一步撤销", {imagePath,width,{"slide",ArgumentType::Integer,false,0,"幻灯片编号默认 1",{},1,10000},{"xCm",ArgumentType::Number,false,0,"横坐标厘米",{},0,100},{"yCm",ArgumentType::Number,false,0,"纵坐标厘米",{},0,100},{"heightCm",ArgumentType::Number,false,0,"高度厘米，默认保持宽高比",{},0.1,100}},CommandTarget::Editor,true,true,"presentation"});
+    catalog.append({"sheet.pivotSummary", "透视与分组汇总", "只按真实分类生成动态公式或透视表，一步撤销", {{"groupBy",ArgumentType::String,true,200,"分组列名"},{"valueColumn",ArgumentType::String,true,200,"数值列名"},{"agg",ArgumentType::Choice,false,0,"汇总方式默认 sum",{"sum","average","count"}},{"mode",ArgumentType::Choice,false,0,"默认 formula",{"formula","pivot"}},sheetArgument(),{"targetSheet",ArgumentType::String,false,31,"输出工作表名"}},CommandTarget::Editor,true,true,"spreadsheet"});
     return catalog;
 }
 
@@ -1026,6 +1036,12 @@ CommandOutcome validateCommand(const AssistantCommand& command)
     if ((command.name == "document.insertBreak" || command.name == "document.insertRule")
         && (args["position"] == "afterParagraph") != args.contains("paragraph"))
         return failure("invalid_argument", "afterParagraph 与段落编号必须一起使用。");
+    if (command.name == "document.insertImage" || command.name == "slide.insertImage") {
+        const QString path=args["path"].toString();
+        if(path.startsWith("\\\\")||path.startsWith("//")||path.contains("://")||!QFileInfo(path).isAbsolute()
+            || !QStringList{"png","jpg","jpeg","bmp","webp"}.contains(QFileInfo(path).suffix().toLower()))
+            return failure("invalid_image_path","请提供本机图片完整路径，拒绝 URL 和网络共享。");
+    }
     if (command.name == "format.paragraphs" && args.contains("firstLineIndentChars") && args.contains("hangingIndentChars"))
         return failure("invalid_argument", "首行缩进与悬挂缩进不能同时指定。");
     // A format command must say which format; selection.select which place (one of them).

@@ -138,9 +138,9 @@ public:
         lastCommandArguments = arguments;
         return {acceptRequests, QStringLiteral("test"), QStringLiteral("test command request")};
     }
-    void completeCommand(quint64 id, bool ok, const QString& message, const QJsonObject& value = {})
+    void completeCommand(quint64 id, bool ok, const QString& message, const QJsonObject& value = {}, const QString& code = {})
     {
-        emit editorCommandFinished(id, {ok, ok ? QStringLiteral("done") : QStringLiteral("failed"), message}, value);
+        emit editorCommandFinished(id, {ok, code.isEmpty() ? (ok ? QStringLiteral("done") : QStringLiteral("failed")) : code, message}, value);
     }
     openoffice::EngineResult requestClose(quint64 id, bool discardChanges) override
     {
@@ -382,6 +382,18 @@ private:
     }
 
 private slots:
+    void stage7ShortcutHelp()
+    {
+        ControlledEngine engine;openoffice::MainWindow window(&engine);
+        auto* action=window.findChild<QAction*>("shortcutHelpAction");QVERIFY(action);QCOMPARE(action->shortcut(),QKeySequence(Qt::Key_F1));
+        bool shown=false;
+        QTimer::singleShot(0,&window,[&]{auto* d=window.findChild<QDialog*>("shortcutHelpDialog");shown=d&&d->isVisible();if(d)d->accept();});
+        action->trigger();QVERIFY(shown);
+        auto* save=window.findChild<QAction*>("saveAsDocumentAction");QVERIFY(save);QVERIFY(save->shortcuts().contains(QKeySequence(Qt::Key_F12)));
+        QFile file(":/ribbon_launchers.js");QVERIFY(file.open(QIODevice::ReadOnly));const auto js=file.readAll();
+        for(auto key:{"e.code === 'KeyD'","paragraph(true)","toggleEye()","toggleSpotlight()","简繁互转","pointer-events:none"})QVERIFY(js.contains(key));
+    }
+
     void toolbox() { toolboxChecks(); }
     void ribbonLaunchersHaveNativeAnchorsAndFineBottomCornerControls()
     {
@@ -1649,6 +1661,26 @@ private slots:
         QCOMPARE(engine.editorCommandCalls, 1);
     }
 
+    void runApiCorrectsMissingMethodWithSecondConfirmation()
+    {
+        FakeOllama server;QString error;
+        QVERIFY(openoffice::saveCloudProvider({"script-fix","模拟云端",QString::fromLatin1(server.url()+"/v1"),{"model"}},"mock",&error));
+        ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE","cloud:script-fix/model");
+        const QJsonObject first{{"summary","读取表格"},{"code","doc.GetTables();"}};
+        const QJsonObject corrected{{"summary","读取表格"},{"code","doc.GetAllTables();"}};
+        server.chats={FakeOllama::sse({},"editor_runApi",first),FakeOllama::sse({},"editor_runApi",corrected),FakeOllama::sse({"已完成"})};
+        ControlledEngine engine;engine.editorCommands<<"editor.runApi";engine.answerReads=true;openoffice::MainWindow window(&engine);
+        auto* panel=window.assistantBall();openFixture(window,engine,"text-table.docx");panel->expand();
+        QTRY_VERIFY(window.localAssistant()->cloud());QTRY_VERIFY(engine.readCalls>0);QTRY_VERIFY(!panel->working());panel->submitText("读取表格");
+        auto confirm=[panel]()->QPushButton*{for(auto*b:panel->findChildren<QPushButton*>())if(b->isEnabled()&&b->text()=="确认执行")return b;return nullptr;};
+        QTRY_VERIFY(confirm());confirm()->click();QCOMPARE(engine.editorCommandCalls,1);
+        engine.completeCommand(engine.lastCommandId,false,"API GetTables is not a function",{{"error","API GetTables is not a function"},{"missingMethod","GetTables"},{"candidates",QJsonArray{"GetAllTables"}}},"edit_failed");
+        QTRY_COMPARE(window.localAssistant()->apiCorrections(),1);QTRY_VERIFY(confirm());
+        QVERIFY(panel->lastMessageText().contains("已自动修正 API 写法，请确认执行"));QCOMPARE(engine.editorCommandCalls,1);
+        confirm()->click();QCOMPARE(engine.editorCommandCalls,2);QCOMPARE(engine.lastCommandArguments["code"].toString(),"doc.GetAllTables();");
+        engine.completeCommand(engine.lastCommandId,true,"corrected",{{"summary","read tables"}},"run_api");QTRY_VERIFY(!panel->working());
+    }
+
     void cloudStyleToolsAndTitles()
     {
         FakeOllama server;
@@ -2010,7 +2042,7 @@ private slots:
             QTRY_VERIFY(!panel->working());
         }
         panel->submitText("插入脚注");
-        QTRY_VERIFY(panel->lastMessageText().contains("引用 → 脚注"));
+        QTRY_VERIFY(panel->lastMessageText().contains("请提供脚注或尾注的文字"));
         QCOMPARE(engine.editorCommandCalls, calls);
         QCOMPARE(engine.readCalls, 0);
     }

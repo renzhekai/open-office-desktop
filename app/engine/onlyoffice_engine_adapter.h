@@ -26,6 +26,8 @@ public:
     EngineResult requestCreate(quint64 requestId, DocumentKind kind, const QString& title,
                                bool discardCurrentChanges) override;
     EngineResult requestClose(quint64 requestId, bool discardChanges) override;
+    void flushRecovery() override;
+    EngineResult requestRecovery(quint64 id, const QString& path) override;
     void cancelSaveDestination() override;
     void setEditorAppearance(bool dark) override;
     void setWritingFeel(const WritingFeel& feel) override;

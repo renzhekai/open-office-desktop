@@ -128,6 +128,47 @@
     } : {'slot-btn-select-all':'全选', [slides ? 'slot-btn-arrange-shape' : 'slot-btn-clearstyle']:slides ? '排列' : '清除格式'};
     micro['slot-btn-replace'] = '查找替换';
 
+    let eyeEnabled = false, spotlightEnabled = false;
+    const eyeLayer = document.createElement('div');
+    eyeLayer.id = 'oo-eye-layer';
+    eyeLayer.style.cssText = 'position:fixed;pointer-events:none;background:rgba(161,196,159,.22);mix-blend-mode:multiply;z-index:90;display:none';
+    document.body.appendChild(eyeLayer);
+    function workspaceRect() { return document.querySelector('#editor_sdk')?.getBoundingClientRect(); }
+    function placeEye() {
+        const r = workspaceRect(); if (!r) return;
+        Object.assign(eyeLayer.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
+    }
+    function toggleEye() { eyeEnabled = !eyeEnabled;placeEye();eyeLayer.style.display=eyeEnabled?'block':'none'; }
+    window.addEventListener('resize',placeEye);
+    const spotRow = document.createElement('div'), spotColumn = document.createElement('div');
+    for (const layer of [spotRow,spotColumn]) { layer.style.cssText='position:fixed;pointer-events:none;background:rgba(213,176,53,.17);z-index:89;display:none';document.body.appendChild(layer); }
+    function updateSpotlight() {
+        if (!spotlightEnabled) return;
+        const api = (window.Asc&&window.Asc.editor)||window.editor;
+        const view = api?.wb?.getWorksheet?.();
+        const selection = view?.model?.selectionRange?.getLast?.();
+        const r = workspaceRect();
+        const cell = selection && view.getCellCoord?.(selection.c1,selection.r1);
+        if (!r || !cell) return;
+        const left=cell.asc_getX?.(), top=cell.asc_getY?.(), width=cell.asc_getWidth?.(), height=cell.asc_getHeight?.();
+        if (![left,top,width,height].every(Number.isFinite)) return;
+        Object.assign(spotRow.style,{display:'block',left:r.left+'px',top:(r.top+top)+'px',width:r.width+'px',height:height+'px'});
+        Object.assign(spotColumn.style,{display:'block',left:(r.left+left)+'px',top:r.top+'px',width:width+'px',height:r.height+'px'});
+    }
+    function toggleSpotlight() { spotlightEnabled=!spotlightEnabled;for(const l of [spotRow,spotColumn])l.style.display='none';updateSpotlight(); }
+    if (sheet) { toolbar.api?.asc_registerCallback?.('asc_onSelectionChanged',updateSpotlight);window.addEventListener('resize',updateSpotlight); }
+    window.addEventListener('keydown', e => {
+        if (ignoreKey(e)) return;
+        if (!sheet && !slides && e.ctrlKey && !e.altKey && !e.shiftKey && e.code === 'KeyD') {
+            e.preventDefault(); e.stopImmediatePropagation(); paragraph(true); return;
+        }
+        let action = null;
+        if (e.key === 'F1') action='shortcuts';
+        if (e.altKey && !e.ctrlKey && e.code === 'KeyT') { e.preventDefault();e.stopImmediatePropagation();byId('toolbox')?.click();return; }
+        if (e.ctrlKey && e.shiftKey && e.code === 'KeyE') action='long';
+        if (action) { e.preventDefault(); e.stopImmediatePropagation();window.AscDesktopEditor.execCommand('openoffice:toolbox',JSON.stringify({action})); }
+    }, true);
+
     function toolbox() {
         const ribbon = toolbar.toolbar;
         const view = bar.querySelector('a[data-tab=view]')?.parentElement;
@@ -161,11 +202,16 @@
                 ['slim','文档瘦身','M3 3l6 6M4 9h5V4m12 17-6-6m0 5v-5h5M3 15v6h6M15 3h6v6'],
                 ['diff','文档对比','M3 4h7v16H3zM14 4h7v16h-7zM5 9h3m8 5h3m-1.5-1.5v3']]],
             ['效率工具','#8c76d0',sheet ? [
+                ['eye','护眼模式','M2 12q10-14 20 0q-10 14-20 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
+                ['spotlight','聚光灯','M12 2v20M2 12h20'],
                 ['duplicate','标出重复值','M3 4h18v16H3zM3 9h18M3 15h18M12 4v16M6 12h3m6 5h3'],
                 ['combine','合并工作表','M3 4h18v6H3zM3 14h18v6H3zM9 4v6m0 4v6']] : slides ?
                 [['font','统一字体','M3 19 9 4l6 15M5 14h8m3-4h6m-3 0v9']] : [
+                ['eye','护眼模式','M2 12q10-14 20 0q-10 14-20 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
+                ['chinese','简繁互转','M3 4h18M12 2v3M6 7q3 9 12 13M18 7Q15 16 4 20'],
                 ['cleanup','智能整理','M3 20 16 7l3 3L6 23zM5 2v6m-3-3h6m10 10v6m-3-3h6m-3-17v3'],
                 ['watermark','水印/去水印','M12 2Q5 11 5 15a7 7 0 0 0 14 0Q19 11 12 2M9 15q0 3 3 3']]],
+            ['快捷键','#64748b', [['shortcuts','快捷键速查表','M3 5h18v14H3zM6 9h2m2 0h2m2 0h2M6 13h12']]],
             ['免费模板','#3884ca',[['templates','免费模板中心','M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z']]]
         ];
         for (const [title,color,items] of groups) {
@@ -178,7 +224,11 @@
                 b.dataset.action = action;
                 b.innerHTML = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="'+color+
                     '" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="'+path+'"/></svg><span>'+text+'</span>';
-                b.onclick = () => window.AscDesktopEditor.execCommand("openoffice:toolbox", JSON.stringify({action}));
+                b.onclick = () => {
+                    if (action === 'eye') { toggleEye(); b.setAttribute('aria-pressed', String(eyeEnabled)); return; }
+                    if (action === 'spotlight') { toggleSpotlight(); b.setAttribute('aria-pressed', String(spotlightEnabled)); return; }
+                    window.AscDesktopEditor.execCommand("openoffice:toolbox", JSON.stringify({action}));
+                };
                 group.appendChild(b);
             }
             label(group,title);

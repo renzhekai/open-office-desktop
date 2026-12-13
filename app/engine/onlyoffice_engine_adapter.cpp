@@ -124,3 +124,8 @@ QWidget* OnlyOfficeEngineAdapter::createEditorWidget(QWidget* parent)
 }
 
 } // namespace openoffice
+
+namespace openoffice {
+void OnlyOfficeEngineAdapter::flushRecovery() {}
+EngineResult OnlyOfficeEngineAdapter::requestRecovery(quint64,const QString&) { return {false,"unsupported","恢复不可用"}; }
+}

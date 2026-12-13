@@ -196,6 +196,10 @@ private:
     bool m_changedThisTurn = false; // a command changed the document since the person's message
     quint64 m_chatId = 0;
     int m_rounds = 0;
+    int m_apiCorrections = 0;
+public:
+    int apiCorrections() const { return m_apiCorrections; }
+private:
     QString m_downloadStatus;
     int m_writtenChars = 0;
     int m_reportedChars = 0;

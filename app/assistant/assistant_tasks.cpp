@@ -22,7 +22,13 @@ namespace openoffice {
 
 QString cloudEditorInstructions()
 {
-    return QStringLiteral("\n优先使用第一层标准命令。仅当第一层标准命令无法实现复杂定制版式或元素时才调用 "
+    return QStringLiteral(R"API(
+ONLYOFFICE v10.0.0 API 速查
+Word doc=Api.GetDocument()。GetFinalSection()/GetAllSections()。SetEvenAndOddHdrFtr(true)，不用 SetEvenAndOddHeaders。GetHeader("default"|"even"|"first",true)/GetFooter(...)。SetPageSize(wTw,hTw,isPortrait)/SetPageMargins(l,t,r,b)/SetEqualColumns(n,spTw)。InsertWatermark(text,diag)/RemoveWatermark()。GetAllParagraphs()/GetAllTables()，不用 GetTables()。AddFootnote()/AddEndnote() 返回内容，用 note.GetElement(0).AddText(text)。AddTableOfContents(...)。Api.CreateParagraph()/CreateRun()/CreateImage(dataUrl,wEmu,hEmu)。SetShd("clear",r,g,b)。SetTopBorder/BottomBorder/LeftBorder/RightBorder("single",eighthPt,sp,r,g,b)，SetTableBorderTop/Bottom/Left/Right/InsideH/InsideV(...)，SetCellBorderTop/Bottom(...)。CreateNumbering("bullet"|"numbered").GetLevel(0)，AddPageNumber()。
+Excel doc=Api.GetActiveSheet()。GetRange("A1:D10")/GetUsedRange()。SetValue/SetNumberFormat/SetBold/SetFontSize/SetFontName。SetFillColor/SetFontColor(Api.CreateColorFromRGB(r,g,b))。SetBorders(side,"Thin"|"Medium"|"Double",color)。SetAlignHorizontal/Vertical/SetRowHeight/Merge(false)。GetFreezePanes().FreezeRows/FreezeColumns/FreezeAt/Unfreeze。GetFormatConditions().Add/AddColorScale/AddDatabar/AddTop10。SetDisplayGridlines(false)/AddChart(...)。Api.InsertPivotNewWorksheet(ref,name)。
+PPT doc=Api.GetPresentation()。GetSlidesCount()/GetSlideByIndex(i)/GetCurrentSlide()/RemoveSlides(start,count)。Api.CreateSlide()/doc.AddSlide(s)。SetBackground(Api.CreateSolidFill(Api.CreateRGBColor(r,g,b)))。Api.CreateShape(type,wEmu,hEmu,fill,stroke)/SetPosition(x,y)/SetShadow(null)。Api.CreateTable(rows,cols) 先行后列，先 AddObject 再设行列宽与位置。Api.CreateChart(...)/SetFill(Api.CreateNoFill())/SetPlotAreaFill(Api.CreateNoFill())。
+单位 Word/PPT SetFontSize(pt*2) 为半磅，边框粗细为 1/8 pt，图片位置与尺寸为 EMU，1cm=360000 EMU。
+)API") + QStringLiteral("\n优先使用第一层标准命令。仅当第一层标准命令无法实现复杂定制版式或元素时才调用 "
                           "editor_runApi（editor.runApi）。summary 必须用通俗简体中文描述改动及范围，等待用户确认。"
                           "脚本仅使用 Api 和 doc 的公开方法，所有 for/while/do 循环必须带 { }，仅支持同步操作，"
                           "不要使用异常捕获、动态属性名或模板插值。\n");
@@ -2991,7 +2997,7 @@ bool needsDraftExpansion(const QString& markdown, const DraftLength& length, boo
 bool wordLayoutRequest(const QString& text)
 {
     static const auto supported = phrase(
-        R"(分栏|多栏|[单一两二双三123]\s*栏|页眉|页脚|页码|首页不同|目录|水印|页边距|纸张|页面方向|横向\s*(?:A[34]|B5|Letter)|纵向\s*(?:A[34]|B5|Letter)|分页符|分节符|分割线|三线表|斑马纹|字[符]?间距|底纹|段落边框|项目符号|编号列表|悬挂缩进|[左右]缩进)");
+        R"(脚注|尾注|分栏|多栏|[单一两二双三123]\s*栏|页眉|页脚|页码|首页不同|目录|水印|页边距|纸张|页面方向|横向\s*(?:A[34]|B5|Letter)|纵向\s*(?:A[34]|B5|Letter)|分页符|分节符|分割线|三线表|斑马纹|字[符]?间距|底纹|段落边框|项目符号|编号列表|悬挂缩进|[左右]缩进)");
     return supported.match(text).hasMatch();
 }
 
@@ -3034,6 +3040,11 @@ std::optional<AssistantCommand> directWordLayoutCommand(const QString& text)
     const auto command = [](const QString& name, const QJsonObject& args) {
         return AssistantCommand{name, args, CommandSource::User};
     };
+    auto note = phrase(R"(^(?:在第\s*([0-9]+)\s*段)?(?:插入|添加)(脚注|尾注)[：:\s]*(.+)$)").match(s);
+    if (note.hasMatch()) {
+        QJsonObject a{{"text",note.captured(3)}};if(!note.captured(1).isEmpty())a["paragraph"]=note.captured(1).toInt();
+        return command(note.captured(2)=="脚注"?"document.insertFootnote":"document.insertEndnote",a);
+    }
     auto match = phrase(R"(^(?:把|将|给)?(?:第\s*([一二三四五六七八九十0-9]+)\s*[张个]?)?(?:表格?|这张表格?)?(?:做成|改成|改为|设为|设置为|变成|套用|应用|加上)?(?:学术)?(三线表|斑马纹|网格表|极简表)(?:样式|风格)?$)").match(s);
     if (match.hasMatch()) {
         static const QHash<QString, QString> presets{{"三线表", "threeLine"}, {"斑马纹", "zebra"}, {"网格表", "grid"}, {"极简表", "minimal"}};
@@ -3514,10 +3525,9 @@ std::optional<SheetWishPlan> planSheetWish(const QString& text, const QJsonObjec
 
 QString layoutGuidance(const QString& text)
 {
+    if (phrase("^(?:插入|添加)?(?:脚注|尾注)$").match(text.trimmed()).hasMatch()) return QStringLiteral("请提供脚注或尾注的文字，例如“插入脚注：来源说明”。");
     static const QList<QPair<QRegularExpression, QString>> paths{
         {phrase("[四五六七八九4-9]栏"), QStringLiteral("布局 → 列 → 自定义列")},
-        {phrase("脚注"), QStringLiteral("引用 → 脚注")},
-        {phrase("尾注"), QStringLiteral("引用 → 脚注 → 插入尾注")},
         {phrase("批注"), QStringLiteral("插入 → 批注")}
     };
     QStringList menus;

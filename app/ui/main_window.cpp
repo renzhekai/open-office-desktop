@@ -49,6 +49,7 @@
 #include <QAbstractButton>
 #include <QGuiApplication>
 #include <QMenu>
+#include <QTextBrowser>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
@@ -494,7 +495,7 @@ void MainWindow::buildActions()
 
     m_saveAsAction = new QAction(QStringLiteral("另存为…"), this);
     m_saveAsAction->setObjectName(QStringLiteral("saveAsDocumentAction"));
-    m_saveAsAction->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+    m_saveAsAction->setShortcuts({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S), QKeySequence(Qt::Key_F12)});
     connect(m_saveAsAction, &QAction::triggered, this, &MainWindow::saveDocumentAs);
 
     m_printAction = new QAction(QStringLiteral("打印…"), this);
@@ -573,6 +574,16 @@ void MainWindow::buildActions()
                 m_assistantAction, quitAction});
 
     // The program's menu, under its name at the left of the top bar.
+    auto* shortcutHelp = new QAction("快捷键速查表", this);
+    shortcutHelp->setObjectName("shortcutHelpAction");
+    shortcutHelp->setShortcut(QKeySequence(Qt::Key_F1));addAction(shortcutHelp);
+    connect(shortcutHelp,&QAction::triggered,this,[this]{openToolbox("shortcuts");});
+    auto* toolboxShortcut = new QAction("免费工具箱",this);
+    toolboxShortcut->setShortcut(QKeySequence(Qt::ALT | Qt::Key_T));addAction(toolboxShortcut);
+    connect(toolboxShortcut,&QAction::triggered,this,[this]{openToolbox("convert");});
+    auto* imageShortcut = new QAction("导出高清图片",this);
+    imageShortcut->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));addAction(imageShortcut);
+    connect(imageShortcut,&QAction::triggered,this,[this]{openToolbox("long");});
     auto* appMenu = new QMenu(this);
     appMenu->setObjectName(QStringLiteral("appMenu"));
     appMenu->addSection(QStringLiteral("文件"));
@@ -584,6 +595,8 @@ void MainWindow::buildActions()
     appMenu->addSection(QStringLiteral("视图与设置"));
     appMenu->addActions({railAction, m_assistantAction, m_themeAction, m_settingsAction, aboutAction});
     appMenu->addSeparator();
+    appMenu->addAction(shortcutHelp);
+    appMenu->addAction(toolboxShortcut);
     appMenu->addAction(quitAction);
     auto* toolbar = new QToolBar(QStringLiteral("常用操作"), this);
     m_topBar = toolbar;
@@ -1787,6 +1800,16 @@ void MainWindow::applyWritingFeel()
 // The selection stays in the document: the assistant opens with the actions for it.
 void MainWindow::openToolbox(QString action)
 {
+    if (action == "shortcuts") {
+        QDialog dialog(this);dialog.setObjectName("shortcutHelpDialog");dialog.setWindowTitle("快捷键速查表");dialog.resize(640,600);
+        auto* layout = new QVBoxLayout(&dialog);auto* text = new QTextBrowser(&dialog);
+        text->setHtml(QString::fromUtf8(R"HTML(<h2>快捷键速查表</h2><h3>通用与工具</h3>
+<p>Ctrl+O 打开 · Ctrl+S 保存 · F12 / Ctrl+Shift+S 另存为<br>Ctrl+Z 撤销 · Ctrl+Y 重做 · Ctrl+P 打印<br>Ctrl+Shift+A AI 助手 · Alt+T 工具箱 · Ctrl+Shift+E 导出高清图片 · F1 本表</p>
+<h3>Word</h3><p>Ctrl+D 字体高级设置<br>Ctrl+1 / 2 / 5 单倍 / 双倍 / 1.5 倍行距<br>Ctrl+Alt+1 / 2 / 3 标题 1 / 2 / 3<br>Ctrl+[ / ] 缩小 / 放大字号<br>Ctrl+Shift+N 正文 · Ctrl+Shift+L 项目符号<br>Ctrl+Enter 分页 · Ctrl+K 超链接 · Ctrl+G 定位</p>
+<h3>Excel</h3><p>Ctrl+D 向下填充 · Ctrl+R 向右填充<br>Ctrl+; 当前日期 · Ctrl+Shift+; 当前时间<br>Ctrl+Shift+1 千分位 · Ctrl+Shift+4 货币 · Ctrl+Shift+5 百分比<br>Ctrl+G 定位</p>
+<h3>PPT</h3><p>Ctrl+D 复制对象或幻灯片 · Ctrl+M 新建幻灯片<br>Ctrl+G 组合 · Ctrl+Shift+G 取消组合<br>F5 从头放映 · Shift+F5 从当前页放映</p>)HTML"));
+        layout->addWidget(text);auto* close=new QPushButton("关闭",&dialog);layout->addWidget(close);connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);dialog.exec();return;
+    }
     if (documentBusy()) return;
     if (action == "templates") {
         const auto path = tools::templateCenter(this, m_darkTheme);
@@ -1799,7 +1822,10 @@ void MainWindow::openToolbox(QString action)
     bool ok = false;
     QString command;
     QJsonObject args;
-    if (action == "font") {
+    if (action == "chinese") {
+        const auto direction = QInputDialog::getItem(this,"简繁互转","转换选中文本或全文（常用字表，一步撤销）",{"简体→繁体","繁体→简体"},0,false,&ok);
+        if(!ok)return;command="document.convertChinese";args["direction"]=direction.startsWith("简体")?"traditional":"simplified";
+    } else if (action == "font") {
         const auto font = QInputDialog::getItem(this, "统一字体", "整套演示文稿的字体",
             {"微软雅黑", "等线", "黑体", "宋体", "楷体"}, 0, true, &ok).trimmed();
         if (!ok || font.isEmpty()) return;
@@ -1949,7 +1975,7 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
             };
             m_assistantAction->setChecked(true);
             updateAssistantVisibility();
-            m_assistantBall->showCard(spec->title, describeCommand(command), {
+            m_assistantBall->showCard(spec->title, (m_localAi->apiCorrections() && command.source == CommandSource::Assistant ? QString("已自动修正 API 写法，请确认执行\n") : QString()) + describeCommand(command), {
                 {"确认执行", [this, command, key, conversation, deadline, submit, decline] {
                     if (!m_documentOpened || key != documentKey() || conversation != m_conversation.id
                         || deadline.hasExpired() || m_pendingRequestId || m_waitingForSavedState || m_pdfTemp
@@ -3812,6 +3838,22 @@ void MainWindow::applyRemainingCorrections(int fixed)
 
 void MainWindow::configureMcp(const QString& profile, int port, bool test)
 {
+    if(!test && QGuiApplication::platformName()!="offscreen" && !qEnvironmentVariableIsSet("OPEN_OFFICE_DISABLE_RECOVERY")) {
+        auto* recoveryTimer=new QTimer(this);recoveryTimer->setObjectName("recoveryTimer");recoveryTimer->setInterval(120000);
+        connect(recoveryTimer,&QTimer::timeout,this,[this]{if(m_documentOpened&&!documentBusy()&&m_engine&&(m_documentModified||m_engine->documentModified()))m_engine->flushRecovery();});recoveryTimer->start();
+        const QDir recover(QDir(profile).filePath("data/recover"));
+        QStringList drafts;
+        for(const auto& dir:recover.entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot,QDir::NoSort))
+            if(QFileInfo::exists(dir.filePath()+"/changes/changes0.json")&&QFileInfo::exists(dir.filePath()+"/Editor.bin"))drafts<<dir.filePath();
+        if(!drafts.isEmpty())QTimer::singleShot(0,this,[this,drafts]{
+            m_assistantAction->setChecked(true);updateAssistantVisibility();
+            m_assistantBall->showCard("发现未正常关闭的草稿","检测到本机恢复记录，可恢复上次未保存的内容。",{{"恢复草稿",[this,drafts]{
+                if(m_documentOpened||documentBusy()||!m_engine||!attachEditorView())return;
+                const auto result=m_engine->requestRecovery(beginRequest(EngineOperation::Open),drafts.first());
+                showFeedback(result.message,!result.ok);
+            }},{"稍后处理",[]{}}},true);
+        });
+    }
     m_endpoint = QDir(profile).filePath("mcp-endpoint.json");
     m_mcpPort = port;
     m_mcpTest = test && port >= 0;

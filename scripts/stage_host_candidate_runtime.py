@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "build" / "full-source-run-wasm-candidate"
 HOST = ROOT / "build" / "full-source-host" / "bin" / "OpenOffice.exe"
 CLI = HOST.with_name("openoffice-cli.exe")
+PDF_TOOLS = HOST.with_name("openoffice_pdf_tools.dll")
 PLUGIN = HOST.with_name("openoffice_native_engine.dll")
 HOST_EVIDENCE = ROOT / "build" / "full-source" / "host-evidence"
 TEST_RESULTS = [ROOT / "build" / "full-source-host" / name
@@ -112,7 +113,7 @@ def main():
     build_log = logs / "build.log"
     recorded = {Path(row["Path"]).name: row["Hash"].lower()
                 for row in json.loads((logs / "host-files.json").read_text(encoding="utf-8-sig"))}
-    for binary in (HOST, PLUGIN, CLI):
+    for binary in (HOST, PLUGIN, CLI, PDF_TOOLS):
         if not binary.is_file() or sha256(binary) != recorded.get(binary.name):
             sys.exit(f"{binary.name} does not match the tested build")
     for results in TEST_RESULTS:
@@ -151,14 +152,14 @@ def main():
                  f"staging kept at {staging}")
 
     from build_installer import CRT, CRT_FILES, CRT_DESTINATIONS
-    extra = [(PLUGIN, PLUGIN.name), (CLI, CLI.name)] + [(CRT / name, (Path(folder) / name).as_posix())
+    extra = [(PLUGIN, PLUGIN.name), (CLI, CLI.name), (PDF_TOOLS, PDF_TOOLS.name)] + [(CRT / name, (Path(folder) / name).as_posix())
                                       for folder in CRT_DESTINATIONS for name in CRT_FILES]
     for binary, rel in extra:
         target_file = staging / rel
         if target_file.exists():
             sys.exit(f"unexpected runtime collision: {rel}")
         shutil.copy2(binary, target_file)
-        if sha256(target_file) != (recorded[binary.name] if binary in (PLUGIN, CLI) else sha256(binary)):
+        if sha256(target_file) != (recorded[binary.name] if binary in (PLUGIN, CLI, PDF_TOOLS) else sha256(binary)):
             sys.exit(f"copy verification failed: {rel}")
         copied += 1
     if host_sha != recorded[HOST.name]:

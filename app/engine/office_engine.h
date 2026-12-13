@@ -124,6 +124,8 @@ public:
                                        bool discardCurrentChanges) = 0;
     // Answers saveDestinationRequested without saving. Engines without
     // editor-initiated save dialogs ignore it.
+    virtual void flushRecovery() {}
+    virtual EngineResult requestRecovery(quint64, const QString&) { return {false,"unsupported","恢复不可用"}; }
     virtual void cancelSaveDestination() {}
     // Follows the window's light/dark appearance inside the embedded editor
     // (its interface theme and, when dark, a dimmed document page). Display

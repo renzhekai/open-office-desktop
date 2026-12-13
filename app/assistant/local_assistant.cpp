@@ -544,6 +544,7 @@ bool LocalAssistant::ask(const QString& text, const QString& documentContext)
                                      {QStringLiteral("content"), QStringLiteral(R"({"ok":false,"code":"not_run","message":"用户没有执行这个操作，接着说了新的话。"})")}});
     m_history.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), text}});
     m_rounds = 0;
+    m_apiCorrections = 0;
     m_pendingTool.clear();
     m_writtenThisTurn.clear();
     m_changedThisTurn = false;
@@ -704,6 +705,9 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
             commandFinished(proposal, {false, "unsupported_command", "请使用本地模型可用的标准命令。", {}});
             return;
         }
+        if (proposal.name == "editor.runApi" && m_apiCorrections >= 2 && m_rounds > 3) {
+            commandFinished(proposal,{false,"retry_limit","API 自动修正已达两轮上限，请检查代码。",{}});return;
+        }
         emit commandProposed(proposal);
         return;
     }
@@ -801,6 +805,15 @@ void LocalAssistant::commandFinished(const AssistantCommand& command, const Comm
     m_history.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("tool")},
                                  {QStringLiteral("tool_name"), m_pendingTool},
                                  {QStringLiteral("content"), QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact))}});
+    if (cloud() && command.name == "editor.runApi" && !outcome.ok && outcome.code == "edit_failed"
+        && m_apiCorrections < 2 && !outcome.message.contains("安全") && !outcome.message.contains("超时")
+        && !outcome.message.contains("上限") && !outcome.message.contains("黑名单")
+        && (outcome.message.contains("is not a function") || outcome.value.contains("missingMethod") || outcome.value["error"].toString().contains("TypeError"))) {
+        ++m_apiCorrections;
+        emit replyDelta(QString("脚本调用了引擎不存在的方法，正在按引擎真实 API 自动修正（第 %1/2 次）…").arg(m_apiCorrections));
+        m_history.append(QJsonObject{{"role","user"},{"content", QString("请修正 editor.runApi。原始需求 %1\n失败代码 %2\n引擎真实报错与候选 %3\n只使用真实候选方法重新输出 editor.runApi，仍需用户确认，禁止绕过安全预检。")
+            .arg(lastRequest(),command.arguments["code"].toString(),QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact)))}});
+    }
     m_pendingTool.clear();
     emit replyStarted();
     send(); // let the model tell the person what happened
@@ -916,6 +929,7 @@ void LocalAssistant::setConversation(const QJsonArray& history, const QStringLis
     m_history = conversation(); // the window switches only while no answer is running
     m_pendingTool.clear();
     m_rounds = 0;
+    m_apiCorrections = 0;
 }
 
 void LocalAssistant::cancel()

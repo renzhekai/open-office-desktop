@@ -81,6 +81,10 @@ QJsonObject example(const CommandSpec& s)
     if (s.name=="slide.insertTable") { values["headers"]=QJsonArray{"项目", "说明"}; values["rows"]=QJsonArray{"项目名称|项目说明"}; }
     if (s.name=="slide.insertShape") values["shapeType"]="roundRect";
     if (s.name=="slide.styleElement") { values["target"]="title"; values["fontSizePt"]=32; values["bold"]=true; }
+    if (s.name=="document.insertFootnote" || s.name=="document.insertEndnote") values["text"]="注释内容";
+    if (s.name=="document.insertImage" || s.name=="slide.insertImage") {values["path"]="C:/Users/Public/Pictures/image.png";values["widthCm"]=12;}
+    if (s.name=="slide.insertImage") values["slide"]=1;
+    if (s.name=="sheet.pivotSummary") {values["groupBy"]="分类";values["valueColumn"]="金额";values["mode"]="formula";values["agg"]="sum";}
     return values;
 }
 

@@ -250,3 +250,10 @@ QWidget* OnlyOfficeEngineAdapter::createEditorWidget(QWidget* parent)
 }
 
 } // namespace openoffice
+
+namespace openoffice {
+void OnlyOfficeEngineAdapter::flushRecovery() { if(native_ && native_->engine)native_->engine->flushRecovery(); }
+EngineResult OnlyOfficeEngineAdapter::requestRecovery(quint64 id,const QString& path) {
+    const auto result=ensureLoaded();if(!result.ok)return result;return native_->engine->requestRecovery(id,path);
+}
+}

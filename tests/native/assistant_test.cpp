@@ -35,6 +35,22 @@ class AssistantTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void stage7CommandsAndReference()
+    {
+        const auto reference=cloudEditorInstructions();
+        for(auto key:{"ONLYOFFICE v10.0.0","SetEvenAndOddHdrFtr","GetAllTables","CreateTable(rows,cols)","先行后列"})QVERIFY(reference.contains(key));
+        for(auto name:{"document.insertFootnote","document.insertEndnote","document.insertImage","slide.insertImage","sheet.pivotSummary"}){QVERIFY(findCommand(name));QVERIFY(externalCommand(name));}
+        QVERIFY(validateCommand({"format.paragraphs",{{"paragraphs","1"},{"listType","multilevel"},{"listLevel",3}}}).ok);
+        QVERIFY(!validateCommand({"format.paragraphs",{{"paragraphs","1"},{"listLevel",4}}}).ok);
+        QVERIFY(validateCommand({"document.insertFootnote",{{"text","真实来源"},{"paragraph",1}}}).ok);
+        QVERIFY(!validateCommand({"document.insertFootnote",{{"text",""}}}).ok);
+        QVERIFY(validateCommand({"sheet.pivotSummary",{{"groupBy","分类"},{"valueColumn","金额"},{"mode","pivot"}}}).ok);
+        QVERIFY(!validateCommand({"sheet.pivotSummary",{{"groupBy","分类"},{"valueColumn","金额"},{"agg","median"}}}).ok);
+        for(auto path:{"https://example.org/a.png","//server/share/a.png","\\\\server\\share\\a.png","relative.png","C:/a.svg"})
+            QVERIFY(!validateCommand({"document.insertImage",{{"path",path}}}).ok);
+        for(auto word:{"插入脚注：真实来源","添加尾注：补充说明"}){auto c=directWordLayoutCommand(word);QVERIFY(c);QVERIFY(validateCommand(*c).ok);}
+    }
+
     void slideCommands3a()
     {
         const QList<AssistantCommand> commands{
@@ -191,7 +207,7 @@ private slots:
         QVERIFY(!directWordLayoutCommand("怎么插入目录？"));
         QVERIFY(!directWordLayoutCommand("不要分成两栏"));
         QVERIFY(!directWordLayoutCommand("写一篇关于水印的文章"));
-        QVERIFY(layoutGuidance("在双栏页面插入尾注").contains("引用 → 脚注 → 插入尾注"));
+        QVERIFY(layoutGuidance("在双栏页面插入尾注").isEmpty());
         QVERIFY(!layoutGuidance("在双栏页面插入尾注").contains("布局"));
     }
 
@@ -708,6 +724,7 @@ private slots:
         QCOMPARE(fake.requests.last().first, QStringLiteral("/v1/chat/completions"));
         QCOMPARE(fake.requestHeaders.last().value("authorization"), QByteArray("Bearer test-key"));
         const QJsonObject sent = fake.chatRequests().last();
+        QVERIFY(sent["messages"].toArray().first().toObject()["content"].toString().contains("ONLYOFFICE v10.0.0 API 速查"));
         QVERIFY(QJsonDocument(sent["tools"].toArray()).toJson().contains("editor_runApi"));
         QVERIFY(sent["messages"].toArray().first().toObject()["content"].toString().contains("第一层标准命令"));
         QCOMPARE(sent.value(QStringLiteral("model")).toString(), QStringLiteral("fake-model"));
