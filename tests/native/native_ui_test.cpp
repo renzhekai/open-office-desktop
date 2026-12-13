@@ -3044,7 +3044,15 @@ private slots:
         QVERIFY(dialog->findChild<QLabel*>(QStringLiteral("aiSettingsFolderNote"))->text()
                     .contains(QDir::toNativeSeparators(QDir::cleanPath(folder.path())))); // the development override is said
         const QStringList rows = dialog->rowTexts();
-        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows.size(), 6);
+        for (const auto& row : rows.mid(3)) {
+            QVERIFY(row.contains("专精微调") && row.contains("未安装"));
+            QVERIFY(!row.contains("[下载]") && !row.contains("[使用]"));
+        }
+        QCOMPARE(dialog->findChildren<QFrame*>("aiSettingsModel").size(), 6);
+        for (auto* row : dialog->findChildren<QFrame*>("aiSettingsModel"))
+            if (row->property("modelId").toString().startsWith("openoffice-"))
+                QVERIFY(!row->findChild<QPushButton*>("aiSettingsDownload"));
         QVERIFY(rows[0].contains(QStringLiteral("Qwen3 1.7B")) && rows[0].contains(QStringLiteral("已下载"))
                 && rows[0].contains(QStringLiteral("[删除]")));
         QVERIFY(rows[1].contains(QStringLiteral("[下载]")) && rows[2].contains(QStringLiteral("[下载]")));
@@ -3055,6 +3063,40 @@ private slots:
         QVERIFY(dialog->engineText().contains(QStringLiteral("内置引擎")));
         QCOMPARE(window.openAiSettings(), dialog); // one settings window
         dialog->close();
+    }
+
+    void offlineModelSwitchesInSettingsAndPanel()
+    {
+        QTemporaryDir root;
+        ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", "builtin");
+        ScopedEnvironment settingsFile("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(root.filePath("settings.ini")));
+        ScopedEnvironment directory("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(root.path()));
+        ScopedEnvironment engineUrl("OPEN_OFFICE_AI_ENGINE_URL", closedOllamaUrl());
+        for (const auto& id : {"qwen3-1.7b", "qwen3-4b", "openoffice-qwen3-1.7b"}) {
+            QFile file(root.filePath(openoffice::findCatalogModel(id)->file));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        ControlledEngine engine;
+        openoffice::MainWindow window(&engine);
+        auto* ai = window.localAssistant();
+        auto* dialog = window.openAiSettings();
+        QCOMPARE(ai->model(), QStringLiteral("openoffice-qwen3-1.7b"));
+        const auto row = dialog->rowTexts().first();
+        QVERIFY(row.contains("专精微调") && row.contains("已就绪 · 正在使用") && row.contains("[删除]"));
+        auto* panel = window.assistantBall();
+        QVERIFY(panel->modelButtonText().contains("专精 1.7B"));
+        for (const auto& key : {"builtin:qwen3-1.7b", "builtin:qwen3-4b"}) {
+            auto* menu = panel->showModelMenu();
+            QVERIFY(menu && panel->modelMenuLines().join(' ').contains("Open Office 专精 1.7B"));
+            for (auto* button : menu->findChildren<QPushButton*>("modelRow"))
+                if (button->property("modelKey").toString() == key) button->click();
+            QTRY_COMPARE(ai->currentModelKey(), QString::fromLatin1(key));
+        }
+        auto* tuned = dialog->findChildren<QFrame*>("aiSettingsModel").first();
+        auto* use = tuned->findChild<QPushButton*>("aiSettingsUse");
+        QVERIFY(use && use->isEnabled());
+        use->click();
+        QCOMPARE(ai->model(), QStringLiteral("openoffice-qwen3-1.7b"));
     }
 
     void typedRequestsUseTasksAndModelInsertsAreTidy()

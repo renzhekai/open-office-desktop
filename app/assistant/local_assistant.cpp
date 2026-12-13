@@ -138,9 +138,13 @@ LocalAssistant::LocalAssistant(QObject* parent)
             return !name.isEmpty() && std::any_of(models.begin(), models.end(),
                                                   [&name](const LocalModel& model) { return model.name == name; });
         };
-        if (installed(m_selectAfterRefresh)) saveModel(m_selectAfterRefresh); // what the person just downloaded
+        if (installed(m_selectAfterRefresh)) {
+            saveModel(m_selectAfterRefresh);
+            setActiveModelKey(QStringLiteral("ollama:") + m_selectAfterRefresh);
+        }
         m_selectAfterRefresh.clear();
-        const QString saved = savedModel();
+        const QString key = activeModelKey();
+        const QString saved = key.startsWith(QStringLiteral("ollama:")) ? key.mid(7) : savedModel();
         m_model = installed(saved) ? saved : pickInstalledModel(models, m_memory, m_video);
         setState(m_model.isEmpty() ? LocalAiState::NoModel : LocalAiState::Ready);
         emit modelsChanged();
@@ -429,14 +433,28 @@ void LocalAssistant::refreshBuiltin()
         emit modelsChanged();
         return;
     }
-    for (const CatalogModel& model : installedModels()) m_models.append(asLocalModel(model));
+    QList<LocalModel> specialized;
+    for (const CatalogModel& model : installedModels()) {
+        m_models.append(asLocalModel(model));
+        if (model.repo.isEmpty()) specialized.append(m_models.last());
+    }
     const auto installed = [this](const QString& id) {
         return !id.isEmpty() && std::any_of(m_models.begin(), m_models.end(), [&id](const LocalModel& model) { return model.name == id; });
     };
-    if (installed(m_selectAfterRefresh)) setChosenBuiltinModel(m_selectAfterRefresh);
+    if (installed(m_selectAfterRefresh)) {
+        setChosenBuiltinModel(m_selectAfterRefresh);
+        setActiveModelKey(QStringLiteral("builtin:") + m_selectAfterRefresh);
+    }
     m_selectAfterRefresh.clear();
-    const QString chosen = chosenBuiltinModel();
-    const QString model = installed(chosen) ? chosen : pickInstalledModel(m_models, m_memory, m_video);
+    const QString key = activeModelKey();
+    const QString chosen = key.startsWith(QStringLiteral("builtin:")) ? key.mid(8) : chosenBuiltinModel();
+    QString model;
+    if (installed(chosen)) model = chosen;
+    else if (chosen.isEmpty() || (qEnvironmentVariableIsEmpty("OPEN_OFFICE_AI_ACTIVE")
+                                  && qEnvironmentVariableIsEmpty("OPEN_OFFICE_AI_MODEL"))) {
+        model = pickInstalledModel(specialized, m_memory, m_video);
+        if (model.isEmpty()) model = pickInstalledModel(m_models, m_memory, m_video);
+    }
     if (model != m_model) {
         m_engine->stop(); // the next request starts it with the new model
         m_warmed.invalidate();
@@ -870,6 +888,11 @@ void LocalAssistant::downloadModel(const QString& id)
 {
     const CatalogModel* model = findCatalogModel(id);
     if (!model || m_downloader->active()) return;
+    if (model->repo.isEmpty()) {
+        m_downloadStatus = QStringLiteral("专精微调版仅支持离线安装。请将 %1 放入 models 文件夹。").arg(model->file);
+        emit downloadProgress(m_downloadStatus);
+        return;
+    }
     m_downloadStatus = QStringLiteral("正在准备下载 %1…").arg(model->title);
     // Without any model yet, the assistant waits for this one; otherwise it stays usable.
     if (m_state == LocalAiState::NoModel || m_state == LocalAiState::NotInstalled) setState(LocalAiState::Downloading);

@@ -31,7 +31,8 @@ QString activeModelKey()
     if (!given.isEmpty()) return given;
     const QString backend = qEnvironmentVariable("OPEN_OFFICE_AI_BACKEND");
     if (backend == QStringLiteral("ollama")) return QStringLiteral("ollama:") + settings().value(QStringLiteral("ai/model")).toString();
-    if (backend == QStringLiteral("builtin")) return QStringLiteral("builtin:") + chosenBuiltinModel();
+    if (backend == QStringLiteral("builtin") || !qEnvironmentVariableIsEmpty("OPEN_OFFICE_AI_MODEL"))
+        return QStringLiteral("builtin:") + chosenBuiltinModel();
     const QString saved = settings().value(QStringLiteral("ai/activeModel")).toString();
     if (!saved.isEmpty()) return saved;
     // Before the model list: "use Ollama" meant answering with Ollama.
@@ -53,6 +54,12 @@ const QList<CatalogModel>& supportedModels()
          QStringLiteral("Qwen3-4B-Q4_K_M.gguf"), 2.5, QStringLiteral("快和好的折中，大多数电脑都合适")},
         {QStringLiteral("qwen3-8b"), QStringLiteral("Qwen3 8B"), QStringLiteral("Qwen/Qwen3-8B-GGUF"),
          QStringLiteral("Qwen3-8B-Q4_K_M.gguf"), 5.0, QStringLiteral("写得最好，需要 8 GB 左右显存的独立显卡")},
+        {QStringLiteral("openoffice-qwen3-1.7b"), QStringLiteral("Open Office 专精 1.7B"), QStringLiteral(""),
+         QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf"), 1.7, QStringLiteral("办公专精微调版：校对、排版与工具调用大幅强化，轻快省显存")},
+        {QStringLiteral("openoffice-qwen3-4b"), QStringLiteral("Open Office 专精 4B"), QStringLiteral(""),
+         QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf"), 2.3, QStringLiteral("办公专精微调版：长文写作、表格公式与演示规划全面均衡")},
+        {QStringLiteral("openoffice-qwen3-8b"), QStringLiteral("Open Office 专精 8B"), QStringLiteral(""),
+         QStringLiteral("OpenOffice-Qwen3-8B-Q4_K_M.gguf"), 4.7, QStringLiteral("办公专精微调版：复杂排版脚本、多轮审阅与深度创作旗舰")},
     };
     return models;
 }
@@ -94,7 +101,14 @@ QString modelFolder()
 
 QString modelFilePath(const CatalogModel& model)
 {
-    return QDir(modelFolder()).filePath(model.file);
+    const QDir folder(modelFolder());
+    const QString direct = folder.filePath(model.file);
+    if (!model.repo.isEmpty() || QFileInfo(direct).isFile()) return direct;
+    for (const auto& prefix : {QStringLiteral("finetuned/"), QStringLiteral("../finetuned/")}) {
+        const QString path = QDir::cleanPath(folder.filePath(prefix + model.file));
+        if (QFileInfo(path).isFile()) return path;
+    }
+    return direct;
 }
 
 bool modelInstalled(const CatalogModel& model)
@@ -125,6 +139,7 @@ void setChosenBuiltinModel(const QString& id)
 
 bool useOllama()
 {
+    if (qEnvironmentVariable("OPEN_OFFICE_AI_ACTIVE").startsWith(QStringLiteral("ollama:"))) return true;
     const QString backend = qEnvironmentVariable("OPEN_OFFICE_AI_BACKEND");
     if (backend == QStringLiteral("ollama")) return true;
     if (backend == QStringLiteral("builtin")) return false;

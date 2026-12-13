@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace openoffice {
 namespace {
@@ -204,7 +205,7 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
     general->addStretch(1);
 
     QVBoxLayout* local = page(QStringLiteral("本机模型"));
-    local->addWidget(text(QStringLiteral("来自魔搭 ModelScope，Qwen 官方发布；下载后放在程序文件夹里，只在这台电脑上运行。"), "aiSettingsNote", this));
+    local->addWidget(text(QStringLiteral("专精版从本地 GGUF 文件识别，Qwen 原版可从魔搭下载。所有本机模型都在这台电脑上运行。"), "aiSettingsNote", this));
     m_rows = new QVBoxLayout;
     m_rows->setSpacing(8);
     local->addLayout(m_rows);
@@ -260,6 +261,8 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
     m_nav->setCurrentRow(0);
     setDark(false);
 
+    // 从首页直接打开设置时，助手可能尚未展开。重新打开也要发现刚放入的 GGUF。
+    if (m_ai->builtin() && activeModelKey().startsWith(QStringLiteral("builtin:"))) m_ai->refresh();
     connect(m_ai, &LocalAssistant::modelsChanged, this, &AiSettingsDialog::rebuild);
     connect(m_ai, &LocalAssistant::stateChanged, this, &AiSettingsDialog::rebuild);
     connect(m_ai, &LocalAssistant::downloadProgress, this, &AiSettingsDialog::updateProgress);
@@ -415,7 +418,12 @@ void AiSettingsDialog::rebuild()
     }
     const QString recommended = recommendedCatalogModel(m_ai->memory(), m_ai->videoMemory()).id;
     const QString downloading = m_ai->downloader()->currentId();
-    for (const CatalogModel& model : supportedModels()) {
+    auto modelsToShow = supportedModels();
+    std::stable_partition(modelsToShow.begin(), modelsToShow.end(), [](const CatalogModel& model) {
+        return model.repo.isEmpty() && modelInstalled(model);
+    });
+    for (const CatalogModel& model : modelsToShow) {
+        const bool offline = model.repo.isEmpty();
         auto* row = new QFrame(this);
         row->setObjectName(QStringLiteral("aiSettingsModel"));
         row->setProperty("modelId", model.id);
@@ -423,20 +431,35 @@ void AiSettingsDialog::rebuild()
         rowLayout->setContentsMargins(12, 10, 12, 10);
         auto* info = new QVBoxLayout;
         auto* titleRow = new QHBoxLayout;
-        titleRow->addWidget(text(QStringLiteral("%1 · %2 GB").arg(model.title, QString::number(model.gigabytes, 'f', 1)),
-                                 "aiSettingsModelTitle", row));
+        auto* title = text(QStringLiteral("%1 · %2 GB").arg(model.title, QString::number(model.gigabytes, 'f', 1)),
+                           "aiSettingsModelTitle", row);
+        title->setWordWrap(false);
+        titleRow->addWidget(title);
         if (model.id == recommended) titleRow->addWidget(text(QStringLiteral("推荐"), "aiSettingsBadge", row));
+        if (offline) titleRow->addWidget(text(QStringLiteral("专精微调"), "aiSettingsBadge", row));
         titleRow->addStretch(1);
         info->addLayout(titleRow);
         info->addWidget(text(model.note, "aiSettingsNote", row));
         const bool installed = modelInstalled(model);
         const bool current = m_ai->builtin() && m_ai->model() == model.id && installed;
-        QString state = installed ? (current ? QStringLiteral("已下载 · 正在使用") : QStringLiteral("已下载"))
-                                  : model.id == downloading ? QStringLiteral("正在下载…") : QStringLiteral("未下载");
+        QString state;
+        if (installed) {
+            state = offline ? QStringLiteral("已就绪") : QStringLiteral("已下载");
+            if (current) state += QStringLiteral(" · 正在使用");
+        } else if (offline) {
+            state = QStringLiteral("未安装（将对应 GGUF 放入 models 文件夹后自动识别）");
+            row->setToolTip(model.file);
+        } else {
+            state = model.id == downloading ? QStringLiteral("正在下载…") : QStringLiteral("未下载");
+        }
         info->addWidget(text(state, "aiSettingsState", row));
         rowLayout->addLayout(info, 1);
 
         const QString id = model.id;
+        if (!installed && offline) {
+            m_rows->addWidget(row);
+            continue;
+        }
         if (!installed && id == downloading) {
             auto* pause = button(QStringLiteral("暂停"), "aiSettingsPause", row);
             connect(pause, &QPushButton::clicked, this, [this] { m_ai->cancelDownload(); });
@@ -679,9 +702,11 @@ void AiSettingsDialog::confirmDelete(const QString& id)
     const CatalogModel* model = findCatalogModel(id);
     if (!model) return;
     QMessageBox box(QMessageBox::Question, QStringLiteral("删除模型"),
-                    QStringLiteral("删除 %1？\n文件 %2 会被删除（约 %3 GB），以后要用需要重新下载。")
+                    QStringLiteral("删除 %1？\n文件 %2 会被删除（约 %3 GB）。%4")
                         .arg(model->title, QDir::toNativeSeparators(modelFilePath(*model)),
-                             QString::number(model->gigabytes, 'f', 1)),
+                             QString::number(model->gigabytes, 'f', 1),
+                             model->repo.isEmpty() ? QStringLiteral("这是离线专精版，删除后需自行重新放入 GGUF 文件。")
+                                                   : QStringLiteral("以后要用需要重新下载。")),
                     QMessageBox::NoButton, this);
     QPushButton* remove = box.addButton(QStringLiteral("删除"), QMessageBox::DestructiveRole);
     box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);

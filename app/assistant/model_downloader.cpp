@@ -61,6 +61,10 @@ QUrl ModelDownloader::sourceBase()
 void ModelDownloader::start(const CatalogModel& model, const QString& folder)
 {
     if (active()) return;
+    if (model.repo.isEmpty()) {
+        emit finished(model.id, false, QStringLiteral("请将 %1 放入 models 文件夹以离线安装。").arg(model.file));
+        return;
+    }
     m_model = model;
     m_id = model.id;
     m_folder = folder;

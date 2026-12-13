@@ -1782,7 +1782,10 @@ void AssistantBall::setModelChoices(const QList<ModelChoice>& choices, const QSt
 {
     m_modelChoices = choices;
     const QString label = currentLabel.isEmpty() ? QStringLiteral("选择模型") : currentLabel;
-    m_modelButton->setText(fontMetrics().elidedText(label, Qt::ElideRight, 88) + QStringLiteral(" ▾"));
+    // 窄面板保留专精版档位，完整名称仍显示在列表和提示中。
+    const QString compact = label.startsWith(QStringLiteral("Open Office 专精 "))
+        ? label.mid(QStringLiteral("Open Office ").size()) : label;
+    m_modelButton->setText(m_modelButton->fontMetrics().elidedText(compact, Qt::ElideRight, 88) + QStringLiteral(" ▾"));
     m_modelButton->setToolTip(QStringLiteral("现在用：%1%2。点这里切换模型").arg(label, where.isEmpty() ? QString() : QStringLiteral("（%1）").arg(where)));
     fitContext(); // the button's width changed: the line beside it too
 }

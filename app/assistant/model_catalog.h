@@ -8,14 +8,11 @@
 
 namespace openoffice {
 
-// The models the built-in engine supports: Qwen's own GGUF releases on
-// ModelScope (魔搭), sized for computers from small laptops to gaming PCs.
-// Models are optional: nothing is bundled with the installer; the person
-// downloads one from the AI settings, into a folder they can choose.
+// The built-in engine supports official downloads and offline Open Office GGUFs.
 struct CatalogModel {
     QString id;         // "qwen3-4b"
     QString title;      // "Qwen3 4B"
-    QString repo;       // ModelScope repository, "Qwen/Qwen3-4B-GGUF"
+    QString repo;       // ModelScope repository, empty for offline models
     QString file;       // "Qwen3-4B-Q4_K_M.gguf"
     double gigabytes;   // download size, for people
     QString note;       // what it is good for, in a few words

@@ -3371,7 +3371,17 @@ private slots:
     void catalogFitsTheComputerAndItsDisks()
     {
         const qint64 gb = 1LL << 30;
-        QCOMPARE(supportedModels().size(), 3);
+        QCOMPARE(supportedModels().size(), 6);
+        for (const QString& tier : {QStringLiteral("1.7b"), QStringLiteral("4b"), QStringLiteral("8b")}) {
+            const auto* original = findCatalogModel("qwen3-" + tier);
+            const auto* tuned = findCatalogModel("openoffice-qwen3-" + tier);
+            QVERIFY(original && !original->repo.isEmpty());
+            QVERIFY(tuned && tuned->repo.isEmpty());
+            QCOMPARE(tuned->file, "OpenOffice-" + original->file);
+            const auto local = asLocalModel(*tuned);
+            QCOMPARE(local.family, QStringLiteral("qwen3"));
+            QVERIFY(local.tools && local.thinking);
+        }
         QCOMPARE(recommendedCatalogModel(32 * gb, 12 * gb).id, QStringLiteral("qwen3-4b"));
         QCOMPARE(recommendedCatalogModel(16 * gb, 0).id, QStringLiteral("qwen3-4b"));
         QCOMPARE(recommendedCatalogModel(4 * gb, 0).id, QStringLiteral("qwen3-1.7b"));
@@ -3395,6 +3405,53 @@ private slots:
         model.close();
         QCOMPARE(installedModels().size(), 1);
         QCOMPARE(installedModels().first().id, QStringLiteral("qwen3-4b"));
+    }
+
+    void offlineCatalogDiscoveryAndSelection()
+    {
+        QTemporaryDir root;
+        const QString base = root.filePath("download");
+        ScopedEnvironment directory("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(base));
+        ScopedEnvironment settingsFile("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(root.filePath("settings.ini")));
+        ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", QByteArray());
+        ScopedEnvironment engineUrl("OPEN_OFFICE_AI_ENGINE_URL", closedOllamaUrl());
+        const auto& tuned = *findCatalogModel("openoffice-qwen3-1.7b");
+        const auto& original = *findCatalogModel("qwen3-4b");
+        for (const QString& dir : {root.filePath("finetuned"), base + "/finetuned", base}) {
+            QVERIFY(QDir().mkpath(dir));
+            for (const auto& name : {tuned.file, original.file}) {
+                QFile file(QDir(dir).filePath(name));
+                QVERIFY(file.open(QIODevice::WriteOnly));
+            }
+            QCOMPARE(modelFilePath(tuned), QDir(dir).filePath(tuned.file));
+            QCOMPARE(modelInstalled(original), dir == base);
+        }
+        LocalAssistant ai;
+        ai.refresh();
+        QCOMPARE(ai.model(), tuned.id);
+        QVERIFY(ai.chooseModel("builtin:" + original.id));
+        QCOMPARE(ai.model(), original.id);
+        {
+            ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "builtin:openoffice-qwen3-1.7b");
+            ai.refresh();
+            QCOMPARE(ai.model(), tuned.id);
+        }
+        ai.refresh();
+        QCOMPARE(ai.model(), original.id);
+        {
+            ScopedEnvironment pick("OPEN_OFFICE_AI_MODEL", "openoffice-qwen3-1.7b");
+            ai.refresh();
+            QCOMPARE(ai.model(), tuned.id);
+        }
+        FakeOllama server;
+        ScopedEnvironment source("OPEN_OFFICE_MODEL_SOURCE", server.url());
+        ai.downloadModel(tuned.id);
+        QVERIFY(!ai.downloader()->active());
+        QVERIFY(ai.downloadStatus().contains(tuned.file));
+        ai.downloader()->start(tuned, base);
+        QVERIFY(!ai.downloader()->active());
+        QCoreApplication::processEvents();
+        QVERIFY(server.requestHeaders.isEmpty());
     }
 
     void builtinEngineStartsOnFirstUseAndAnswers()
