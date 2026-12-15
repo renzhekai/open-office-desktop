@@ -743,6 +743,9 @@ QString LocalAssistant::thinkSetting() const
     if (cloud()) return {}; // the service decides; the request does not name reasoning
     if (builtin()) {
         const LocalModel model = currentModel();
+        if (model.name.startsWith(QStringLiteral("openoffice-qwen3-"))
+            || m_model.startsWith(QStringLiteral("openoffice-qwen3-")))
+            return QStringLiteral("false");
         const bool small = model.bytes > 0 && model.bytes < static_cast<qint64>(3.5 * (1LL << 30));
         const double speed = lastSpeed();
         const bool fast = speed > 0 ? speed >= 40 : m_video > 0;
@@ -765,8 +768,10 @@ void tuneTask(ChatOptions& options, TaskOutput output, AiBackend backend, const 
     }
     if (output == TaskOutput::Choice) options.think = "false";
     if (backend != AiBackend::Builtin) return;
-    const bool small = model == "qwen3-1.7b";
-    if (output == TaskOutput::Corrections && !small) options.think = "false";
+    const bool small = (model == QStringLiteral("qwen3-1.7b")
+                        || model == QStringLiteral("openoffice-qwen3-1.7b"));
+    const bool finetuned = model.startsWith(QStringLiteral("openoffice-qwen3-"));
+    if (output == TaskOutput::Corrections && (!small || finetuned)) options.think = QStringLiteral("false");
     if (output == TaskOutput::Rewrite || output == TaskOutput::Markdown) {
         options.temperature = small ? 0.20 : 0.25;
         options.repeatPenalty = 1.06;

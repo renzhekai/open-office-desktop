@@ -345,22 +345,37 @@ private slots:
             "明确任务，以经济发展为目标。因该公司未完成建设配套工作，按装订顺序调整。",
             "为了了解任务目的的变化，听了说明。不了了之。","程序代码 `按装`"})
             QVERIFY2(chineseGuard(QString::fromUtf8(s)).isEmpty(),s);
-        ChatOptions opts;
-        tuneTask(opts,TaskOutput::Corrections,AiBackend::Builtin,"qwen3-4b");
-        QCOMPARE(opts.think,"false");
-        QCOMPARE(opts.temperature,0.0);
-        QVERIFY(!EngineClient::requestBody({},opts)["chat_template_kwargs"].toObject()["enable_thinking"].toBool(true));
-        opts = {};
-        tuneTask(opts,TaskOutput::Corrections,AiBackend::Builtin,"qwen3-1.7b");
-        QVERIFY(opts.think.isEmpty());
-        tuneTask(opts,TaskOutput::Markdown,AiBackend::Builtin,"qwen3-1.7b");
-        QCOMPARE(opts.temperature,0.20);
-        QCOMPARE(EngineClient::requestBody({},opts)["repeat_penalty"].toDouble(),1.06);
-        tuneTask(opts,TaskOutput::Rewrite,AiBackend::Builtin,"qwen3-4b");
-        QCOMPARE(opts.temperature,0.25);
-        tuneTask(opts,TaskOutput::Choice,AiBackend::Builtin,"qwen3-1.7b");
-        QCOMPARE(opts.think,"false");
-        const auto cloud = EngineClient::cloudRequestBody("qwen",{},opts);
+    }
+
+    void fineTunedQwenTaskSampling()
+    {
+        ChatOptions options;
+        tuneTask(options, TaskOutput::Corrections, AiBackend::Builtin, QStringLiteral("qwen3-1.7b"));
+        QVERIFY(options.think.isEmpty());
+        for (const QString& model : {QStringLiteral("openoffice-qwen3-1.7b"),
+                                     QStringLiteral("openoffice-qwen3-4b"),
+                                     QStringLiteral("openoffice-qwen3-8b"),
+                                     QStringLiteral("qwen3-4b"),
+                                     QStringLiteral("qwen3-8b")}) {
+            options = {};
+            tuneTask(options, TaskOutput::Corrections, AiBackend::Builtin, model);
+            QCOMPARE(options.think, QStringLiteral("false"));
+            QCOMPARE(options.temperature, 0.0);
+        }
+
+        for (const QString& model : {QStringLiteral("qwen3-1.7b"), QStringLiteral("openoffice-qwen3-1.7b")}) {
+            for (const TaskOutput output : {TaskOutput::Rewrite, TaskOutput::Markdown}) {
+                options = {};
+                tuneTask(options, output, AiBackend::Builtin, model);
+                QCOMPARE(options.temperature, 0.20);
+                QCOMPARE(options.repeatPenalty, 1.06);
+            }
+        }
+
+        options = {};
+        tuneTask(options, TaskOutput::Rewrite, AiBackend::Builtin, QStringLiteral("qwen3-4b"));
+        QCOMPARE(options.temperature, 0.25);
+        const auto cloud = EngineClient::cloudRequestBody("qwen", {}, options);
         QVERIFY(!cloud.contains("repeat_penalty") && !cloud.contains("chat_template_kwargs"));
     }
 

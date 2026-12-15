@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from gold_runtime import gold_files
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "build" / "full-source-run-stage7-final"  # --source overrides
+SOURCE = ROOT / "build" / "full-source-run-stage8"  # --source overrides
 MANIFESTS = ROOT / "build" / "installer-manifests"
 CRT = Path(r"D:\Microsoft Visual Studio\18\Community\VC\Redist\MSVC\14.51.36231\x64\Microsoft.VC145.CRT")
 CRT_FILES = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
@@ -285,11 +285,18 @@ def retest(setup, cn_space):
     global CHECK_NAME
     CHECK_NAME = name
     test_installer(setup, report, cn_space)
+    add_test_summary(report)
     with open(EVIDENCE / f"{name}.json", "x", encoding="utf-8", newline="\n") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
-    print(json.dumps({"retest": name, "test_ok": report["install_test"]["ok"]}, ensure_ascii=False))
-    return 0 if report["install_test"]["ok"] else 1
+    print(json.dumps({"retest": name, "test_ok": report["test_ok"]}, ensure_ascii=False))
+    return 0 if report["test_ok"] else 1
+
+
+def add_test_summary(report):
+    install_test = report.get("install_test", {})
+    report["test_ok"] = install_test.get("ok", False)
+    report["install_match"] = install_test.get("files_ok", False)
 
 
 def main():
@@ -390,6 +397,7 @@ def main():
     }
     if args.test or args.check_cn_space_path:
         test_installer(setup, report, args.check_cn_space_path)
+        add_test_summary(report)
     with open(report_path, "x", encoding="utf-8", newline="\n") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2)
         handle.write("\n")

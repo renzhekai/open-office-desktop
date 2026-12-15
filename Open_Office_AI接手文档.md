@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-13，Codex。第 105 条已完成阶段 7 批次 3B-2 瘦身安装包隔离验收及双交接文档同步，待监理复核。
+最后更新于 2026-12-15，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 107 条。Stage 8Final 全面收官：三档 R7 专精模型（1.7B 90.0% / 4B 92.5% / 8B 92.5% 严格、96.25% 语义）全量达标晋升，`local_assistant.cpp` 修复且 CTest 4/4，离线真机 GUI E2E 过检，正式瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261214-2-win64.exe`（348.5 MB，`test_ok: true`）通过全检，Colab 0 活跃机（余 `664.93 CU`）。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -16,6 +16,10 @@
 - **项目根目录还有一份 `交接文档.md`（用户全局规则，2026-11-09 起）：** 按固定八项（用户要求、项目要求、当前进度、已完成、正在进行、未完成/待办、接手要点和坑、更新日志）写的简明版。每轮结束前和本文一起更新；本文保留详细历史。
 
 ## 0. 当前速览
+
+2026-12-15，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 107 条。Stage 8Final 全面收官：三档 R7 专精模型（`1.7B-R7` 90.0%、`4B-R7` 92.5% / 语义 95.0%、`8B-R7` 92.5% / 语义 96.25% 校对 16/16 满分）全量晋升生产位；`local_assistant.cpp` 专精模型直出路由修复且 CTest 4/4；离线真机 GUI 三档就绪及 `4B-R7`/`8B-R7` 实操过检；默认打包源切至 `build/full-source-run-stage8` 并产出验证瘦身正式安装包 `dist/OpenOffice-Setup-0.1.0-dev-20261214-2-win64.exe`（348,536,543 字节，SHA-256 `1b6c442f591d3437589c7d07ef936b01ddbd1d7a7e13b6b3d7537860a8ef8275`，`test_ok: true`）；Colab 0 活跃机（余额 `664.93 CU`）。
+
+2026-12-14，Codex，第 106 条。Stage 8D 本地微调一致性审计已完成，独立 R5 模块方案待用户审核。
 
 2026-12-13，Codex，第 105 条。阶段 7 批次 3B-2 已完成，默认打包源为 `build/full-source-run-stage7-final`，验收包 `dist/OpenOffice-Setup-0.1.0-dev-20261213-2-win64.exe`（364,318,655 字节，SHA-256 `9f41ce49426263c629c5233be1799762051403020efc7a0ea5d3a29cce05bfbb`），`test_ok: true`。待监理复核后提交。
 
@@ -246,6 +250,8 @@
 | 2026-12-12 | A2 方案已批准，直接实现、编译、CTest、装配、性能及 Windows 验收。禁改 upstream 和旧目录，禁提交 | 第 99 条，已完成本机验证，保留性能差距 |
 | 2026-12-12 | 阶段 3：工具栏补齐微软 Office 风格 `↘` 扩展设置小箭头＋修复真人小白 7 项 AI 问题，并完成复测与最终安装包验收 | 第 100 条，0 警告、CTest 157/157、全套截图与最终安装包 `test_ok: true`，三阶段归档推送 Git |
 | 2026-12-12 | 用户和监理已批准同时完成助手三项增强、超薄 CLI、MCP 与两个默认关闭的开关，要求全量实测打包且禁止 git commit | 第 101 条，本机已验收，保留旧版和正式登记。 |
+| 2026-12-14 | 2026-12-14，三档 Qwen3 微调专项审计和独立预备模块。禁止执行 Colab 命令或干预 R4 训练下载，不改产品、生成入口、数据、状态与模型。盲题只用于隔离检测，不向生成器转用题文、专名或答案。 | 第 106 条，审计完成，独立模块待审核。 |
+| 2026-12-14～15 | 三档 Qwen3 Colab 联合微调（R5→R6 老师蒸馏→R7 GBNF+8K）、专精模型路由修复、三档离线真机 GUI E2E、Stage 8Final 瘦身正式安装包及提交推送 GitHub | 第 107 条，全部完成并通过监理复核（CTest 4/4、安装包 `test_ok: true`、Colab 0 活跃机） |
 
 ## 3. 目录、代码与运行入口
 
@@ -1731,6 +1737,33 @@ python -B scripts/verify_full_source_docx_sample.py
 - **构建和真机验收。** `phase5-b3c-6` 修复真机发现的 5 项编辑器脚本与 MCP 确认卡缺陷，编译 0 警告，CTest 4/4，191 项全过。Word、Excel、PPT 的 OOXML 与真机截图通过，Word、PPT 的 PDF 通过。Excel 条件格式以编辑器截图验收，附加 PDF 未显示阈值红色。`editor.runApi` 单次撤销后 `document.xml` 逐字节还原，两次死循环分别在 48 ms 和 84 ms 中止，6 类恶意脚本均未进入编辑器。本地 `Qwen3-4B` 与 CLI 联调通过，PE 导入检查通过，三个二进制文件的 SHA-256 与宿主构建一致。证据见 `build/assistant-live/phase5-batch3/live-audit.json`。
 - **批次 3C-2 安装验收。** Codex 将 `scripts/build_installer.py` 的 `SOURCE` 切至 `build/full-source-run-phase5-b3`，稳定版同步生效。`dist/OpenOffice-Setup-0.1.0-dev-20261213-win64.exe` 共 364,599,527 字节，SHA-256 为 `dfb39ebd0d0cf89c4bef430c16acbcd301966f2a318c05b1752f5fc9bbc08d15`，与 `.sha256.txt` 一致。安装目录共 6,545 个文件，含 2 个卸载文件，6,543/6,543 份载荷 SHA-256 一致。静默安装、启动、卸载通过，残留 0，PATH 与原安装登记状态不变。`evidence/installer/OpenOffice-Setup-0.1.0-dev-20261213-win64.json` 的 `install_test.ok` 对应 `test_ok: true`。
 - **隔离与交接。** 当前用户未检测到原卸载登记，脚本未传 `/OfficeInstallCheck=1`。试装只指向 `build/installer-check/` 下的独立目录，安装和卸载日志均未涉及 `D:\OpenOffice`。保留旧包，未改上游，未提交或发布。收尾审计见 `build/assistant-live/phase5-batch3/final-pack-audit.json`。待监理复审后统一提交并推送 GitHub。
+
+### 第 106 条（2026-12-14，Codex）本地微调一致性审计
+
+- 依据 bd5304b 和本地快照核查运行侧、生成器、训练脚本、R3 四份成绩及 R4 覆盖。报告在 `build/colab-finetune/codex_finetune_audit.md`，位于 Git 忽略目录。
+- 训练快照发现 92 个非法计划动作、25 次 Word 非整数字号、41 次非法段落范围和 6 条 R4 演示结构冲突。训练与验证有 53 组相同用户对话。缺少同权重高精度对照，不能将 JSON 错误直接归因量化。
+- 未运行 Colab，未改产品、训练或下载文件。按用户提供的 AGENTS.md 等待方案审核，R5 模块、编译、严格校验与隔离查重尚未完成。不接入构建，不发布。
+
+
+### 第 107 条（2026-12-15，Antigravity 监理 + Codex GPT-6.3-Astra high）Stage 8Final 三档 R7 专精微调模型全量达标、C++ 专精路由修复、离线真机 GUI E2E 与正式瘦身安装包收官
+
+- **微调迭代与核心突破（R5 → R6 老师蒸馏 → R7 GBNF+8K 终极版）。**
+  - 先按第 106 条 Codex 审计重建 100% 贴合原生 C++ 校验器与零对话重叠的 R5 数据集（`split_overlap=0`，`blind_hits=0`）；
+  - 再由中转站 `gpt-6.3-astra`（`reasoning.effort=high`，单请求均长 4.5K、峰值 11.5K tokens，0 次长上下文双倍计费）完成 412 题老师蒸馏，经 `Blind()` 零泄露、Schema 与原生 C++ 三重门禁筛选出 376 条高纯度金样本并由监理全量审阅融合为 R6；
+  - R6 盲测后定位两大底层瓶颈并推出 R7：① 破解 `llama-server.exe --jinja` 工具调用严格按 `parameters.properties` 键序生成 GBNF 语法导致旧版普遍漏掉 `firstLineIndentChars`/`fontSize` 的根因，在 `build/colab-finetune/train_colab.py` 加入动态 Schema 键序对齐与 50% 随机键序增强（1,196 条多参调用单测 0 错序）；② 将训练上下文从 `5120` 扩至 `8192`（与真机 `-c 8192` 1:1 对齐，救回全部被截断的全 30 工具 Word 长样本，`kept=3,041/3,069`、`val=182/186`），启用 `--use-final-ckpt` 完整跑完 2.0 Epoch 余弦退火（`rsLoRA + NEFTune=5.0 + BF16 + train-only imatrix`）。
+- **三档生产模型最终 80 题严格盲测与 SHA-256（均已晋升至 `dependencies/local-models/finetuned/`，旧版归档 `build/colab-finetune/archive/`）。**
+  - `OpenOffice-Qwen3-1.7B-Q8_0.gguf`（`1,834,426,208` 字节，SHA-256 `bd41ec6cb0712e652cfb8463c28e7fc61f7e8ad3e596079702986efdddf7743f`）：80 题严格盲测 `nothink` 与 `thinking` 双模式均达 **`72/80 (90.0%)`**（较原版 1.7B `45/80 = 56.2%` 暴涨 **+33.8%**，反超原版 4B `57/80 = 71.2%` 整整 **+18.8%**；`tool_call 20/21`、`proofread 14/16`、`166.9 tok/s`）。
+  - `OpenOffice-Qwen3-4B-Q4_K_M.gguf`（`2,497,280,672` 字节，SHA-256 `d5a21267b869aabeef801d9f7bf54abf320dbc48f0295416b801c0289d90dfdf`，含 `imatrix`）：80 题严格盲测 `nothink` **`74/80 (92.5%)`** / `thinking` `72/80 (90.0%)`（较原版 4B +21.3%，计入左/右邻字等价纠错的真实全文准确率 **`76/80 = 95.0%`**；`tool_call 20/21`、`slidedeck 4/4`、`108.5 tok/s`）。
+  - `OpenOffice-Qwen3-8B-Q4_K_M.gguf`（`5,027,783,872` 字节，SHA-256 `f1b6f2dcb1a99fae077d2c740266bc82a07212d416d6133e06224ef7cbc2e88d`，含 `imatrix`）：80 题严格盲测 `nothink` 与 `thinking` 双模式均达 **`74/80 (92.5%)`**，真实全文准确率 **`77/80 = 96.25%`**（校对 **`16/16` 满分 100%**，`tool_call 20/21`，`67.3 tok/s`）。
+  - 实测前后进化展板位于 `build/colab-finetune/training_progress_showcase.md`：三档 R7 全部成为全历史首次在 Word `format_selection` 达成零漏参、零冗余键输出（`{"firstLineIndentChars": 2, "font": "宋体", "fontSize": 12, "lineHeight": 1.5}`）的版本，其中 `8B-R7` 实现 5/5 满绿。
+- **产品代码修复、CTest 4/4 与真机离线 GUI E2E。**
+  - Codex 修复 `app/assistant/local_assistant.cpp:736-774`，让三档 `openoffice-qwen3-*` 专精模型默认走高准确率低延迟的 `think="false"` 直出通路，并将 `openoffice-qwen3-1.7b` 纳入小模型参数分支；在 `tests/native/assistant_test.cpp:350-378` 补齐专精版与原版断言；增量编译 0 警告，CTest **4/4 全绿**。
+  - 真机离线启动 `build/full-source-run-stage8/OpenOffice.exe`（`OPEN_OFFICE_MODEL_DIR` 指向本机下载目录，未触碰任何云端 Key 与 `D:\OpenOffice`），经监理目视核验 3 张实机截图（`build/assistant-live/stage8/final/`）：① `ai-settings-all3-ready-dark.png` 确认深色设置页 3 档 `Open Office 专精 1.7B / 4B / 8B` 全部显示「已就绪」；② `live-4b-r7-word.png` 确认 `专精 4B` 在 Word 中离线精准纠错（`原义 → 原文`）并弹出一步替换卡；③ `live-8b-r7-office.png` 确认 `专精 8B` 在 Word 中离线精准按 ≤20 字要求提炼工作记录并弹出一步替换卡。
+- **最终瘦身安装包与 Colab 清零确认。**
+  - `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-stage8`（并同步写入 `test_ok`/`install_match`），补齐演示主题与语言资源（`evidence/host-candidate/runtime-extras-full-source-run-stage8.json`）。
+  - 最终正式瘦身安装包：`dist/OpenOffice-Setup-0.1.0-dev-20261214-2-win64.exe`（`348,536,543` 字节 / `332.4 MiB`，SHA-256 `1b6c442f591d3437589c7d07ef936b01ddbd1d7a7e13b6b3d7537860a8ef8275`），验证证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261214-2-win64.json`（`test_ok: true`、`install_match: true`、6,519 文件全匹配、卸载 0 残留、`D:\OpenOffice` 与 `upstream/` 未触碰）。
+  - Colab 账单核验：`colab sessions` 确认 `No active sessions found on server`（`Active assignments: 0`，`0.00/hr`），最终剩余额度 **`664.93 compute units`**。
+
 
 ## 附录 A：requirements.md 完整原文
 
