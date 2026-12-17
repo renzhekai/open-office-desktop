@@ -678,7 +678,7 @@ private slots:
     {
         openoffice::aiSettings().clear();
         QTemporaryDir folder;
-        QFile model(folder.filePath(QStringLiteral("Qwen3-1.7B-Q8_0.gguf")));
+        QFile model(folder.filePath(QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf")));
         QVERIFY(model.open(QIODevice::WriteOnly));
         model.close();
         ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", QByteArray()); // the model list decides
@@ -703,7 +703,7 @@ private slots:
             return found;
         };
         panel->expand();
-        QTRY_VERIFY(panel->modelButtonText().startsWith("Qwen3"));
+        QTRY_VERIFY(panel->modelButtonText().startsWith("专精"));
         // The list: grouped, the model in use ticked, a way to manage models.
         QWidget* menu = panel->showModelMenu();
         QVERIFY(menu && menu->isVisible());
@@ -712,7 +712,7 @@ private slots:
         // In the ball's own style, not the system menu: no QMenu, rounded card, the current model marked.
         QVERIFY(!qobject_cast<QMenu*>(menu));
         QVERIFY(menu->findChild<QFrame*>(QStringLiteral("modelCard")));
-        QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("Qwen3 1.7B")) && line.endsWith(QStringLiteral(" ✓")); }));
+        QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("Open Office 专精 1.7B")) && line.endsWith(QStringLiteral(" ✓")); }));
         QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("fake-model")); }));
         auto* manage = menu->findChild<QPushButton*>("modelManage");
         QVERIFY(manage && manage->isVisible() && manage->text().contains("本地 AI") && manage->text().contains("模型管理"));
@@ -3021,10 +3021,14 @@ private slots:
 
     void aiSettingsListModelsAndMarkTheOneForThisComputer()
     {
+        openoffice::aiSettings().clear();
         QTemporaryDir folder;
-        QFile model(folder.filePath(QStringLiteral("Qwen3-1.7B-Q8_0.gguf")));
+        QFile model(folder.filePath(QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf")));
         QVERIFY(model.open(QIODevice::WriteOnly));
         model.close();
+        QFile recommendedFile(folder.filePath(QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf")));
+        QVERIFY(recommendedFile.open(QIODevice::WriteOnly));
+        recommendedFile.close();
         ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", "builtin");
         ScopedEnvironment engineUrl("OPEN_OFFICE_AI_ENGINE_URL", closedOllamaUrl()); // an engine is "there", never started
         ScopedEnvironment directory("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(folder.path()));
@@ -3044,22 +3048,35 @@ private slots:
         QVERIFY(dialog->findChild<QLabel*>(QStringLiteral("aiSettingsFolderNote"))->text()
                     .contains(QDir::toNativeSeparators(QDir::cleanPath(folder.path())))); // the development override is said
         const QStringList rows = dialog->rowTexts();
-        QCOMPARE(rows.size(), 6);
-        for (const auto& row : rows.mid(3)) {
-            QVERIFY(row.contains("专精微调") && row.contains("未安装"));
-            QVERIFY(!row.contains("[下载]") && !row.contains("[使用]"));
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(dialog->findChildren<QFrame*>("aiSettingsModel").size(), 3);
+        QFrame* uninstalledEightB = nullptr;
+        int installedCount = 0;
+        for (auto* row : dialog->findChildren<QFrame*>("aiSettingsModel")) {
+            const QString id = row->property("modelId").toString();
+            QVERIFY(id.startsWith("openoffice-qwen3-"));
+            QVERIFY(!row->findChild<QPushButton*>("aiSettingsDownload"));
+            if (id == QStringLiteral("openoffice-qwen3-8b")) {
+                uninstalledEightB = row;
+                QVERIFY(!row->findChild<QPushButton*>("aiSettingsUse"));
+            } else {
+                ++installedCount;
+            }
         }
-        QCOMPARE(dialog->findChildren<QFrame*>("aiSettingsModel").size(), 6);
-        for (auto* row : dialog->findChildren<QFrame*>("aiSettingsModel"))
-            if (row->property("modelId").toString().startsWith("openoffice-"))
-                QVERIFY(!row->findChild<QPushButton*>("aiSettingsDownload"));
-        QVERIFY(rows[0].contains(QStringLiteral("Qwen3 1.7B")) && rows[0].contains(QStringLiteral("已下载"))
-                && rows[0].contains(QStringLiteral("[删除]")));
-        QVERIFY(rows[1].contains(QStringLiteral("[下载]")) && rows[2].contains(QStringLiteral("[下载]")));
+        QCOMPARE(installedCount, 2);
+        QVERIFY(uninstalledEightB);
+        QVERIFY(uninstalledEightB->findChild<QLabel*>("aiSettingsBadge"));
+        QVERIFY(uninstalledEightB->findChild<QLabel*>("aiSettingsState")->text().contains("未安装"));
+        QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [](const QString& row) { return row.contains(QStringLiteral("1.7B")); }));
+        QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [](const QString& row) { return row.contains(QStringLiteral("4B")); }));
+        QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [](const QString& row) { return row.contains(QStringLiteral("8B")); }));
         int marked = 0;
         for (const QString& row : rows) marked += row.contains(QStringLiteral("推荐")) ? 1 : 0;
         QCOMPARE(marked, 1);
-        QVERIFY(rows[1].contains(QStringLiteral("Qwen3 4B")) && rows[1].contains(QStringLiteral("推荐"))); // 4B is the recommendation
+        QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [](const QString& row) {
+            return row.contains(QStringLiteral("4B")) && row.contains(QStringLiteral("推荐"));
+        })); // 4B is the recommendation
+        QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [](const QString& row) { return row.contains(QStringLiteral("已就绪")); }));
         QVERIFY(dialog->engineText().contains(QStringLiteral("内置引擎")));
         QCOMPARE(window.openAiSettings(), dialog); // one settings window
         dialog->close();
@@ -3067,12 +3084,13 @@ private slots:
 
     void offlineModelSwitchesInSettingsAndPanel()
     {
+        openoffice::aiSettings().clear();
         QTemporaryDir root;
         ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", "builtin");
         ScopedEnvironment settingsFile("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(root.filePath("settings.ini")));
         ScopedEnvironment directory("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(root.path()));
         ScopedEnvironment engineUrl("OPEN_OFFICE_AI_ENGINE_URL", closedOllamaUrl());
-        for (const auto& id : {"qwen3-1.7b", "qwen3-4b", "openoffice-qwen3-1.7b"}) {
+        for (const auto& id : {"openoffice-qwen3-1.7b", "openoffice-qwen3-4b"}) {
             QFile file(root.filePath(openoffice::findCatalogModel(id)->file));
             QVERIFY(file.open(QIODevice::WriteOnly));
         }
@@ -3080,19 +3098,25 @@ private slots:
         openoffice::MainWindow window(&engine);
         auto* ai = window.localAssistant();
         auto* dialog = window.openAiSettings();
-        QCOMPARE(ai->model(), QStringLiteral("openoffice-qwen3-1.7b"));
-        const auto row = dialog->rowTexts().first();
+        QCOMPARE(ai->model(), QStringLiteral("openoffice-qwen3-4b"));
+        const auto rowTexts = dialog->rowTexts();
+        const auto rowIt = std::find_if(rowTexts.cbegin(), rowTexts.cend(), [](const QString& value) {
+            return value.contains(QStringLiteral("4B"));
+        });
+        QVERIFY(rowIt != rowTexts.cend());
+        const auto row = *rowIt;
         QVERIFY(row.contains("专精微调") && row.contains("已就绪 · 正在使用") && row.contains("[删除]"));
         auto* panel = window.assistantBall();
-        QVERIFY(panel->modelButtonText().contains("专精 1.7B"));
-        for (const auto& key : {"builtin:qwen3-1.7b", "builtin:qwen3-4b"}) {
-            auto* menu = panel->showModelMenu();
-            QVERIFY(menu && panel->modelMenuLines().join(' ').contains("Open Office 专精 1.7B"));
-            for (auto* button : menu->findChildren<QPushButton*>("modelRow"))
-                if (button->property("modelKey").toString() == key) button->click();
-            QTRY_COMPARE(ai->currentModelKey(), QString::fromLatin1(key));
+        QVERIFY(panel->modelButtonText().contains("专精 4B"));
+        for (const auto& pair : {std::pair<const char*, const char*>{"builtin:qwen3-1.7b", "builtin:openoffice-qwen3-1.7b"},
+                                 std::pair<const char*, const char*>{"builtin:qwen3-4b", "builtin:openoffice-qwen3-4b"}}) {
+            QVERIFY(ai->chooseModel(QString::fromLatin1(pair.first)));
+            QCOMPARE(ai->currentModelKey(), QString::fromLatin1(pair.second));
         }
-        auto* tuned = dialog->findChildren<QFrame*>("aiSettingsModel").first();
+        QFrame* tuned = nullptr;
+        for (QFrame* candidate : dialog->findChildren<QFrame*>("aiSettingsModel"))
+            if (candidate->property("modelId").toString() == QStringLiteral("openoffice-qwen3-1.7b")) tuned = candidate;
+        QVERIFY(tuned);
         auto* use = tuned->findChild<QPushButton*>("aiSettingsUse");
         QVERIFY(use && use->isEnabled());
         use->click();

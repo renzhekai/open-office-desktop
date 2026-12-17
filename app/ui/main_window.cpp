@@ -2376,7 +2376,10 @@ void MainWindow::adviseIfSlow()
     if (advice.isEmpty()) return;
     m_speedAdviceShown = true;
     QList<AssistantBall::CardAction> actions;
-    if (!m_localAi->recommendationInstalled() && m_localAi->recommendedName() != m_localAi->model()) {
+    const CatalogModel* recommended = m_localAi->builtin() ? findCatalogModel(m_localAi->recommendedName()) : nullptr;
+    const bool canDownloadRecommendation = !m_localAi->builtin() || !recommended || !recommended->repo.isEmpty();
+    if (!m_localAi->recommendationInstalled() && m_localAi->recommendedName() != m_localAi->model()
+        && canDownloadRecommendation) {
         actions.append({QStringLiteral("下载 ") + m_localAi->recommendedName(), [this] { m_localAi->downloadRecommended(); }});
     } else if (m_localAi->recommendationInstalled()) {
         const QString better = m_localAi->recommendedName();
@@ -4315,12 +4318,19 @@ void MainWindow::showLocalAiCard()
                 ? QStringLiteral("显卡（%1 GB 显存）和内存（%2 GB）")
                       .arg(QString::number(m_localAi->videoMemory() / double(1LL << 30), 'f', 0), memory)
                 : QStringLiteral("内存（%1 GB，没有可用的独立显卡）").arg(memory);
-            m_assistantBall->showCard(QStringLiteral("下载一个本地模型"),
-                QStringLiteral("本地 AI 需要一个模型文件，只下载一次，之后不联网也能用。按这台电脑的%1，推荐 %2（约 %3 GB，"
-                               "来自魔搭 ModelScope），会放在软件文件夹里（%4）。也可以在设置里选别的模型，或把整个软件迁移到别的盘。")
-                    .arg(hardware, model.title, QString::number(model.gigabytes, 'f', 1),
-                         QDir::toNativeSeparators(modelFolder())),
-                {Action{QStringLiteral("下载 ") + model.title, [this] { m_localAi->downloadRecommended(); }}, settings}, false);
+            if (model.repo.isEmpty()) {
+                m_assistantBall->showCard(QStringLiteral("导入一个本地模型"),
+                    QStringLiteral("本地 AI 需要一个模型文件。请将 %1 放入模型文件夹 %2，软件会自动识别。")
+                        .arg(model.file, QDir::toNativeSeparators(modelFolder())),
+                    {settings}, false);
+            } else {
+                m_assistantBall->showCard(QStringLiteral("下载一个本地模型"),
+                    QStringLiteral("本地 AI 需要一个模型文件，只下载一次，之后不联网也能用。按这台电脑的%1，推荐 %2（约 %3 GB，"
+                                   "来自魔搭 ModelScope），会放在软件文件夹里（%4）。也可以在设置里选别的模型，或把整个软件迁移到别的盘。")
+                        .arg(hardware, model.title, QString::number(model.gigabytes, 'f', 1),
+                             QDir::toNativeSeparators(modelFolder())),
+                    {Action{QStringLiteral("下载 ") + model.title, [this] { m_localAi->downloadRecommended(); }}, settings}, false);
+            }
             return;
         }
         case LocalAiState::Ready: {
@@ -4330,7 +4340,9 @@ void MainWindow::showLocalAiCard()
             const QString advice = m_localAi->speedAdvice();
             if (!advice.isEmpty()) {
                 text += QLatin1Char('\n') + advice;
-                if (!m_localAi->recommendationInstalled() && m_localAi->recommendedName() != m_localAi->model())
+                const CatalogModel* recommended = findCatalogModel(m_localAi->recommendedName());
+                if (!m_localAi->recommendationInstalled() && m_localAi->recommendedName() != m_localAi->model()
+                    && (!recommended || !recommended->repo.isEmpty()))
                     actions.prepend(Action{QStringLiteral("下载 ") + m_localAi->recommendedName(),
                                            [this] { m_localAi->downloadRecommended(); }});
             }

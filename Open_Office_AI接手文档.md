@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-17，Antigravity 监理，第 108 条。**R7 生产版 + Stage 8Final 正式收尾交付**：实测云端老师 `gpt-6.3-astra (effort=high)` 80 题盲测得分 **`70/80 (87.5%)`**，证实三档本地离线 R7 模型（`1.7B 90.0% / 4B 92.5% / 8B 92.5%` 严格、`96.25%` 语义）已全线超越云端老师；R8 全套零泄漏蒸馏（`761/800` 金标、`train_r8.jsonl.gz` 4,357 条 `VALID_R8`）与一键 Colab 高配卡笔记本 `OpenOffice_R8_All3.ipynb` 已完备归档至本机与 Google Drive；因 Colab CLI 高配卡连续 26+ 小时 `HTTP 503`，按用户 2026-12-17 拍板暂不跑 R8、正式交付 R7 生产版；已复核三档 GGUF SHA-256、清理空 `.parts_*` 目录并确认 Colab 0 活跃机（最终余额 **`660.70 CU`**）。
+最后更新于 2026-12-17，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 109 条。**内置模型目录全面专精化收口、磁盘旧模型清理与新版瘦身安装包交付**：删除磁盘 2 个未微调原版模型（`4.04 GB`）及 10 个 R1–R6 归档（`30.84 GB`，共省 **`34.87 GB`**），仅留 3 档 R7 生产模型；软件代码移除 3 个原版条目仅留 `openoffice-qwen3-{1.7b,4b,8b}` 并补齐旧 ID 自动迁移与离线导入引导；100% 干净重建 `stage8-tuned-only-2` 0 警告、CTest 4/4 全绿、离线真机 E2E 全通；最新瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261217-win64.exe`（`361.2 MB`，`test_ok: true`、`6,543` 载荷全匹配、0 残留）通过全检。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -16,6 +16,8 @@
 - **项目根目录还有一份 `交接文档.md`（用户全局规则，2026-11-09 起）：** 按固定八项（用户要求、项目要求、当前进度、已完成、正在进行、未完成/待办、接手要点和坑、更新日志）写的简明版。每轮结束前和本文一起更新；本文保留详细历史。
 
 ## 0. 当前速览
+
+2026-12-17，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 109 条。**内置模型目录全面专精化收口、磁盘释放 `34.87 GB` 与新版瘦身安装包交付**：按用户指令删除磁盘 2 个未微调原版模型（`4.04 GB`）及 `archive/` 下 10 个 R1–R6 中间归档（`30.84 GB`），仅保留 `dependencies/local-models/finetuned/` 下 3 档 R7 生产模型；Codex 改动 8 文件将内置目录收口为仅保留 3 档 `Open Office 专精 1.7B / 4B / 8B`，新增 `canonicalBuiltinModelId()` 无感兼容旧 `qwen3-*` 配置，修正离线导入卡片文案并保留 `ModelDownloader`；清空旧增量对象后 100% 干净重建 `stage8-tuned-only-2`（0 警告、CTest 4/4 全绿），装配 `build/full-source-run-stage8-tuned-only-r2` 并通过空 `download/` 离线真机 E2E（旧 `qwen3-4b` 自动迁移、右侧停靠 `专精 4B ▾` 实时总结、8B/1.7B 切换全通）；最新默认瘦身安装包 `dist/OpenOffice-Setup-0.1.0-dev-20261217-win64.exe`（`361,236,022` 字节，SHA-256 `4742d307...a395`，`test_ok: true`，`6,543/6,543` 载荷全匹配、卸载 0 残留）通过全检。
 
 2026-12-17，Antigravity 监理，第 108 条。**R7 生产版 + Stage 8Final 正式收尾交付**：实测云端老师 `gpt-6.3-astra (effort=high)` 在未改动 80 题盲测集得分 **`70/80 (87.5%)`**（`build/colab-finetune/eval_teacher_gpt63_high.json`），三档离线 R7 均已全线超越云端老师；R8 全套零泄漏蒸馏数据（`train_r8.jsonl.gz` 4,357 条、`761/800` 金标、`VALID_R8` 0 泄露 / 0 原生错）、40/40/20 双序 GBNF 训练代码、`colab_fast.py` IPv6 优先封装与一键 Colab 笔记本 `OpenOffice_R8_All3.ipynb` 已归档至本机与 Google Drive（`https://colab.research.google.com/drive/1AECT_Tj2tbzAOM7Pbz1qFR8MX0N9729N`）；因 Colab CLI 高配卡持续 503，按用户拍板暂不跑 R8、直接收尾交付 R7 生产版；复核三档 GGUF SHA-256 精确一致、清空 `.parts_*` 临时目录，确认 Colab **`Active assignments: 0`**（`0.00/hr`，最终余额 **`660.70 CU`**）。
 
@@ -1781,6 +1783,23 @@ python -B scripts/verify_full_source_docx_sample.py
 - **最终交付复核与清零确认。**
   - 复核 `dependencies/local-models/finetuned/` 仅保留三档 R7 生产 GGUF 且 SHA-256 逐字节一致（`1.7B` `bd41ec6cb0712e652cfb8463c28e7fc61f7e8ad3e596079702986efdddf7743f` / `4B` `d5a21267b869aabeef801d9f7bf54abf320dbc48f0295416b801c0289d90dfdf` / `8B` `f1b6f2dcb1a99fae077d2c740266bc82a07212d416d6133e06224ef7cbc2e88d`），清理 7 个空 `.parts_*` 临时目录；复核 `training_progress_showcase.md`、瘦身正式安装包 `OpenOffice-Setup-0.1.0-dev-20261214-2-win64.exe`（`348,536,543` 字节）与 3 张离线 GUI E2E 截图完整无缺。
   - 复核 Colab：`No active sessions found on server.`，`Active assignments: 0`，`Usage rate: 0.00/hr`，最终剩余额度 **`660.70 compute units`**。
+
+### 第 109 条（2026-12-17，Antigravity 监理 + Codex GPT-6.3-Astra high）移除 3 个未微调原版模型、磁盘释放 34.87 GB 与新版瘦身安装包交付
+
+- **磁盘旧模型清理（共释放 `34.87 GB`）。**
+  - 删除 `dependencies/local-models/download/` 下 2 个未微调原版模型（`Qwen3-1.7B-Q8_0.gguf` `1.71 GB`、`Qwen3-4B-Q4_K_M.gguf` `2.33 GB`，保留空 `download/` 目录壳使 `OPEN_OFFICE_MODEL_DIR` 仍能经 `../finetuned/` 自动发现专精模型）。
+  - 删除 `build/colab-finetune/archive/` 下 10 个 R1–R6 中间微调归档（`30.84 GB`）。
+  - `dependencies/local-models/finetuned/` 下 3 档最终 R7 生产模型（`8.72 GB`）原封保留。
+- **产品代码收口与兼容迁移（Codex 实施，8 文件改动）。**
+  - `app/assistant/model_catalog.{h,cpp}`：`supportedModels()` 移除 `qwen3-1.7b / 4b / 8b`，仅保留 `openoffice-qwen3-1.7b / 4b / 8b`；新增 `canonicalBuiltinModelId()` 在 `findCatalogModel` / `chosenBuiltinModel` / `setChosenBuiltinModel` / `activeModelKey` / `setActiveModelKey` 中统一将旧 `qwen3-*` / `builtin:qwen3-*` 自动映射为对应专精版；`recommendedCatalogModel()` 沿用既有 4B 硬件推荐阈值并映射到对应专精 ID。
+  - `app/assistant/local_assistant.cpp`、`app/ui/main_window.cpp`、`app/ui/ai_settings_dialog.cpp`：`chooseModel()` 规范化旧键；无已装模型或慢速建议且推荐模型 `repo` 为空时，移除“来自魔搭 ModelScope”及无效“下载”按钮，改为简洁中文离线导入指引（保留 `ModelDownloader` 及在线分支，未来填上 `repo` 即可恢复一键下载）；设置页「本机模型」页签文案同步更新，仅显示 3 档专精版。
+  - `scripts/assistant_live.py` 默认 `--model` 更新为 `openoffice-qwen3-1.7b`；`tests/native/assistant_test.cpp` 与 `tests/native/native_ui_test.cpp` 同步更新为 3 模型目录断言并新增旧 ID 迁移、离线导入文案与保留 `ModelDownloader` 模拟下载单测。
+- **排雷、100% 干净重建与离线真机全链路 E2E。**
+  - 首轮装配验收抓出增量编译混链 12-13 旧 `.obj` 导致的 `Qt6Core.dll + 0x13429e` `0xc0000005` 崩溃；清空 `build/full-source-host` 执行 100% 干净重建 `stage8-tuned-only-2`：**0 编译警告**、CTest **4/4 全绿**（`77.76s`）。
+  - 装配新运行目录 `build/full-source-run-stage8-tuned-only-r2`（`host_sha256: b41ef0a88055d911271a8e882bf20cddf0178ee8ddc4f7be687423e21bbc6520`，含完整 `ai-engine`、562 主题与中文语言包），在空 `download/` 目录下预置旧配置 `qwen3-4b` 实跑离屏真机 E2E（`ALL_LIVE_E2E_PASSED`）：旧配置自动无感迁移至 `openoffice-qwen3-4b`、停靠右侧面板显示 `专精 4B ▾`、真实离线 `4B-R7` 精准输出 19 字总结（截图 `build/assistant-live/stage8-tuned-only/editor-docked-4b-reply-dark-assistant.png` 目视通过）、动态切换 `8B` 与旧键 `builtin:qwen3-1.7b` 均直接 `ready`。
+- **新版瘦身正式安装包与验证证据。**
+  - `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-stage8-tuned-only-r2`，产出 `dist/OpenOffice-Setup-0.1.0-dev-20261217-win64.exe`（`361,236,022` 字节 / `344.5 MiB`，SHA-256 `4742d30735b6814e7ba69d3e5f1d45d3eaff11f4ea8379ac1c892bc2470fa395`，73.19s 编成）。
+  - 验证证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261217-win64.json`：`test_ok: true`、`install_match: true`、`6,543/6,543` 载荷 SHA-256 全匹配、`engine_licenses_installed: true`、`crt_loaded_from_app: true`、静默启动零 CEF 首页通过、卸载 0 残留、`prior_install_unchanged: true`。
 
 
 ## 附录 A：requirements.md 完整原文

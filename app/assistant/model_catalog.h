@@ -19,6 +19,9 @@ struct CatalogModel {
 };
 
 const QList<CatalogModel>& supportedModels();
+// Converts legacy built-in IDs to the current Open Office tuned IDs. A
+// "builtin:" prefix is preserved when present.
+QString canonicalBuiltinModelId(const QString& id);
 const CatalogModel* findCatalogModel(const QString& id);
 // The catalog model a computer like this one should use (see recommendDownload).
 const CatalogModel& recommendedCatalogModel(qint64 memoryBytes, qint64 videoBytes);
@@ -37,7 +40,7 @@ QList<CatalogModel> installedModels();
 // an INI file instead, for tests.
 QSettings aiSettings();
 
-// Which model answers, from the model list: "builtin:qwen3-4b", "ollama:qwen3:8b" or
+// Which model answers, from the model list: "builtin:openoffice-qwen3-4b", "ollama:qwen3:8b" or
 // "cloud:<provider id>/<model>". Tests may set OPEN_OFFICE_AI_ACTIVE (or the older
 // OPEN_OFFICE_AI_BACKEND=builtin|ollama).
 QString activeModelKey();

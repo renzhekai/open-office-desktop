@@ -458,7 +458,7 @@ def main():
     parser.add_argument("scenarios", nargs="+", type=Path)
     parser.add_argument("--runtime", type=Path, required=True, help="runtime folder (editor, CEF, Qt, ai-engine)")
     parser.add_argument("--exe", type=Path, help="another OpenOffice.exe to run with that runtime (a fresh build)")
-    parser.add_argument("--model", default="qwen3-1.7b", help="built-in model id (qwen3-1.7b, qwen3-4b...)")
+    parser.add_argument("--model", default="openoffice-qwen3-1.7b", help="built-in model id (qwen3-1.7b, qwen3-4b...)")
     args = parser.parse_args()
     runtime = (args.runtime if args.runtime.is_absolute() else ROOT / args.runtime).resolve()
     exe = (args.exe if args.exe and args.exe.is_absolute() else ROOT / args.exe).resolve() if args.exe else runtime / "OpenOffice.exe"

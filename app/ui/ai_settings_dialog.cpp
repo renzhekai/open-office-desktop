@@ -205,7 +205,7 @@ AiSettingsDialog::AiSettingsDialog(LocalAssistant* assistant, QWidget* parent) :
     general->addStretch(1);
 
     QVBoxLayout* local = page(QStringLiteral("本机模型"));
-    local->addWidget(text(QStringLiteral("专精版从本地 GGUF 文件识别，Qwen 原版可从魔搭下载。所有本机模型都在这台电脑上运行。"), "aiSettingsNote", this));
+    local->addWidget(text(QStringLiteral("将对应的 OpenOffice-Qwen3-*.gguf 文件放入模型文件夹即可自动识别。所有本机模型都在这台电脑上运行。"), "aiSettingsNote", this));
     m_rows = new QVBoxLayout;
     m_rows->setSpacing(8);
     local->addLayout(m_rows);

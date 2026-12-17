@@ -350,20 +350,18 @@ private slots:
     void fineTunedQwenTaskSampling()
     {
         ChatOptions options;
-        tuneTask(options, TaskOutput::Corrections, AiBackend::Builtin, QStringLiteral("qwen3-1.7b"));
-        QVERIFY(options.think.isEmpty());
+        tuneTask(options, TaskOutput::Corrections, AiBackend::Builtin, QStringLiteral("openoffice-qwen3-1.7b"));
+        QCOMPARE(options.think, QStringLiteral("false"));
         for (const QString& model : {QStringLiteral("openoffice-qwen3-1.7b"),
                                      QStringLiteral("openoffice-qwen3-4b"),
-                                     QStringLiteral("openoffice-qwen3-8b"),
-                                     QStringLiteral("qwen3-4b"),
-                                     QStringLiteral("qwen3-8b")}) {
+                                     QStringLiteral("openoffice-qwen3-8b")}) {
             options = {};
             tuneTask(options, TaskOutput::Corrections, AiBackend::Builtin, model);
             QCOMPARE(options.think, QStringLiteral("false"));
             QCOMPARE(options.temperature, 0.0);
         }
 
-        for (const QString& model : {QStringLiteral("qwen3-1.7b"), QStringLiteral("openoffice-qwen3-1.7b")}) {
+        for (const QString& model : {QStringLiteral("openoffice-qwen3-1.7b")}) {
             for (const TaskOutput output : {TaskOutput::Rewrite, TaskOutput::Markdown}) {
                 options = {};
                 tuneTask(options, output, AiBackend::Builtin, model);
@@ -373,7 +371,7 @@ private slots:
         }
 
         options = {};
-        tuneTask(options, TaskOutput::Rewrite, AiBackend::Builtin, QStringLiteral("qwen3-4b"));
+        tuneTask(options, TaskOutput::Rewrite, AiBackend::Builtin, QStringLiteral("openoffice-qwen3-4b"));
         QCOMPARE(options.temperature, 0.25);
         const auto cloud = EngineClient::cloudRequestBody("qwen", {}, options);
         QVERIFY(!cloud.contains("repeat_penalty") && !cloud.contains("chat_template_kwargs"));
@@ -3385,24 +3383,45 @@ private slots:
 
     void catalogFitsTheComputerAndItsDisks()
     {
+        QTemporaryDir settingsRoot;
+        ScopedEnvironment settingsFile("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(settingsRoot.filePath("settings.ini")));
+        ScopedEnvironment activeEnvironment("OPEN_OFFICE_AI_ACTIVE", QByteArray());
+        ScopedEnvironment backendEnvironment("OPEN_OFFICE_AI_BACKEND", QByteArray());
+        aiSettings().clear();
         const qint64 gb = 1LL << 30;
-        QCOMPARE(supportedModels().size(), 6);
-        for (const QString& tier : {QStringLiteral("1.7b"), QStringLiteral("4b"), QStringLiteral("8b")}) {
-            const auto* original = findCatalogModel("qwen3-" + tier);
-            const auto* tuned = findCatalogModel("openoffice-qwen3-" + tier);
-            QVERIFY(original && !original->repo.isEmpty());
-            QVERIFY(tuned && tuned->repo.isEmpty());
-            QCOMPARE(tuned->file, "OpenOffice-" + original->file);
-            const auto local = asLocalModel(*tuned);
+        QCOMPARE(supportedModels().size(), 3);
+        const QStringList ids{QStringLiteral("openoffice-qwen3-1.7b"), QStringLiteral("openoffice-qwen3-4b"),
+                              QStringLiteral("openoffice-qwen3-8b")};
+        const QStringList files{QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf"),
+                                QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf"),
+                                QStringLiteral("OpenOffice-Qwen3-8B-Q4_K_M.gguf")};
+        const QList<double> sizes{1.7, 2.3, 4.7};
+        for (int i = 0; i < ids.size(); ++i) {
+            const auto* model = findCatalogModel(ids.at(i));
+            QVERIFY(model && model->repo.isEmpty());
+            QCOMPARE(model->file, files.at(i));
+            QCOMPARE(model->gigabytes, sizes.at(i));
+            const auto local = asLocalModel(*model);
             QCOMPARE(local.family, QStringLiteral("qwen3"));
             QVERIFY(local.tools && local.thinking);
         }
-        QCOMPARE(recommendedCatalogModel(32 * gb, 12 * gb).id, QStringLiteral("qwen3-4b"));
-        QCOMPARE(recommendedCatalogModel(16 * gb, 0).id, QStringLiteral("qwen3-4b"));
-        QCOMPARE(recommendedCatalogModel(4 * gb, 0).id, QStringLiteral("qwen3-1.7b"));
-        QVERIFY(asLocalModel(*findCatalogModel(QStringLiteral("qwen3-4b"))).tools);
+        QCOMPARE(recommendedCatalogModel(32 * gb, 12 * gb).id, QStringLiteral("openoffice-qwen3-4b"));
+        QCOMPARE(recommendedCatalogModel(16 * gb, 0).id, QStringLiteral("openoffice-qwen3-4b"));
+        QCOMPARE(recommendedCatalogModel(4 * gb, 0).id, QStringLiteral("openoffice-qwen3-1.7b"));
+        QCOMPARE(canonicalBuiltinModelId(QStringLiteral("qwen3-1.7b")), QStringLiteral("openoffice-qwen3-1.7b"));
+        QCOMPARE(canonicalBuiltinModelId(QStringLiteral("builtin:qwen3-4b")), QStringLiteral("builtin:openoffice-qwen3-4b"));
+        QCOMPARE(canonicalBuiltinModelId(QStringLiteral("qwen3-8b")), QStringLiteral("openoffice-qwen3-8b"));
+        QVERIFY(findCatalogModel(QStringLiteral("qwen3-4b")));
+        QCOMPARE(findCatalogModel(QStringLiteral("builtin:qwen3-4b"))->id, QStringLiteral("openoffice-qwen3-4b"));
         {
-            // Fixed next to the program; only development builds and tests point elsewhere.
+            ScopedEnvironment legacyModel("OPEN_OFFICE_AI_MODEL", "builtin:qwen3-4b");
+            QCOMPARE(chosenBuiltinModel(), QStringLiteral("openoffice-qwen3-4b"));
+        }
+        setChosenBuiltinModel(QStringLiteral("builtin:qwen3-8b"));
+        QCOMPARE(chosenBuiltinModel(), QStringLiteral("openoffice-qwen3-8b"));
+        setActiveModelKey(QStringLiteral("builtin:qwen3-1.7b"));
+        QCOMPARE(activeModelKey(), QStringLiteral("builtin:openoffice-qwen3-1.7b"));
+        {
             ScopedEnvironment unset("OPEN_OFFICE_MODEL_DIR", QByteArray());
             QCOMPARE(modelFolder(), QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("models")));
         }
@@ -3411,15 +3430,15 @@ private slots:
         ScopedEnvironment directory("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(folder.path()));
         QCOMPARE(modelFolder(), QDir::cleanPath(folder.path()));
         QVERIFY(installedModels().isEmpty());
-        QFile part(folder.filePath(QStringLiteral("Qwen3-4B-Q4_K_M.gguf.part")));
+        QFile part(folder.filePath(QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf.part")));
         QVERIFY(part.open(QIODevice::WriteOnly));
         part.close();
-        QVERIFY(installedModels().isEmpty()); // an unfinished download is not a model
-        QFile model(folder.filePath(QStringLiteral("Qwen3-4B-Q4_K_M.gguf")));
+        QVERIFY(installedModels().isEmpty());
+        QFile model(folder.filePath(QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf")));
         QVERIFY(model.open(QIODevice::WriteOnly));
         model.close();
         QCOMPARE(installedModels().size(), 1);
-        QCOMPARE(installedModels().first().id, QStringLiteral("qwen3-4b"));
+        QCOMPARE(installedModels().first().id, QStringLiteral("openoffice-qwen3-4b"));
     }
 
     void offlineCatalogDiscoveryAndSelection()
@@ -3430,33 +3449,40 @@ private slots:
         ScopedEnvironment settingsFile("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(root.filePath("settings.ini")));
         ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", QByteArray());
         ScopedEnvironment engineUrl("OPEN_OFFICE_AI_ENGINE_URL", closedOllamaUrl());
+        aiSettings().clear();
         const auto& tuned = *findCatalogModel("openoffice-qwen3-1.7b");
-        const auto& original = *findCatalogModel("qwen3-4b");
+        QVERIFY(tuned.repo.isEmpty());
         for (const QString& dir : {root.filePath("finetuned"), base + "/finetuned", base}) {
             QVERIFY(QDir().mkpath(dir));
-            for (const auto& name : {tuned.file, original.file}) {
-                QFile file(QDir(dir).filePath(name));
-                QVERIFY(file.open(QIODevice::WriteOnly));
-            }
+            QFile file(QDir(dir).filePath(tuned.file));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.close();
             QCOMPARE(modelFilePath(tuned), QDir(dir).filePath(tuned.file));
-            QCOMPARE(modelInstalled(original), dir == base);
+            QVERIFY(modelInstalled(tuned));
         }
+        const auto& tuned4b = *findCatalogModel("openoffice-qwen3-4b");
+        QFile tuned4bFile(QDir(base).filePath(tuned4b.file));
+        QVERIFY(tuned4bFile.open(QIODevice::WriteOnly));
+        tuned4bFile.close();
         LocalAssistant ai;
         ai.refresh();
-        QCOMPARE(ai.model(), tuned.id);
-        QVERIFY(ai.chooseModel("builtin:" + original.id));
-        QCOMPARE(ai.model(), original.id);
+        QCOMPARE(ai.model(), tuned4b.id);
+        QVERIFY(ai.chooseModel("builtin:qwen3-4b"));
+        QCOMPARE(ai.model(), QStringLiteral("openoffice-qwen3-4b"));
+        QCOMPARE(ai.currentModelKey(), QStringLiteral("builtin:openoffice-qwen3-4b"));
         {
-            ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "builtin:openoffice-qwen3-1.7b");
+            ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "builtin:qwen3-1.7b");
             ai.refresh();
-            QCOMPARE(ai.model(), tuned.id);
+            QCOMPARE(ai.currentModelKey(), QStringLiteral("builtin:openoffice-qwen3-1.7b"));
         }
-        ai.refresh();
-        QCOMPARE(ai.model(), original.id);
         {
-            ScopedEnvironment pick("OPEN_OFFICE_AI_MODEL", "openoffice-qwen3-1.7b");
+            ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "qwen3-4b");
+            QCOMPARE(activeModelKey(), QStringLiteral("builtin:openoffice-qwen3-4b"));
+        }
+        {
+            ScopedEnvironment pick("OPEN_OFFICE_AI_MODEL", "qwen3-8b");
             ai.refresh();
-            QCOMPARE(ai.model(), tuned.id);
+            QCOMPARE(chosenBuiltinModel(), QStringLiteral("openoffice-qwen3-8b"));
         }
         FakeOllama server;
         ScopedEnvironment source("OPEN_OFFICE_MODEL_SOURCE", server.url());
@@ -3469,13 +3495,35 @@ private slots:
         QVERIFY(server.requestHeaders.isEmpty());
     }
 
+    void offlineModelChoiceOffersImportAction()
+    {
+        QTemporaryDir root;
+        ScopedEnvironment directory("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(root.path()));
+        ScopedEnvironment settingsFile("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(root.filePath("settings.ini")));
+        ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", "builtin");
+        ScopedEnvironment engineUrl("OPEN_OFFICE_AI_ENGINE_URL", closedOllamaUrl());
+        aiSettings().clear();
+        LocalAssistant ai;
+        ai.refresh();
+        QCOMPARE(ai.state(), LocalAiState::NoModel);
+        const auto choices = ai.modelChoices();
+        const auto setup = std::find_if(choices.cbegin(), choices.cend(), [](const ModelChoice& choice) {
+            return choice.key == QStringLiteral("setup") && choice.group == QStringLiteral("本机模型");
+        });
+        QVERIFY(setup != choices.cend());
+        QCOMPARE(setup->label, QStringLiteral("导入本机模型…"));
+        QVERIFY(std::none_of(choices.cbegin(), choices.cend(), [](const ModelChoice& choice) {
+            return choice.label == QStringLiteral("下载本机模型…");
+        }));
+    }
+
     void builtinEngineStartsOnFirstUseAndAnswers()
     {
         FakeOllama fake;
         fake.replies.insert(QStringLiteral("/health"), R"({"status":"ok"})");
         fake.chats = {FakeOllama::sse({QStringLiteral("请大家"), QStringLiteral("准时参会。")})};
         QTemporaryDir folder;
-        QFile model(folder.filePath(QStringLiteral("Qwen3-4B-Q4_K_M.gguf")));
+        QFile model(folder.filePath(QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf")));
         QVERIFY(model.open(QIODevice::WriteOnly));
         model.close();
         ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", "builtin");
@@ -3485,8 +3533,8 @@ private slots:
         QVERIFY(assistant.builtin());
         assistant.refresh();
         QVERIFY(assistant.state() == LocalAiState::Ready);
-        QCOMPARE(assistant.model(), QStringLiteral("qwen3-4b"));
-        QVERIFY(assistant.statusText().contains(QStringLiteral("qwen3-4b")));
+        QCOMPARE(assistant.model(), QStringLiteral("openoffice-qwen3-4b"));
+        QVERIFY(assistant.statusText().contains(QStringLiteral("openoffice-qwen3-4b")));
         QList<QStringList> finished;
         connect(&assistant, &LocalAssistant::taskFinished, this,
                 [&finished](const QString& id, const QString& text, bool ok, const QString& error) {
@@ -3499,8 +3547,7 @@ private slots:
         QVERIFY(assistant.engine()->isReady());
         const QJsonObject request = fake.chatRequests().first();
         // A small model reasons briefly where the engine is fast (a graphics card); otherwise it answers directly.
-        if (assistant.videoMemory() > 0) QVERIFY(!request.contains("chat_template_kwargs"));
-        else QCOMPARE(request.value("chat_template_kwargs").toObject().value("enable_thinking").toBool(true), false);
+        QCOMPARE(request.value("chat_template_kwargs").toObject().value("enable_thinking").toBool(true), false);
         QVERIFY(request.contains("response_format") == false); // polish answers in plain text
         QCOMPARE(assistant.lastSpeed(), 42.0);
     }
@@ -3513,11 +3560,11 @@ private slots:
         fake.handler = [&payload, &sha](const QString& path, const QMap<QByteArray, QByteArray>& headers, FakeOllama::Response* response) {
             if (path == QStringLiteral("/api/v1/models/Qwen/Qwen3-1.7B-GGUF/repo/files")) {
                 response->body = QJsonDocument(QJsonObject{{"Data", QJsonObject{{"Files", QJsonArray{QJsonObject{
-                    {"Name", "Qwen3-1.7B-Q8_0.gguf"}, {"Size", double(payload.size())}, {"Sha256", sha}}}}}}})
+                    {"Name", "OpenOffice-Qwen3-1.7B-Q8_0.gguf"}, {"Size", double(payload.size())}, {"Sha256", sha}}}}}}})
                                      .toJson(QJsonDocument::Compact);
                 return true;
             }
-            if (path == QStringLiteral("/models/Qwen/Qwen3-1.7B-GGUF/resolve/master/Qwen3-1.7B-Q8_0.gguf")) {
+            if (path == QStringLiteral("/models/Qwen/Qwen3-1.7B-GGUF/resolve/master/OpenOffice-Qwen3-1.7B-Q8_0.gguf")) {
                 const QByteArray range = headers.value("range");
                 const qint64 from = range.startsWith("bytes=") ? range.mid(6).split('-').first().toLongLong() : 0;
                 response->status = from > 0 ? 206 : 200;
@@ -3528,7 +3575,8 @@ private slots:
         };
         QTemporaryDir folder;
         ScopedEnvironment source("OPEN_OFFICE_MODEL_SOURCE", fake.url());
-        const CatalogModel& model = *findCatalogModel(QStringLiteral("qwen3-1.7b"));
+        CatalogModel model = *findCatalogModel(QStringLiteral("openoffice-qwen3-1.7b"));
+        model.repo = QStringLiteral("Qwen/Qwen3-1.7B-GGUF");
         QFile part(QDir(folder.path()).filePath(model.file + QStringLiteral(".part")));
         QVERIFY(part.open(QIODevice::WriteOnly));
         part.write(payload.left(1000)); // an earlier, interrupted download

@@ -379,9 +379,13 @@ QList<ModelChoice> LocalAssistant::modelChoices() const
             if (model.id == recommended) note += QStringLiteral(" · 推荐");
             choices.append({key, builtinGroup, model.title, note, key == active, true});
         }
-        if (installed.isEmpty())
-            choices.append({QStringLiteral("setup"), builtinGroup, QStringLiteral("下载本机模型…"),
-                            QStringLiteral("推荐 ") + recommendedCatalogModel(m_memory, m_video).title, false, true});
+        if (installed.isEmpty()) {
+            const CatalogModel& recommendedModel = recommendedCatalogModel(m_memory, m_video);
+            const QString action = recommendedModel.repo.isEmpty() ? QStringLiteral("导入本机模型…")
+                                                                     : QStringLiteral("下载本机模型…");
+            choices.append({QStringLiteral("setup"), builtinGroup, action,
+                            QStringLiteral("推荐 ") + recommendedModel.title, false, true});
+        }
     }
     for (const CloudProvider& provider : cloudProviders())
         for (const QString& name : provider.models) {
@@ -403,10 +407,14 @@ QList<ModelChoice> LocalAssistant::modelChoices() const
 bool LocalAssistant::chooseModel(const QString& key)
 {
     if (m_state == LocalAiState::Thinking || m_waitingForEngine) return false;
-    if (key.startsWith(QStringLiteral("builtin:"))) setChosenBuiltinModel(key.mid(8));
+    if (key.startsWith(QStringLiteral("builtin:"))) {
+        const QString canonical = canonicalBuiltinModelId(key);
+        setChosenBuiltinModel(canonical.mid(8));
+        setActiveModelKey(canonical);
+    }
     else if (key.startsWith(QStringLiteral("ollama:"))) saveModel(key.mid(7));
     else if (!key.startsWith(QStringLiteral("cloud:"))) return false;
-    setActiveModelKey(key);
+    if (!key.startsWith(QStringLiteral("builtin:"))) setActiveModelKey(key);
     m_warmed.invalidate();
     refresh();
     return true;
@@ -1009,6 +1017,12 @@ QString LocalAssistant::speedAdvice() const
     const QString better = recommendedName();
     if (better == model.name) return advice;
     if (recommendationInstalled()) return advice + QStringLiteral("本机已有更合适的 %1，可以改用它。").arg(better);
+    if (builtin()) {
+        const CatalogModel* catalog = findCatalogModel(better);
+        if (catalog && catalog->repo.isEmpty())
+            return advice + QStringLiteral("请将 %1（%2）放入模型文件夹 %3，软件会自动识别。")
+                               .arg(catalog->title, catalog->file, QDir::toNativeSeparators(modelFolder()));
+    }
     return advice + QStringLiteral("推荐下载 %1（约 %2 GB，来自%3），它%4，回答会快很多；下载完会自动改用它。")
                         .arg(better, QString::number(recommendedGigabytes(), 'f', 1),
                              builtin() ? QStringLiteral("魔搭 ModelScope") : QStringLiteral(" Ollama 官方模型库"),

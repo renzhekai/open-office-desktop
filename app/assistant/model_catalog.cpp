@@ -28,13 +28,17 @@ QSettings aiSettings()
 QString activeModelKey()
 {
     const QString given = qEnvironmentVariable("OPEN_OFFICE_AI_ACTIVE");
-    if (!given.isEmpty()) return given;
+    if (!given.isEmpty()) {
+        if (given.startsWith(QStringLiteral("builtin:"))) return canonicalBuiltinModelId(given);
+        if (findCatalogModel(given)) return QStringLiteral("builtin:") + canonicalBuiltinModelId(given);
+        return given;
+    }
     const QString backend = qEnvironmentVariable("OPEN_OFFICE_AI_BACKEND");
     if (backend == QStringLiteral("ollama")) return QStringLiteral("ollama:") + settings().value(QStringLiteral("ai/model")).toString();
     if (backend == QStringLiteral("builtin") || !qEnvironmentVariableIsEmpty("OPEN_OFFICE_AI_MODEL"))
         return QStringLiteral("builtin:") + chosenBuiltinModel();
     const QString saved = settings().value(QStringLiteral("ai/activeModel")).toString();
-    if (!saved.isEmpty()) return saved;
+    if (!saved.isEmpty()) return saved.startsWith(QStringLiteral("builtin:")) ? canonicalBuiltinModelId(saved) : saved;
     // Before the model list: "use Ollama" meant answering with Ollama.
     return useOllama() ? QStringLiteral("ollama:") + settings().value(QStringLiteral("ai/model")).toString()
                        : QStringLiteral("builtin:") + chosenBuiltinModel();
@@ -42,18 +46,13 @@ QString activeModelKey()
 
 void setActiveModelKey(const QString& key)
 {
-    settings().setValue(QStringLiteral("ai/activeModel"), key);
+    settings().setValue(QStringLiteral("ai/activeModel"), key.startsWith(QStringLiteral("builtin:"))
+        ? canonicalBuiltinModelId(key) : key);
 }
 
 const QList<CatalogModel>& supportedModels()
 {
     static const QList<CatalogModel> models{
-        {QStringLiteral("qwen3-1.7b"), QStringLiteral("Qwen3 1.7B"), QStringLiteral("Qwen/Qwen3-1.7B-GGUF"),
-         QStringLiteral("Qwen3-1.7B-Q8_0.gguf"), 1.8, QStringLiteral("最快，适合内存小、没有独立显卡的电脑；写得简单些")},
-        {QStringLiteral("qwen3-4b"), QStringLiteral("Qwen3 4B"), QStringLiteral("Qwen/Qwen3-4B-GGUF"),
-         QStringLiteral("Qwen3-4B-Q4_K_M.gguf"), 2.5, QStringLiteral("快和好的折中，大多数电脑都合适")},
-        {QStringLiteral("qwen3-8b"), QStringLiteral("Qwen3 8B"), QStringLiteral("Qwen/Qwen3-8B-GGUF"),
-         QStringLiteral("Qwen3-8B-Q4_K_M.gguf"), 5.0, QStringLiteral("写得最好，需要 8 GB 左右显存的独立显卡")},
         {QStringLiteral("openoffice-qwen3-1.7b"), QStringLiteral("Open Office 专精 1.7B"), QStringLiteral(""),
          QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf"), 1.7, QStringLiteral("办公专精微调版：校对、排版与工具调用大幅强化，轻快省显存")},
         {QStringLiteral("openoffice-qwen3-4b"), QStringLiteral("Open Office 专精 4B"), QStringLiteral(""),
@@ -64,17 +63,31 @@ const QList<CatalogModel>& supportedModels()
     return models;
 }
 
+QString canonicalBuiltinModelId(const QString& id)
+{
+    const bool prefixed = id.startsWith(QStringLiteral("builtin:"));
+    const QString bare = prefixed ? id.mid(8) : id;
+    QString canonical = bare;
+    if (bare == QStringLiteral("qwen3-1.7b")) canonical = QStringLiteral("openoffice-qwen3-1.7b");
+    else if (bare == QStringLiteral("qwen3-4b")) canonical = QStringLiteral("openoffice-qwen3-4b");
+    else if (bare == QStringLiteral("qwen3-8b")) canonical = QStringLiteral("openoffice-qwen3-8b");
+    return prefixed ? QStringLiteral("builtin:") + canonical : canonical;
+}
+
 const CatalogModel* findCatalogModel(const QString& id)
 {
+    QString canonical = canonicalBuiltinModelId(id);
+    if (canonical.startsWith(QStringLiteral("builtin:"))) canonical.remove(0, 8);
     for (const CatalogModel& model : supportedModels())
-        if (model.id == id) return &model;
+        if (model.id == canonical) return &model;
     return nullptr;
 }
 
 const CatalogModel& recommendedCatalogModel(qint64 memoryBytes, qint64 videoBytes)
 {
-    // recommendDownload names Ollama's tags ("qwen3:4b"); the catalog uses "qwen3-4b".
-    const QString id = recommendDownload(memoryBytes, videoBytes).name.replace(QLatin1Char(':'), QLatin1Char('-'));
+    // Keep the existing hardware decision. The built-in catalog uses tuned IDs.
+    const QString id = canonicalBuiltinModelId(
+        recommendDownload(memoryBytes, videoBytes).name.replace(QLatin1Char(':'), QLatin1Char('-')));
     const CatalogModel* model = findCatalogModel(id);
     return model ? *model : supportedModels().at(1);
 }
@@ -128,13 +141,17 @@ QString chosenBuiltinModel()
 {
     // Tests pick the model without touching the person's settings.
     const QString configured = qEnvironmentVariable("OPEN_OFFICE_AI_MODEL");
-    if (!configured.isEmpty()) return configured;
-    return settings().value(QStringLiteral("ai/builtinModel")).toString();
+    QString canonical = canonicalBuiltinModelId(
+        configured.isEmpty() ? settings().value(QStringLiteral("ai/builtinModel")).toString() : configured);
+    if (canonical.startsWith(QStringLiteral("builtin:"))) canonical.remove(0, 8);
+    return canonical;
 }
 
 void setChosenBuiltinModel(const QString& id)
 {
-    settings().setValue(QStringLiteral("ai/builtinModel"), id);
+    QString canonical = canonicalBuiltinModelId(id);
+    if (canonical.startsWith(QStringLiteral("builtin:"))) canonical.remove(0, 8);
+    settings().setValue(QStringLiteral("ai/builtinModel"), canonical);
 }
 
 bool useOllama()
