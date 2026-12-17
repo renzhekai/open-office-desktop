@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-15，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 107 条。Stage 8Final 全面收官：三档 R7 专精模型（1.7B 90.0% / 4B 92.5% / 8B 92.5% 严格、96.25% 语义）全量达标晋升，`local_assistant.cpp` 修复且 CTest 4/4，离线真机 GUI E2E 过检，正式瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261214-2-win64.exe`（348.5 MB，`test_ok: true`）通过全检，Colab 0 活跃机（余 `664.93 CU`）。
+最后更新于 2026-12-17，Antigravity 监理，第 108 条。**R7 生产版 + Stage 8Final 正式收尾交付**：实测云端老师 `gpt-6.3-astra (effort=high)` 80 题盲测得分 **`70/80 (87.5%)`**，证实三档本地离线 R7 模型（`1.7B 90.0% / 4B 92.5% / 8B 92.5%` 严格、`96.25%` 语义）已全线超越云端老师；R8 全套零泄漏蒸馏（`761/800` 金标、`train_r8.jsonl.gz` 4,357 条 `VALID_R8`）与一键 Colab 高配卡笔记本 `OpenOffice_R8_All3.ipynb` 已完备归档至本机与 Google Drive；因 Colab CLI 高配卡连续 26+ 小时 `HTTP 503`，按用户 2026-12-17 拍板暂不跑 R8、正式交付 R7 生产版；已复核三档 GGUF SHA-256、清理空 `.parts_*` 目录并确认 Colab 0 活跃机（最终余额 **`660.70 CU`**）。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -16,6 +16,8 @@
 - **项目根目录还有一份 `交接文档.md`（用户全局规则，2026-11-09 起）：** 按固定八项（用户要求、项目要求、当前进度、已完成、正在进行、未完成/待办、接手要点和坑、更新日志）写的简明版。每轮结束前和本文一起更新；本文保留详细历史。
 
 ## 0. 当前速览
+
+2026-12-17，Antigravity 监理，第 108 条。**R7 生产版 + Stage 8Final 正式收尾交付**：实测云端老师 `gpt-6.3-astra (effort=high)` 在未改动 80 题盲测集得分 **`70/80 (87.5%)`**（`build/colab-finetune/eval_teacher_gpt63_high.json`），三档离线 R7 均已全线超越云端老师；R8 全套零泄漏蒸馏数据（`train_r8.jsonl.gz` 4,357 条、`761/800` 金标、`VALID_R8` 0 泄露 / 0 原生错）、40/40/20 双序 GBNF 训练代码、`colab_fast.py` IPv6 优先封装与一键 Colab 笔记本 `OpenOffice_R8_All3.ipynb` 已归档至本机与 Google Drive（`https://colab.research.google.com/drive/1AECT_Tj2tbzAOM7Pbz1qFR8MX0N9729N`）；因 Colab CLI 高配卡持续 503，按用户拍板暂不跑 R8、直接收尾交付 R7 生产版；复核三档 GGUF SHA-256 精确一致、清空 `.parts_*` 临时目录，确认 Colab **`Active assignments: 0`**（`0.00/hr`，最终余额 **`660.70 CU`**）。
 
 2026-12-15，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 107 条。Stage 8Final 全面收官：三档 R7 专精模型（`1.7B-R7` 90.0%、`4B-R7` 92.5% / 语义 95.0%、`8B-R7` 92.5% / 语义 96.25% 校对 16/16 满分）全量晋升生产位；`local_assistant.cpp` 专精模型直出路由修复且 CTest 4/4；离线真机 GUI 三档就绪及 `4B-R7`/`8B-R7` 实操过检；默认打包源切至 `build/full-source-run-stage8` 并产出验证瘦身正式安装包 `dist/OpenOffice-Setup-0.1.0-dev-20261214-2-win64.exe`（348,536,543 字节，SHA-256 `1b6c442f591d3437589c7d07ef936b01ddbd1d7a7e13b6b3d7537860a8ef8275`，`test_ok: true`）；Colab 0 活跃机（余额 `664.93 CU`）。
 
@@ -1763,6 +1765,22 @@ python -B scripts/verify_full_source_docx_sample.py
   - `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-stage8`（并同步写入 `test_ok`/`install_match`），补齐演示主题与语言资源（`evidence/host-candidate/runtime-extras-full-source-run-stage8.json`）。
   - 最终正式瘦身安装包：`dist/OpenOffice-Setup-0.1.0-dev-20261214-2-win64.exe`（`348,536,543` 字节 / `332.4 MiB`，SHA-256 `1b6c442f591d3437589c7d07ef936b01ddbd1d7a7e13b6b3d7537860a8ef8275`），验证证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261214-2-win64.json`（`test_ok: true`、`install_match: true`、6,519 文件全匹配、卸载 0 残留、`D:\OpenOffice` 与 `upstream/` 未触碰）。
   - Colab 账单核验：`colab sessions` 确认 `No active sessions found on server`（`Active assignments: 0`，`0.00/hr`），最终剩余额度 **`664.93 compute units`**。
+
+### 第 108 条（2026-12-17，Antigravity 监理）GPT-6.3-Astra 老师盲测摸底、R8 冲刺包完备归档与 R7 生产版最终交付收尾
+
+- **云端老师模型 80 题盲测上限摸底（未改动评测集与脚本）。**
+  - 通过中转站 `/chat/completions`（`reasoning_effort="high"`）对 `gpt-6.3-astra` 实跑原版 80 题盲测集（`api_errors=0`，峰值上下文 `14,382` tokens，耗时 `480.1s`，证据 `build/colab-finetune/eval_teacher_gpt63_high.json`）：严格总分 **`70/80 (87.5%)`**（`no_tool_qa 6/6`、`draft 4/4`、`slidedeck 4/4`、`rewrite 10/10`、`grounded_review 2/2` 全满分，丢分集中于 `tool_w4/w8/mt_1/runapi_2/tp_1` 与单字/非对称校对 `pf_3/4/5/9/10`）。
+  - **关键结论**：三档本机离线 R7 生产模型（`1.7B 90.0%`、`4B 92.5%`、`8B 92.5%` 严格 / `96.25%` 语义）已**全线超越云端老师模型 `gpt-6.3-astra high`（`87.5%`）**。
+- **R8「冲刺 100%（80/80）」备战资产全量就绪并双端归档（零产品代码修改）。**
+  - 完成 800 题 `GPT-6.3-Astra high` 零泄漏蒸馏（`build/colab-finetune/distill_teacher_r8.py`），**`761/800 (95.1%)`** 通过 `Blind()` 零泄露 + 领域语义 + `validate_r5` + 原生 C++ 四道硬门禁（`r8_table_plan 150/150`、`r8_multiturn_tools 180/180`、`r8_notool_numeric 150/150`、`r8_proofread_sym 153/180`、`r8_slidedeck_draft 128/140`），经监理人工抽审 `teacher_r8_review.md` 放行。
+  - 构建 `build_dataset_r8.py` → `train_r8.jsonl.gz`（`4,357` 条、`2,663` 组，`6.72 MiB`）与 `val_r8.jsonl.gz`（`208` 条），通过全量验证：`VALID_R8 | split_overlap=0 | blind_hits=0 | native_checked=3410 | native_errors=0`（对称校对 `proofread_sym=513`，真实 C++ `TABLE_PLAN_SYS` 错配 `0`）。
+  - 升级 `train_colab.py`（40/40/20 双序 GBNF 对齐 + 50% 多轮历史错序抗干扰、非 BF16 卡可训练 LoRA 权重强制 `fp32` 保护、`<34 GB` 显存全参自适应 8-bit AdamW），并编写 `colab_fast.py` 根治本机 Clash TUN 下 Fake-IPv4 21s 超时导致 WebSocket `WinError 10060` 断开的问题（`colab sessions` 25s → 3.3s，`new+exec+stop` 16.5s 全通）。
+  - 生成支持断点续跑、原子落盘与结束后自动 `runtime.unassign()` 的一键高配卡笔记本 `build/colab-finetune/OpenOffice_R8_All3.ipynb`，经用户同意上传至 Google Drive `OpenOffice_R8_Finetune/`（目录 ID `18iS2aXUvSdCpqgmw_DXpL3jFJ2veFydq`，Notebook 链接 `https://colab.research.google.com/drive/1AECT_Tj2tbzAOM7Pbz1qFR8MX0N9729N`）。
+- **Colab 高配卡 503 排查与用户最终收尾拍板。**
+  - 2026-12-16～17 连续 26+ 小时内，`colab-cli` 对 `A100/H100/G4/L4` 均在 `POST /tun/m/assign` 30s 后收到 Google 后端 `HTTP 503`（`GET` 返回 `200 OK`；`T4 --high-mem` 可分配并验证 `1.7B-R8` 正常收敛至 `loss=1.024 / grad_norm=1.425`，但受限 T4 FP16 速度需约 `10.7h`）。用户最终明确拍板**暂不跑 R8，直接收尾交付当前 R7 生产版**。
+- **最终交付复核与清零确认。**
+  - 复核 `dependencies/local-models/finetuned/` 仅保留三档 R7 生产 GGUF 且 SHA-256 逐字节一致（`1.7B` `bd41ec6cb0712e652cfb8463c28e7fc61f7e8ad3e596079702986efdddf7743f` / `4B` `d5a21267b869aabeef801d9f7bf54abf320dbc48f0295416b801c0289d90dfdf` / `8B` `f1b6f2dcb1a99fae077d2c740266bc82a07212d416d6133e06224ef7cbc2e88d`），清理 7 个空 `.parts_*` 临时目录；复核 `training_progress_showcase.md`、瘦身正式安装包 `OpenOffice-Setup-0.1.0-dev-20261214-2-win64.exe`（`348,536,543` 字节）与 3 张离线 GUI E2E 截图完整无缺。
+  - 复核 Colab：`No active sessions found on server.`，`Active assignments: 0`，`Usage rate: 0.00/hr`，最终剩余额度 **`660.70 compute units`**。
 
 
 ## 附录 A：requirements.md 完整原文
