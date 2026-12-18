@@ -49,8 +49,9 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
         prompt += sheet ? QStringLiteral(
             "- 先看附带的工作表内容（不够时用 sheet_read 读），单元格地址用 A1 这种写法；\n"
             "- 写内容或公式：cells_set，start 是起始格，rows 是一行一个数组；公式以 = 开头，引用别的格，例如 \"=B2*C2\"、\"=SUM(D2:D9)\"，不要自己算出数字填进去；\n"
-            "  一整列要在一次 cells_set 里写完：表头和下面每一行一起写，有几行数据就写几行。例如表格第 2 到 4 行有数据，"
-            "在 D 列算 A 乘 B：start 是 D1，rows 是 [[\"乘积\"],[\"=A2*B2\"],[\"=A3*B3\"],[\"=A4*B4\"]]；\n"
+            "  单列必须从表头第 1 行开始，rows 每行只能有一个元素。例如 B、C 两列第 2 到 4 行有数值时，"
+            "在 D 列写乘积：start 是 D1，rows 是 [[\"乘积\"],[\"=B2*C2\"],[\"=B3*C3\"],[\"=B4*C4\"]]。不要把表头和公式横向错放成两列。"
+            "公式里的列字母必须严格对照当前工作表实际表头（如单价在 B 列、数量在 C 列就写 =B2*C2），切勿照抄示例列号。\n"
             "- 设格式（加粗、字体、底色、文字颜色、对齐、数字格式、边框、行高）：cells_format，range 写成 A1:D1；"
             "合并单元格：cells_format 的 merge 用 true；只要横线不要竖线：borders 用 false，再给 borderTop、borderBottom、borderInsideH；\n"
             "- 排序：cells_sort，by 写表头上的名字（例如 \"销售额\"）或列字母，从大到小时 order 用 desc；\n"
@@ -598,6 +599,28 @@ void LocalAssistant::send()
     const LocalModel model = currentModel();
     ChatOptions options;
     options.tools = model.tools ? tools() : QJsonArray();
+    QString lastUser;
+    for (qsizetype i = m_history.size() - 1; i >= 0; --i) {
+        const auto message = m_history.at(i).toObject();
+        if (message.value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
+            lastUser = message.value(QStringLiteral("content")).toString();
+            break;
+        }
+    }
+    static const QRegularExpression writeIntent(QStringLiteral("改|修改|写|加|添|插|删|清|替换|美化|排版|排序|筛选|合计|汇总|求和|公式|图表|新建|创建|生成|起草|做一份|画个|设置|调成|调整|冻结|标红|标绿|高亮|撤销|重做|重命名|去重|套用|换|把|将|帮我做|帮我改|请把"));
+    const bool readonlyQuestion = isQuestion(lastUser) && !writeIntent.match(lastUser).hasMatch();
+    const QSet<QString> readonlyTools{QStringLiteral("document.status"), QStringLiteral("document.outline"), QStringLiteral("table.read"), QStringLiteral("selection.getText"), QStringLiteral("sheet.read"), QStringLiteral("slides.read")};
+    QJsonArray filtered;
+    for (const auto& tool : options.tools) {
+        const auto function = tool.toObject().value(QStringLiteral("function")).toObject();
+        const QString name = function.value(QStringLiteral("name")).toString();
+        const QString cmd = commandName(name);
+        if (readonlyQuestion && !readonlyTools.contains(cmd)) continue;
+        if (!m_documentKind.isEmpty() && !QRegularExpression(QStringLiteral("新建|新开|另建|再建|重新建|开一个新|新文档|新表格|新演示")).match(lastUser).hasMatch()
+            && cmd == QStringLiteral("document.create")) continue;
+        filtered.append(tool);
+    }
+    options.tools = filtered;
     options.think = thinkSetting();
     options.contextLength = contextLengthFor(messages, !options.tools.isEmpty());
     dispatch(messages, options);

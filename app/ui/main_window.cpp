@@ -4485,9 +4485,11 @@ void MainWindow::handleProposedCommand(const AssistantCommand& proposed)
     }
     if (command.name == QStringLiteral("cells.set")) {
         // A header and its formulas one row off (small models do): put where they refer to.
-        const QString start = command.arguments.value(QStringLiteral("start")).toString();
-        const QString aligned = alignedFormulaStart(start, command.arguments.value(QStringLiteral("rows")).toArray());
-        if (aligned != start) command.arguments.insert(QStringLiteral("start"), aligned);
+        QString start = command.arguments.value(QStringLiteral("start")).toString();
+        QJsonArray rows = command.arguments.value(QStringLiteral("rows")).toArray();
+        normalizeCellsSet(start, rows);
+        command.arguments.insert(QStringLiteral("start"), start);
+        command.arguments.insert(QStringLiteral("rows"), rows);
     }
     if (command.name == QStringLiteral("text.insert")) {
         // A table written as HTML (small models do), or as Markdown marked "plain": the program

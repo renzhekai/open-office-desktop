@@ -254,9 +254,9 @@ bool expandsDraft(const QString& request)
 static QStringList missingDraftFields(const QString& request)
 {
     QStringList fields;
-    static const QRegularExpression required(QStringLiteral("必须|要求|包含|包括|标注|写明|注明|附上|加上|预留|留空|署名|必填|填写"));
-    static const QRegularExpression field(QStringLiteral("班级|姓名|学号|署名|日期|联系人|联系电话|联系方式|学校|院系|专业|指导老师|作者|地址|时间|地点"));
-    for (const auto& clause : request.split(QRegularExpression(QStringLiteral("[。；;！\\n]")))) {
+    static const QRegularExpression required(QStringLiteral("必须|要求|包含|包括|标注|写明|写清|注明|附上|加上|预留|留空|署名|必填|填写"));
+    static const QRegularExpression field(QStringLiteral("班级|姓名|学号|署名|日期|联系人|联系电话|联系方式|主办单位|负责人|学校|院系|专业|指导老师|作者|地址|时间|地点"));
+    for (const auto& clause : request.split(QRegularExpression(QStringLiteral("[。；;！，,\\n]")))) {
         if (!required.match(clause).hasMatch() || clause.contains(QRegularExpression("不要|无需|不必|不含"))) continue;
         for (auto it = field.globalMatch(clause); it.hasNext();) {
             const auto match = it.next();
@@ -272,15 +272,26 @@ QString cleanDraft(const QString& text, const QString& request)
 {
     const auto fields = missingDraftFields(request);
     QStringList lines = text.trimmed().split('\n');
+    QSet<QString> fieldsAlreadyBlank;
+    const QRegularExpression explicitBlank(QStringLiteral("(%1)\\s*[：:]\\s*(?:【[^】]*】|_+|[（(](?:待填|填写)[^）)]*[）)])")
+        .arg(fields.join('|')));
     static const QRegularExpression personal(QStringLiteral(
-        "^(?:\\*\\*)?(?:班级|姓名|学号|署名|联系人|日期|作者)\\s*[：:]\\s*(?:\\*\\*)?(?:【[^】]*】|_+|待填)?(?:\\*\\*)?\\s*$"));
+        "^(?:\\*\\*)?(?:班级|姓名|学号|署名|联系人|联系电话|联系方式|主办单位|负责人|日期|作者)\\s*[：:]\\s*(?:\\*\\*)?(?:【[^】]*】|_+|待填)?(?:\\*\\*)?\\s*$"));
     static const QRegularExpression blank(QStringLiteral("【(?:年份|年代|行业名称|行业|机构名称|机构|百分比|数字|数据|具体数据|公司名称|班级|姓名|学号|日期|时间|地点|联系人|署名|作者)?】"));
     for (QString& line : lines) {
+        if (!fields.isEmpty()) {
+            auto matches = explicitBlank.globalMatch(line);
+            if (matches.hasNext()) {
+                while (matches.hasNext()) fieldsAlreadyBlank.insert(matches.next().captured(1));
+                continue;
+            }
+        }
         if (personal.match(line.trimmed()).hasMatch()) line.clear();
         line.remove(blank);
     }
     QStringList labels;
-    for (const auto& field : fields) labels << field + QStringLiteral("：【】");
+    for (const auto& field : fields)
+        if (!fieldsAlreadyBlank.contains(field)) labels << field + QStringLiteral("：【】");
     if (!labels.isEmpty()) lines.insert(lines.first().startsWith('#') ? 1 : 0, labels.join('\n'));
     return lines.join('\n').trimmed();
 }
@@ -507,6 +518,10 @@ RequestKind classifyRequest(const QString& text, bool hasSelection)
     static const QRegularExpression existing(QStringLiteral("^(?:请|帮我|请帮我)?(?:总结|概括|分析|检查|调整|修改|排版|解释|看看)"));
     if (!hasSelection && brief.match(request).hasMatch() && requirements.match(request).hasMatch() && !existing.match(request).hasMatch())
         return RequestKind::Write;
+    static const QRegularExpression conversationalBrief(QStringLiteral("一份《[^》]+?》|方案|策划|通知|公告|报告|总结|计划|申请书|演讲稿|发言稿|指南|倡议书|心得|体会"));
+    static const QRegularExpression submitIntent(QStringLiteral("要交|出一份|做一份|整一份|准备一份|提交一份|写清|开头"));
+    if (!hasSelection && !existing.match(request).hasMatch() && conversationalBrief.match(request).hasMatch()
+        && submitIntent.match(request).hasMatch()) return RequestKind::Write;
     if (hasSelection && (customStyleRequest(request) || wholeDocumentStyleRequest(request))) return RequestKind::Chat;
     if (hasSelection && (unsupportedDocumentLayout(request) || wordLayoutRequest(request) || !explicitBodyFormat(request).isEmpty())) return RequestKind::DocumentLayout;
     if (hasSelection && documentFormatTarget(request) && namesAFormat(request)) return RequestKind::DocumentLayout;
@@ -734,6 +749,43 @@ QString sheetContext(const QJsonObject& read)
             text += QLatin1Char(' ') + value + QStringLiteral(" |");
         }
     }
+    if (!read.value(QStringLiteral("truncated")).toBool() && rows.size() >= 3 && width >= 2) {
+        struct NumericSummary { int column = 0, highRow = 0, lowRow = 0; double high = 0, low = 0, sum = 0; int count = 0; QString highLabel, lowLabel; };
+        QList<NumericSummary> summaries;
+        for (int c = 0; c < width && summaries.size() < 10; ++c) {
+            NumericSummary summary;
+            summary.column = c;
+            for (int r = 1; r < rows.size(); ++r) {
+                const int rowNumber = firstRow + r;
+                if (hidden.contains(rowNumber)) continue;
+                const auto cells = rows.at(r).toArray();
+                if (c >= cells.size()) continue;
+                bool ok = false;
+                const double value = cells.at(c).toVariant().toString().trimmed().toDouble(&ok);
+                if (!ok) continue;
+                const QString label = cells.isEmpty() ? QString() : cells.first().toVariant().toString().trimmed();
+                if (!summary.count || value > summary.high) { summary.high = value; summary.highRow = rowNumber; summary.highLabel = label; }
+                if (!summary.count || value < summary.low) { summary.low = value; summary.lowRow = rowNumber; summary.lowLabel = label; }
+                summary.sum += value;
+                ++summary.count;
+            }
+            if (summary.count >= 2) summaries << summary;
+        }
+        if (!summaries.isEmpty()) {
+            text += QStringLiteral("\n数值列统计（供核对，以表格原值为准）");
+            const auto format = [](double value) { return QString::number(value, 'g', 15); };
+            for (const auto& summary : summaries) {
+                const auto header = rows.first().toArray();
+                const QString title = summary.column < header.size() ? header.at(summary.column).toVariant().toString().trimmed() : QString();
+                const QString highLabel = summary.highLabel.isEmpty() ? QString() : QStringLiteral(" ") + summary.highLabel;
+                const QString lowLabel = summary.lowLabel.isEmpty() ? QString() : QStringLiteral(" ") + summary.lowLabel;
+                text += QStringLiteral("\n%1（%2列）：最高 %3（第%4行%5），最低 %6（第%7行%8），合计 %9")
+                    .arg(title.isEmpty() ? letters(column + summary.column) : title, letters(column + summary.column),
+                         format(summary.high), QString::number(summary.highRow), highLabel,
+                         format(summary.low), QString::number(summary.lowRow), lowLabel, format(summary.sum));
+            }
+        }
+    }
     const QJsonObject styles = read.value(QStringLiteral("styles")).toObject();
     QStringList bold, fills;
     for (auto it = styles.begin(); it != styles.end(); ++it) {
@@ -784,6 +836,34 @@ QString alignedFormulaStart(const QString& start, const QJsonArray& rows)
     }
     if (!seen || (shift != -1 && shift != 1) || top + shift < 1) return start;
     return at.captured(1).toUpper() + QString::number(top + shift);
+}
+
+void normalizeCellsSet(QString& start, QJsonArray& rows)
+{
+    const QString aligned = alignedFormulaStart(start, rows);
+    if (aligned != start) start = aligned;
+    static const QRegularExpression cell(QStringLiteral("^\\$?([A-Za-z]{1,3})\\$?([0-9]{1,7})$"));
+    const auto match = cell.match(start.trimmed());
+    if (!match.hasMatch() || match.captured(2).toInt() < 2 || rows.size() < 2) return;
+    for (const auto& value : rows) if (!value.isArray() || value.toArray().size() != 2) return;
+    const auto first = rows.first().toArray();
+    const QString header = first.at(0).toString();
+    if (header.trimmed().isEmpty() || header.startsWith('=')) return;
+    for (int r = 0; r < rows.size(); ++r) {
+        const auto row=rows.at(r).toArray();
+        if (r && !row.at(0).toString().trimmed().isEmpty()) return;
+        const QString formula=row.at(1).toString();
+        if (!formula.startsWith('=')) return;
+        static const QRegularExpression refs(R"((?<![A-Za-z0-9_.])\$?[A-Za-z]{1,3}\$?([0-9]{1,7})(?![0-9A-Za-z_]))");
+        QSet<int> refsInFormula;
+        for(auto it=refs.globalMatch(formula.mid(1));it.hasNext();) refsInFormula.insert(it.next().captured(1).toInt());
+        if (refsInFormula.size()!=1 || *refsInFormula.begin()!=match.captured(2).toInt()+r) return;
+    }
+    start = match.captured(1).toUpper() + QString::number(match.captured(2).toInt() - 1);
+    QJsonArray normalized;
+    normalized.append(QJsonArray{header});
+    for (int r = 0; r < rows.size(); ++r) normalized.append(QJsonArray{rows.at(r).toArray().at(1)});
+    rows=normalized;
 }
 
 namespace {
@@ -1430,7 +1510,7 @@ bool slideDeckRequest(const QString& request, bool inPresentation)
     static const QRegularExpression deck("pptx?|演示文稿|幻灯片|演示稿|一套演示", QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression draft("生成|做|起草|写|创建|新建|准备|设计|整理成|整一份|整一套|出一份|出一套");
     static const QRegularExpression topic(R"(复盘|汇报|总结|报告|路演|演讲|介绍|发布会|方案|培训|演示|[2-9二三四五六七八九十]\s*页|[1-9]\d+\s*页)");
-    static const QRegularExpression exclude(R"(如何|怎么|不要|不用|不需要|第\s*[\d一二三四五六七八九十]+\s*页|(?:加|插入|补|写|做|生成|制作)\s*(?:一|1|这|该)?\s*页|(?:^|[^\d])(?:一|1)\s*页(?:的|版)?\s*(?:PPT|幻灯片|演示)|本页|当前页|这一页|改写|重写标题|写个标题)", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression exclude(R"(如何|怎么|(?:不要|不用|不需要|别)(?:帮我|给我)?(?:生成|做|制作|起草|创建|新建|写).{0,8}(?:pptx?|演示文稿|幻灯片|演示稿|演示|一套)|第\s*[\d一二三四五六七八九十]+\s*页|(?:加|插入|补|写|做|生成|制作)\s*(?:一|1|这|该)?\s*页|(?:^|[^\d])(?:一|1)\s*页(?:的|版)?\s*(?:PPT|幻灯片|演示)|本页|当前页|这一页|改写|重写标题|写个标题)", QRegularExpression::CaseInsensitiveOption);
     return (deck.match(request).hasMatch() || (inPresentation && topic.match(request).hasMatch()))
         && draft.match(request).hasMatch() && !exclude.match(request).hasMatch() && !isQuestion(request);
 }
@@ -1446,8 +1526,9 @@ QJsonObject groundedSlide(QJsonObject page, QString source)
     auto matches = quantity.globalMatch(source);
     while (matches.hasNext()) numbers.insert(matches.next().captured());
     // 空白许愿只接受原话、通用栏目与规范留空项，不让模型自由填写署名或虚构业绩。
+    static const QRegularExpression report(R"(汇报|复盘|总结|述职|经营|业绩|财务|营收|利润|销售|预算|季度|年度|Q[1-4]|工作报告|项目进展|商业计划|路演|个人履历)", QRegularExpression::CaseInsensitiveOption);
     const bool framework = numbers.isEmpty() && !source.contains("已有演示材料") && !source.contains("现在在第")
-        && (source.trimmed().isEmpty() || (!source.contains("标题“") && slideDeckRequest(source, true)));
+        && (source.trimmed().isEmpty() || (!source.contains("标题“") && slideDeckRequest(source, true) && report.match(source).hasMatch()));
     static const QRegularExpression headings(
         R"(^(?:【待填：)?(?:工作|年度|季度|经营|项目|产品|发布|汇报|总结|复盘|目录|议程|核心|主要|关键|阶段|概览|概述|介绍|市场|分析|现状|背景|目标|计划|方案|问题|原因|成果|成效|差距|进展|数据|指标|数量|对比|洞察|结论|行动|建议|风险|挑战|亮点|机会|展望|下一步|后续|安排|时间轴|里程碑|路线图|近期|节点|验收|支持|需要|事项|资源|责任人|负责人|时间|日期|主题|姓名|公司名称|联系方式|内容|资料|准备|启动|执行|实施|落地|评估|优化|回顾|重点|致谢|感谢|谢谢|聆听|与|和|的|及|、| / |：)+(?:】)?$)");
     const auto supported = [&](const QString& text) {
@@ -1562,7 +1643,18 @@ QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& styl
         QString layout = page.value("layout").toString();
         const bool first = i == 0, last = i == pages.size() - 1;
         const auto clean = [](const QJsonValue& value, int limit) {
-            QString s = value.toString().simplified().left(limit);
+            QString s = value.toString().simplified();
+            if (s.size() <= limit) return s;
+            static const QRegularExpression punctuation(QStringLiteral("[,，。；、：！？·｜|— ]"));
+            int cut = -1;
+            for (auto it = punctuation.globalMatch(s.left(limit)); it.hasNext();) {
+                const auto match = it.next();
+                if (match.capturedStart() + 1 >= limit * 0.55) cut = match.capturedEnd();
+            }
+            if (cut >= 0) {
+                s = s.left(cut);
+                while (!s.isEmpty() && QStringLiteral(",，、：·｜|— ").contains(s.back())) s.chop(1);
+            } else s = s.left(limit - 1) + QChar(0x2026);
             if (!s.isEmpty() && s.back().isHighSurrogate()) s.chop(1);
             return s;
         };
@@ -1589,7 +1681,7 @@ QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& styl
             if (!card.isEmpty()) cards.append(card);
             if (cards.size() == 3) break;
         }
-        const QString subtitle = clean(page.value("subtitle"), last ? 20 : first ? 26 : 28);
+        const QString subtitle = clean(page.value("subtitle"), last ? 28 : first ? 26 : 28);
         if (!first && !last) {
             if (layout == "table" || layout == "timeline") {
                 QJsonObject candidate{{"title", "内容"}, {"layout", layout}};
@@ -1621,7 +1713,7 @@ QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& styl
         }
         repeated = previous == layout ? repeated + 1 : 1;
         previous = layout;
-        QString title = clean(page.value("title"), first ? 16 : last ? 10 : layout == "section" ? 14 : 18);
+        QString title = clean(page.value("title"), first ? 20 : last ? 16 : layout == "section" ? 16 : 22);
         if (title.isEmpty()) title = first ? "演示文稿" : last ? "谢谢聆听" : QStringLiteral("第 %1 页").arg(i + 1);
         QJsonObject a{{"layout", layout}, {"style", style}, {"title", title}, {"position", "end"}};
         a["pageLabel"] = QString("%1 / %2").arg(i + 1, 2, 10, QChar('0')).arg(pages.size(), 2, 10, QChar('0'));
@@ -1636,7 +1728,19 @@ QList<PlannedEdit> parseSlideDeckPlan(const QString& answer, const QString& styl
             put("subtitle", subtitle.isEmpty() ? points.value(0) : subtitle);
             if (layout == "section") a.insert("eyebrow", QString::number(++section).rightJustified(2, '0'));
         } else if (layout == "timeline") {
-            a["steps"] = page["steps"];
+            QJsonArray steps;
+            static const QRegularExpression stage(QStringLiteral("^(?:第\\s*[\\d一二三四五六七八九十]+\\s*(?:周|天|月|步|阶段|季)|(?:PHASE|STEP|Q|W)\\s*\\d+|阶段\\s*[一二三四五]|[\\d一二三四五]+月)$"), QRegularExpression::CaseInsensitiveOption);
+            for (const auto& value : page.value("steps").toArray()) {
+                QJsonObject step = value.toObject();
+                const QString stepTitle = step.value("title").toString();
+                const QString label = step.value("label").toString();
+                if (stage.match(stepTitle).hasMatch() && !stage.match(label).hasMatch() && label.size() > stepTitle.size()) {
+                    step["title"] = label;
+                    step["label"] = stepTitle;
+                }
+                steps.append(step);
+            }
+            a["steps"] = steps;
         } else if (layout == "table") {
             a["headers"] = page["headers"];
             a["rows"] = page["rows"];
@@ -3351,6 +3455,8 @@ QString wishClause(const QString& text, qsizetype end)
 std::optional<SheetWishPlan> planSheetWish(const QString& text, const QJsonObject& read, const StylePack& pack)
 {
     if (isQuestion(text) || text.contains(phrase("怎么|如何|不要|别改|不用|别给"))) return {};
+    static const QRegularExpression customFormula(QStringLiteral("加一列|新增一列|添一列|补一列|多加一列|增加一列|乘以|除以|相乘|相除|公式计算|用公式|列.{0,8}(?:公式|计算|乘|除)"));
+    if (customFormula.match(text).hasMatch()) return {};
     const bool style = lookRequest(text) || namedSheetStyle(text) || followupStyle(text);
     const bool creating = text.contains(phrase("做|建|制作|生成|创建|给我|来个|设计|模板"))
         && text.contains(phrase("预算.*表|进度.*表|利润表|损益表|销售.*表|明细表|汇总表"));
@@ -3395,15 +3501,20 @@ std::optional<SheetWishPlan> planSheetWish(const QString& text, const QJsonObjec
     QJsonObject styledRead = read;
     int finalRow = t.bottom;
     if (summary) {
+        QList<int> sumColumns = cols.numbers;
+        if (!average) {
+            static const QRegularExpression notAdditive(QStringLiteral("单价|均价|价格|进价|售价|成本价|定价|标价|报价|批发价|零售价|费率|税率|折扣|比例|占比|百分比|增长率|完成率|达成率|毛利率|净利率|编号|序号|学号|工号|电话|手机|邮编|年份|年龄|排名|名次|权重|系数"));
+            sumColumns.erase(std::remove_if(sumColumns.begin(), sumColumns.end(), [&](int c) { return notAdditive.match(cols.name(c)).hasMatch(); }), sumColumns.end());
+        }
         if (t.total) plan.notes << "底部已有合计或汇总行，已跳过重复添加。";
-        else if (cols.numbers.isEmpty()) plan.notes << "未找到可以汇总的数值列。";
+        else if (sumColumns.isEmpty()) plan.notes << "未找到可以汇总的数值列。";
         else if (t.bottom == 1048576 || t.right - t.left >= 50) plan.notes << "汇总行超出可写范围。";
         else {
             QJsonArray row;
             QStringList fields;
             bool labelled = false;
             for (int c = t.left; c <= t.right; ++c) {
-                if (cols.numbers.contains(c)) {
+                if (sumColumns.contains(c)) {
                     const auto range = cols.range(c);
                     row.append(average ? QString("=IF(COUNT(%1),AVERAGE(%1),\"\")").arg(range) : "=SUM(" + range + ")");
                     fields << (cols.name(c).isEmpty() ? columnLetters(c) : cols.name(c));

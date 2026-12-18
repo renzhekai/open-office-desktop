@@ -405,6 +405,11 @@ private slots:
         }
         for (auto text : {"把第 2 页改一下", "加一页总结", "如何制作PPT？", "写个总结需要注意什么？", "重写第 2 页汇报"})
             QVERIFY(!slideDeckRequest(text, true));
+        for (const auto& request : {QStringLiteral("帮我做一份6页的《零基础家庭阳台种植指南》，不要编造数字或百分比"),
+                                    QStringLiteral("做一套PPT，不要太花哨，不要用深色，不用放表格，不需要图表")})
+            QVERIFY(slideDeckRequest(request, true));
+        QVERIFY(!slideDeckRequest(QStringLiteral("不要生成PPT")));
+        QVERIFY(!slideDeckRequest(QStringLiteral("不用做演示文稿")));
         for (auto text : {"换成深色发布会风", "把全套换成咨询风", "换成浅色科技风"}) {
             const auto cmd = directSlideCommand(text);
             QVERIFY(cmd && cmd->name == "slides.theme" && validateCommand(*cmd).ok);
@@ -453,6 +458,17 @@ private slots:
         QVERIFY(!page["title"].toString().contains("99"));
         QVERIFY(!page["footer"].toString().contains("张三"));
         QVERIFY(!page["subtitle"].toString().contains("有限公司"));
+        auto guide = groundedSlide({{"layout", "bullets"}, {"title", "适合阳台的蔬菜"},
+                                    {"points", QJsonArray{"南阳台适合喜光蔬菜，北阳台适合耐阴品种", "按光照选种并观察土壤湿度"}}},
+                                   QStringLiteral("帮我做一份6页的《零基础家庭阳台种植指南》，严禁编造数字或百分比"));
+        QCOMPARE(guide["title"].toString(), QStringLiteral("适合阳台的蔬菜"));
+        QVERIFY(guide["points"].toArray().first().toString().contains(QStringLiteral("耐阴品种")));
+        auto report = groundedSlide({{"layout", "bullets"}, {"title", "季度业绩复盘"},
+                                     {"points", QJsonArray{"营收增长12%", "负责人：张三"}}},
+                                    QStringLiteral("做一份季度业绩复盘PPT"));
+        QVERIFY(report["points"].toArray().first().toString().contains(QStringLiteral("待填")));
+        QVERIFY(!report["points"].toArray().first().toString().contains(QStringLiteral("12%")));
+        QVERIFY(!report["points"].toArray()[1].toString().contains(QStringLiteral("张三")));
         QVERIFY(!blankPresentation({{"count", 1}, {"slides", QJsonArray{QJsonObject{{"blank", false}}}}}));
     }
 
@@ -479,6 +495,28 @@ private slots:
         QCOMPARE(cards[0].toObject().value("value").toString(), QString());
         QCOMPARE(cards[1].toObject().value("value").toString(), QStringLiteral("18"));
         for (const auto& item : plan) QVERIFY(validateCommand(item.command).ok);
+        const QString longJson = QStringLiteral(R"({"slides":[
+          {"layout":"cover","title":"零基础家庭阳台种植指南封面"},
+          {"layout":"timeline","title":"养护安排","steps":[{"title":"第1周","label":"选盆配土播种"},{"title":"第2周","label":"观察生长并适度浇水"},{"label":"第3周","title":"检查幼苗长势"}]},
+          {"layout":"ending","title":"阳台种菜从选对品种开始","subtitle":"按光照选种、按生长阶段养护，坚持浇水、施肥"}]})");
+        const QString guideSource = QStringLiteral("制作《零基础家庭阳台种植指南》PPT，第1周选盆配土播种，第2周观察生长并适度浇水，第3周检查幼苗长势");
+        const auto longPlan = parseSlideDeckPlan(longJson, QStringLiteral("steady-blue"), guideSource);
+        QCOMPARE(longPlan.size(), 3);
+        QCOMPARE(longPlan.first().command.arguments["title"].toString(), QStringLiteral("零基础家庭阳台种植指南封面"));
+        const auto correctedSteps = longPlan[1].command.arguments["steps"].toArray();
+        QCOMPARE(correctedSteps.size(), 3);
+        QCOMPARE(correctedSteps[0].toObject()["label"].toString(), QStringLiteral("第1周"));
+        QCOMPARE(correctedSteps[0].toObject()["title"].toString(), QStringLiteral("选盆配土播种"));
+        QCOMPARE(correctedSteps[2].toObject()["label"].toString(), QStringLiteral("第3周"));
+        QCOMPARE(correctedSteps[2].toObject()["title"].toString(), QStringLiteral("检查幼苗长势"));
+        QVERIFY(longPlan.last().command.arguments["title"].toString().contains(QStringLiteral("开始")));
+        QVERIFY(longPlan.last().command.arguments["subtitle"].toString().endsWith(QStringLiteral("施肥")));
+        const auto clipped = parseSlideDeckPlan(QStringLiteral(R"({"slides":[
+          {"layout":"cover","title":"南阳台适合种植喜光蔬菜， 北阳台可以选择耐阴的品种"},
+          {"layout":"ending","title":"按光照选择种植品种。根据长势适量浇水"}]})"), QStringLiteral("steady-blue"), guideSource);
+        QCOMPARE(clipped.size(), 2);
+        QCOMPARE(clipped.first().command.arguments["title"].toString(), QStringLiteral("南阳台适合种植喜光蔬菜"));
+        QCOMPARE(clipped.last().command.arguments["title"].toString(), QStringLiteral("按光照选择种植品种。"));
         QVERIFY(parseSlideDeckPlan(QStringLiteral("无效"), QStringLiteral("steady-blue"), {}).isEmpty());
         const auto fallback = parseSlideDeckPlan(QStringLiteral(R"({"slides":[{"title":"内容","points":["要点"]}]})"),
                                                  QStringLiteral("steady-blue"), {});
@@ -1011,6 +1049,46 @@ private slots:
                  {{"truncated", true}}}) {
             const auto blocked = planSheetWish(requests.first(), read, pack);
             QVERIFY(blocked && blocked->edits.isEmpty() && !blocked->notes.isEmpty());
+        }
+    }
+
+    void sheetWishTotalsOnlyAdditiveColumns()
+    {
+        const auto& pack = *findStylePack("steady-blue");
+        const QJsonObject read{{"used", "A1:E3"}, {"rows", QJsonArray{
+            QJsonArray{"编号", "单价(元)", "采购数量(kg)", "毛利率", "金额(元)"},
+            QJsonArray{"101", "12", "3", "0.2", "36"},
+            QJsonArray{"102", "15", "2", "0.3", "30"}}}};
+        QVERIFY(!planSheetWish("在F列加一列“小计(元)”，用公式计算单价乘以采购数量，并在第8行最下面加一行合计", read, pack));
+        for (const auto& request : {"一键汇总", "加一行合计"}) {
+            const auto plan = planSheetWish(request, read, pack);
+            QVERIFY(plan);
+            QJsonArray totals;
+            for (const auto& edit : plan->edits) {
+                if (edit.command.name != "cells.set") continue;
+                const auto args = edit.command.arguments;
+                QCOMPARE(args["start"].toString(), "A4");
+                QVERIFY(totals.isEmpty());
+                totals = args["rows"].toArray();
+            }
+            QCOMPARE(totals, QJsonArray{QJsonValue(QJsonArray{"合计", "", "=SUM(C2:C3)", "", "=SUM(E2:E3)"})});
+        }
+    }
+
+    void sheetWishTotalsSkipUnitPrices()
+    {
+        const auto& pack = *findStylePack("steady-blue");
+        for (const auto* price : {"进价(元)", "售价", "成本价", "定价", "标价", "报价", "批发价", "零售价"}) {
+            const QJsonObject read{{"used", "A1:H3"}, {"rows", QJsonArray{
+                QJsonArray{"编号", price, "进货册数", "总价", "总金额", "金额", "小计", "数量"},
+                QJsonArray{"101", "12", "3", "36", "36", "36", "36", "3"},
+                QJsonArray{"102", "15", "2", "30", "30", "30", "30", "2"}}}};
+            const auto plan = planSheetWish("加一行合计", read, pack);
+            QVERIFY2(plan && !plan->edits.isEmpty(), price);
+            const auto& command = plan->edits.first().command;
+            QCOMPARE(command.name, "cells.set");
+            QCOMPARE(command.arguments["rows"].toArray(), QJsonArray{QJsonValue(QJsonArray{
+                "合计", "", "=SUM(C2:C3)", "=SUM(D2:D3)", "=SUM(E2:E3)", "=SUM(F2:F3)", "=SUM(G2:G3)", "=SUM(H2:H3)"})});
         }
     }
 
@@ -1779,6 +1857,78 @@ private slots:
                                                                                  : LocalAiState::NotRunning));
         QVERIFY(!assistant.statusText().isEmpty());
         QVERIFY(!assistant.ask(QStringLiteral("你好"), QString())); // nothing is sent anywhere
+    }
+
+    void sheetContextSummarizesOnlyVisibleCompleteData()
+    {
+        QJsonObject read{{"range", "B3:C6"}, {"hiddenRows", QJsonArray{5}},
+                         {"rows", QJsonArray{QJsonArray{"品名", "单价(元)"}, QJsonArray{"黑巧克力", "92"},
+                                             QJsonArray{"隐藏项", "300"}, QJsonArray{"抹茶粉", "185"}}}};
+        const auto text = sheetContext(read);
+        QVERIFY2(text.contains("单价(元)（C列）：最高 185（第6行 抹茶粉），最低 92（第4行 黑巧克力），合计 277"), qPrintable(text));
+        read["truncated"] = true;
+        const auto partial = sheetContext(read);
+        QVERIFY(partial.contains("抹茶粉"));
+        QVERIFY(!partial.contains("数值列统计") && !partial.contains("最高") && !partial.contains("最低") && !partial.contains("合计"));
+    }
+
+    void normalizeMisplacedFormulaColumn()
+    {
+        QString start = "F2";
+        QJsonArray rows;
+        for (int r = 2; r <= 7; ++r)
+            rows.append(QJsonArray{r == 2 ? "小计(元)" : "", QString("=B%1*C%1").arg(r)});
+        normalizeCellsSet(start, rows);
+        QCOMPARE(start, "F1");
+        QCOMPARE(rows.size(), 7);
+        QCOMPARE(rows.first().toArray(), QJsonArray{"小计(元)"});
+        for (int r = 2; r <= 7; ++r)
+            QCOMPARE(rows.at(r - 1).toArray(), QJsonArray{QString("=B%1*C%1").arg(r)});
+
+        start = "F2";
+        const QJsonArray original{QJsonArray{"甲", "=B2*C2"}, QJsonArray{"乙", "=B3*C3"}};
+        rows = original;
+        normalizeCellsSet(start, rows);
+        QCOMPARE(start, "F2");
+        QCOMPARE(rows, original);
+    }
+
+    void conversationFiltersToolsForEachRequest()
+    {
+        FakeOllama fake;
+        QVERIFY(fake.server.isListening());
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+        fake.chats = {FakeOllama::chat({"收到。"}), FakeOllama::chat({"收到。"}), FakeOllama::chat({"收到。"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        LocalAssistant assistant;
+        assistant.setDocumentKind("spreadsheet");
+        assistant.refresh();
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+
+        const auto commands = [](const QJsonArray& tools) {
+            QSet<QString> names;
+            for (const auto& tool : tools)
+                names.insert(LocalAssistant::commandName(tool.toObject()["function"].toObject()["name"].toString()));
+            return names;
+        };
+        const auto all = commands(assistant.tools());
+        QVERIFY(all.contains("document.create") && all.contains("cells.set"));
+        const auto sent = [&] { return commands(fake.chatRequests().last()["tools"].toArray()); };
+        QVERIFY(assistant.ask("哪种原料的单价最高？", "采购表.xlsx"));
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QCOMPARE(fake.chatRequests().size(), 1);
+        QCOMPARE(sent(), (QSet<QString>{"document.status", "sheet.read"}));
+
+        QVERIFY(assistant.ask("把单价最高的标红", "采购表.xlsx"));
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QCOMPARE(fake.chatRequests().size(), 2);
+        QCOMPARE(sent(), all - QSet<QString>{"document.create"});
+
+        QVERIFY(assistant.ask("新建一份表格", "采购表.xlsx"));
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QCOMPARE(fake.chatRequests().size(), 3);
+        QCOMPARE(sent(), all);
+        QCOMPARE(commands(assistant.tools()), all);
     }
 
     void conversationProposesCommandsAndHearsTheOutcome()
@@ -3247,6 +3397,28 @@ private slots:
         QCOMPARE(EngineClient::cloudRequestBody("model",messages,{})["messages"].toArray().first().toObject()["reasoning_content"].toString(),
                  QStringLiteral(" a\nb "));
         QVERIFY(!EngineClient::requestBody(messages,{})["messages"].toArray().first().toObject().contains("reasoning_content"));
+    }
+
+    void conversationalDraftPreservesRequestedBlanks()
+    {
+        const QString request = QStringLiteral("下周社区图书馆要交一份《2026年暑期少儿阅读营活动方案》，要求650到800字，主办单位和联系电话留空");
+        QCOMPARE(classifyRequest(request, false), RequestKind::Write);
+        for (const auto& review : {"帮我看看这份活动方案", "总结一下这篇报告", "帮我看看这份要交的活动方案"})
+            QVERIFY(classifyRequest(review, false) != RequestKind::Write);
+
+        const QString draft = QStringLiteral("# 活动方案\n正文\n主办单位：【填写单位名称】\n联系电话：【】");
+        QCOMPARE(cleanDraft(draft, request), draft);
+        QCOMPARE(cleanDraft("# 活动方案\n正文\n主办单位：【填写单位名称】", request),
+                 QStringLiteral("# 活动方案\n联系电话：【】\n正文\n主办单位：【填写单位名称】"));
+        QCOMPARE(cleanDraft("# 活动方案\n【年份】【行业】正文\n联系电话：", request),
+                 QStringLiteral("# 活动方案\n主办单位：【】\n联系电话：【】\n正文"));
+    }
+
+    void draftFieldsIgnoreSchoolInSubject()
+    {
+        const QString request = QStringLiteral("周五学校创客社团准备提交一份《校园旧电脑义诊服务通知》，文末写明联系人与联系电话，没给的信息留空。");
+        QCOMPARE(cleanDraft("正文", request), QStringLiteral("联系人：【】\n联系电话：【】\n正文"));
+        QCOMPARE(cleanDraft("正文", "学校创客社团,文末写清联系人"), QStringLiteral("联系人：【】\n正文"));
     }
 
     void draftIntentAndFields()

@@ -333,6 +333,7 @@ QString sheetContext(const QJsonObject& read);
 // to one row refers to the row just above (or below) where it lands, the start moves by that
 // row. Otherwise the start as given.
 QString alignedFormulaStart(const QString& start, const QJsonArray& rows);
+void normalizeCellsSet(QString& start, QJsonArray& rows);
 QString slidesContext(const QJsonObject& read);
 // "美化表格" on a spreadsheet, by the program (sheet.read of the whole sheet), in this order: a
 // lone title above the table (only its first cell filled, names in the next row) bold 14pt on

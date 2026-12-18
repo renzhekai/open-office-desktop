@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-17，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 109 条。**内置模型目录全面专精化收口、磁盘旧模型清理与新版瘦身安装包交付**：删除磁盘 2 个未微调原版模型（`4.04 GB`）及 10 个 R1–R6 归档（`30.84 GB`，共省 **`34.87 GB`**），仅留 3 档 R7 生产模型；软件代码移除 3 个原版条目仅留 `openoffice-qwen3-{1.7b,4b,8b}` 并补齐旧 ID 自动迁移与离线导入引导；100% 干净重建 `stage8-tuned-only-2` 0 警告、CTest 4/4 全绿、离线真机 E2E 全通；最新瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261217-win64.exe`（`361.2 MB`，`test_ok: true`、`6,543` 载荷全匹配、0 残留）通过全检。
+最后更新于 2026-12-18，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 111 条。**P0 全部 6 项真机工程硬伤修复 + 3 处复测热修落地、15 组真机前后对比与全新加题验收及新版瘦身安装包交付**：修复 PPT 负向约束误杀/科普空白洗清/标点智能截断与时间轴纠偏、Word 口语起草/留空去重与逗号防误抓主语、Excel 复合公式防劫持/跳过单价进价编号求和/数值列摘要/单列错位纠偏及纯问答只读工具隔离；100% 干净重建 `stage8-p0-fixes-2` 0 警告、CTest 4/4（224/224）全绿；原题复测与全新未见加题（义诊通知/书店台账/手冲咖啡 PPT）全部成片渲染验收；最新瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261217-2-win64.exe`（`364.3 MB`，`test_ok: true`、`6,544/6,544` 载荷全匹配、0 残留）通过全检。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -16,6 +16,10 @@
 - **项目根目录还有一份 `交接文档.md`（用户全局规则，2026-11-09 起）：** 按固定八项（用户要求、项目要求、当前进度、已完成、正在进行、未完成/待办、接手要点和坑、更新日志）写的简明版。每轮结束前和本文一起更新；本文保留详细历史。
 
 ## 0. 当前速览
+
+2026-12-18，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 111 条。**P0 全部 6 项真机工程硬伤修复 + 3 处热修、15 组真机实测验收与新版瘦身安装包交付**：按用户批准落地全部 6 项修复（`assistant_tasks.{h,cpp}`、`local_assistant.cpp`、`main_window.cpp`、`assistant_test.cpp`）及复测抓出的 3 处收口（去撞名 `F1/小计` 提示词示例、补齐 `进价/售价` 等 8 项单价过滤、逗号细分子句防误抓「学校」）；清空 `build/full-source-host` 干净重建 `stage8-p0-fixes-2`（**0 警告、CTest 4/4 共 224/224 全绿**），装配 `build/full-source-run-stage8-p0-fixes-r2`（`host_sha256: e824c243...d912`）完成原题复测＋全新未见加题（创客社团义诊通知、书店进货台账、手冲咖啡 5 页 PPT）全部 PDF/PNG 渲染验收；默认打包源切换至 `build/full-source-run-stage8-p0-fixes-r2`，产出并全检瘦身安装包 `dist/OpenOffice-Setup-0.1.0-dev-20261217-2-win64.exe`（`364,276,921` 字节，SHA-256 `2c3356e4...f04c`，`test_ok: true`、`install_match: true`、`6,544/6,544` 载荷全匹配、卸载 0 残留）。
+
+2026-12-17，Antigravity 监理，第 110 条。**全新未见题真机端到端三件套实测验收完成（零产品代码修改）**：在最新实装版 `build/full-source-run-stage8-tuned-only-r2/OpenOffice.exe` 上脱离 80 题固定盲测集，执行三轮完全隔离的全新未见真机实测（`build/assistant-live/stage8-real-world-qa/` 含 `results.json`、`r2/results_r2.json`、`r2b/results_r2b.json` 与全部导出 PDF/PNG）。验证通过：Word 4B 校对 4/4、Word 1.7B 问答 100%、Word 4B 直接起草落盘（769 非空白字、宋体小四、首行缩进、1.5 倍行距、`【】` 留空）、Excel 12 步一键美化、PPT 8B 实材 6 页出片（0 虚构百分比）。同步抓出 **6 处程序硬伤**（`slideDeckRequest` 误拦「不要编造数字」、`groundedSlide` 空白通用 PPT 全洗成 `【待填：资料】`、`parseSlideDeckPlan` `.left()` 生硬断字、`classifyRequest` 漏口语方案起草、`cleanDraft` 顶部双写 `联系电话`、`sheetWishPlan` 遇「合计」劫持新增小计公式并 `SUM` 单价）与 **3 档模型短板**（`1.7B-R7` Excel 纯问答误调 `cells_set`、`4B-R7` Excel 公式 `cells_set` 错位 `F2:G7` 且筛选漏 24kg、`8B-R7` Excel 最高价误答 92 元且 PPT 时间轴 `label`/`title` 填反）。未改任何产品代码，待用户 review 修复方案。
 
 2026-12-17，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 109 条。**内置模型目录全面专精化收口、磁盘释放 `34.87 GB` 与新版瘦身安装包交付**：按用户指令删除磁盘 2 个未微调原版模型（`4.04 GB`）及 `archive/` 下 10 个 R1–R6 中间归档（`30.84 GB`），仅保留 `dependencies/local-models/finetuned/` 下 3 档 R7 生产模型；Codex 改动 8 文件将内置目录收口为仅保留 3 档 `Open Office 专精 1.7B / 4B / 8B`，新增 `canonicalBuiltinModelId()` 无感兼容旧 `qwen3-*` 配置，修正离线导入卡片文案并保留 `ModelDownloader`；清空旧增量对象后 100% 干净重建 `stage8-tuned-only-2`（0 警告、CTest 4/4 全绿），装配 `build/full-source-run-stage8-tuned-only-r2` 并通过空 `download/` 离线真机 E2E（旧 `qwen3-4b` 自动迁移、右侧停靠 `专精 4B ▾` 实时总结、8B/1.7B 切换全通）；最新默认瘦身安装包 `dist/OpenOffice-Setup-0.1.0-dev-20261217-win64.exe`（`361,236,022` 字节，SHA-256 `4742d307...a395`，`test_ok: true`，`6,543/6,543` 载荷全匹配、卸载 0 残留）通过全检。
 
@@ -1800,6 +1804,42 @@ python -B scripts/verify_full_source_docx_sample.py
 - **新版瘦身正式安装包与验证证据。**
   - `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-stage8-tuned-only-r2`，产出 `dist/OpenOffice-Setup-0.1.0-dev-20261217-win64.exe`（`361,236,022` 字节 / `344.5 MiB`，SHA-256 `4742d30735b6814e7ba69d3e5f1d45d3eaff11f4ea8379ac1c892bc2470fa395`，73.19s 编成）。
   - 验证证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261217-win64.json`：`test_ok: true`、`install_match: true`、`6,543/6,543` 载荷 SHA-256 全匹配、`engine_licenses_installed: true`、`crt_loaded_from_app: true`、静默启动零 CEF 首页通过、卸载 0 残留、`prior_install_unchanged: true`。
+
+### 第 110 条（2026-12-17，Antigravity 监理）全新未见题真机端到端三件套实测验收（零产品改码）
+
+- **测试背景与设计**：用户指出反复用同一套 80 题盲测集检验不够科学，要求在真机 `OpenOffice.exe` 中用全新未见场景实测。监理在 `build/assistant-live/stage8-real-world-qa/` 对 `build/full-source-run-stage8-tuned-only-r2/OpenOffice.exe`（纯离线、空 `download/`、独立 `profile` + `settings.ini`）设计三轮隔离实测（`run_real_world_qa.py` / `run_real_world_qa_r2.py` / `run_real_world_qa_r2b.py`），逐一落盘 `.docx`/`.xlsx`/`.pptx`、导出 PDF 并渲染 PNG 肉眼复核。
+- **通过项（真机实证）**：
+  - Word 全新错别字校对（`4B-R7`，`6.01s`，`102.4 tok/s`）：4 处全新错误（英文逗号 `报到,`、`铭额→名额`、`铁序→秩序`、`人缘→人员`）全部精准检出并修正，0 误报，存盘正文 100% 洁净。
+  - Word 全新正文问答（`1.7B-R7`，`5.14s`，`112.5 tok/s`）：准确回答「提前 10 分钟」「活动名额作废」，0 误调工具。
+  - Word 直接起草与格式保真（`4B-R7`，`14.79s`，`117.2 tok/s`）：`word_camp_4b_rendered.docx` 实测 `769` 非空白字符（`657` 汉字，满足 650–800 字要求），OOXML 与渲染图确认 `宋体`、`小四(w:sz=24)`、`首行缩进`、`1.5 倍行距(w:line=360)` 与 `【...】` 留空全部生效。
+  - Excel 一键美化（12 步、`1.29s`）与真实乘法公式（`4B-R7`）：真实写入 6 个 `=B2*C2`…`=B7*C7` 公式并正确计算，`excel_bakery_4b_p1.png` 视觉工整（深蓝表头、斑马纹、千分位右对齐、1 页宽横向输出）。
+  - PPT 实材 6 页出片（`8B-R7`）：输入 5 条阳台种植事实素材后生成 6 页完整演示（封面/目录/3 卡要点/4 步时间轴/要点/收尾），`0` 虚构百分比（`ppt_balcony_8b_facts_grid.png`）。
+- **暴露的程序侧缺陷（精准定位到 `app/assistant/assistant_tasks.cpp`）**：
+  1. `assistant_tasks.cpp:1433`（`slideDeckRequest`）：`exclude` 正则含无锚定 `不要|不用|不需要`，用户写「不要编造数字或百分比」即被踢出 6 页演示规划，退化为单页 `slide_add`。
+  2. `assistant_tasks.cpp:1449-1456`（`groundedSlide`）：对空白演示且无数字的请求一律按 `framework=true` 过滤，将通用知识/教程类 PPT 正文全部洗成 25+ 个 `【待填：资料】`。
+  3. `assistant_tasks.cpp:1565/1592/1624`（`parseSlideDeckPlan`）：硬用 `.left(limit)`（封面 16 / 正文 18 / 尾页标题 10 / 尾页副标题 20）直接截断，造成第 3 页「耐阴品」、第 6 页「选对品种开」「坚持浇水、施」等断字。
+  4. `assistant_tasks.cpp:505-516`（`classifyRequest`）：漏识别「下周社区图书馆要交一份《…活动方案》，要求 650 到 800 字…」等非「写/起草」开头的方案写作请求。
+  5. `assistant_tasks.cpp:254-286`（`cleanDraft`）：`personal` 清理正则缺 `联系电话`，`line.remove(blank)` 剥掉 `【】` 后又在标题下追加，导致文档顶部固定多出两条重复的 `联系电话：【】` / `联系电话：`；同时 `countDraftBodyChars` 漏计标题/列表导致实际 769 字误报 552 字。
+  6. `assistant_tasks.cpp:3359`（`sheetWishPlan`）：句子含「下面…合计」即 0.5s 本地硬截胡（`tps=0`、不调模型），丢弃同句中的「在 F 列加一列小计公式」需求并把「单价(元)」错误纳入 `SUM`。
+- **暴露的模型侧真实短板**：
+  1. `1.7B-R7`：在全新 Excel 纯数值问答上误调 `cells_set` 企图重写 `A1:C1` 表头。
+  2. `4B-R7`：Excel 新增 F 列小计时把 `cells_set` 拼成 `start="F2"` 的 6×2 二维数组，导致表头「小计(元)」掉进 `F2`、公式偏移到 `G2:G7`、`F1:G1` 表头留空；Excel 数值筛选漏掉 `动物淡奶油(24kg)`；Word 口语路由失败退回普通对话时对已开空白文档误调 `document_create`。
+  3. `8B-R7`：Excel 纯数值问答最高单价误答 `法芙娜黑巧克力 92 元`（漏掉 `宇治抹茶粉 185 元`）；PPT 时间轴把 `label` 和 `title` 填反且 `detail` 为空，第 5 页避坑对比未选用 `compare` 版式导致留白偏多。
+- **本轮边界**：零产品代码修改，未重打安装包，已向用户提交详细证据与分优先级修复方案等待确认。
+
+### 第 111 条（2026-12-18，Antigravity 监理 + Codex GPT-6.3-Astra high）P0 全部 6 项真机工程硬伤修复、3 处复测热修、15 组真机验收与新版瘦身安装包交付
+
+- **代码与单测变更（Codex 实施、监理复审）**：
+  - `app/assistant/assistant_tasks.{h,cpp}`：修复 `slideDeckRequest()` 负向约束误杀、`groundedSlide()` 通用科普空白 PPT 过度洗清（业务汇报继续严格留空框架，通用指南保留知识要点并严格拦数字/身份）、`parseSlideDeckPlan()` 放宽上限+标点智能截断去尾逗号+`timeline` 阶段互换、`classifyRequest()` 口语方案起草、`cleanDraft()` 保留正文已有留空且跳过 `line.remove(blank)`、`missingDraftFields()` 按逗号细分子句防误抓句首主语、`planSheetWish()` 复合公式交还模型与 `SUM` 跳过单价/进价/售价/比率/编号等列、`sheetContext()` C++ 真实数值列摘要（最高/最低/合计，跳过隐藏行，截断不输出）、新增 `normalizeCellsSet()` 自动折叠单列公式 2 列错位。
+  - `app/assistant/local_assistant.cpp`：`send()` 按本轮最后一条用户消息实现纯问答只读工具隔离与已开文档隐藏 `document.create`（保持 `tools()` 全集契约不变）；spreadsheet `systemPrompt` 改用抽象 `D1 / 乘积` 单列示例并强调对照实际表头列号、禁止照抄示例列号。
+  - `app/ui/main_window.cpp`：`cells.set` 接入 `normalizeCellsSet()`；`tests/native/assistant_test.cpp` 补齐全部 P0-1~P0-6 与 3 处热修单测。
+- **干净重建与 15 组真机前后对比＋全新加题渲染验收**：
+  - 清空 `build/full-source-host` 全量重建 `stage8-p0-fixes-2`：**0 编译警告**，CTest **4/4（224/224 全绿：engine_contract 24 / native_ui 93 / assistant 95 / cli_test 12）**；装配 `build/full-source-run-stage8-p0-fixes-r2`（`host_sha256: e824c243fcb0a326a66c871842c909ac8eccc3a210ae90986f2f3892db0dd912`，562 主题与中文语言包）。
+  - 实测证据位于 `build/assistant-live/stage8-p0-fixes/qa/results_p0_qa.json` 与 `qa-r2/results_r2_hotfix.json`：原题复测 7 项与 3 处热修（Word 口语方案 0 重复顶部联系电话且带 4 行课程表、Excel 1.7B/4B/8B 问答 0 误调工具且极值全对、烘焙表 F 列小计 `=B2*C2..=B7*C7` 与第 8 行 `142 / 6,800.00` 且跳过单价渲染 `r2_excel_bakery_complete_p1.png`、PPT 阳台种植空白指南带「不要编造数字」产出 5 页 0 占位符 0 断字 `retest-ppt-balcony-8b_grid.png`）以及全新加题（义诊通知 584 字仿宋小四 0 误插「学校」、书店台账 1.7B 极值全对且 4B 合计跳过编号+进价、手冲咖啡 5 页 PPT 0 虚构统计）均肉眼过检。
+  - 如实保留两项模型侧边界（4B 单句同时加垂直公式列+底部合计行偶发 2×7 错位，拆两步 100% 正常；1.7B–8B 多问行级阈值筛选偶漏 1 项），留作后续 R8 微调样本。
+- **新版瘦身安装包与全检**：
+  - `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-stage8-p0-fixes-r2`，产出 `dist/OpenOffice-Setup-0.1.0-dev-20261217-2-win64.exe`（`364,276,921` 字节 / `347.4 MiB`，SHA-256 `2c3356e4295321efbe1e6134cf82b4f13b139f60ecb09dee1972ae485e51f04c`，编译 72.25s）。
+  - 证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261217-2-win64.json`：`test_ok: true`、`install_match: true`、`6,544/6,544` 载荷 SHA-256 全匹配、`engine_licenses_installed: true`、`crt_loaded_from_app: true`、静默启动零 CEF 首页通过、卸载 0 残留、`prior_install_unchanged: true`。
 
 
 ## 附录 A：requirements.md 完整原文
