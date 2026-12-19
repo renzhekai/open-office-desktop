@@ -177,6 +177,10 @@ QList<QList<QStringList>> markdownTables(const QString& markdown)
     const QStringList lines = source.split(QLatin1Char('\n'));
     QList<QList<QStringList>> tables;
     for (int i = 0; i < lines.size(); ++i) {
+        if (lines[i].trimmed().startsWith("```")) {
+            while (++i < lines.size() && !lines[i].trimmed().startsWith("```")) {}
+            continue;
+        }
         int end = i;
         QList<QStringList> rows;
         if (tableLine(lines[i]) && readTable(lines, i, &end, &rows)) {
@@ -266,6 +270,15 @@ QString draftMarkdown(const QString& markdown)
     if (first < 0) return source;
     const QString top = lines[first].trimmed();
     static const QRegularExpression ends(QStringLiteral("[。，；：:,;！？!?、]$"));
+    // 起草会重排章节层级，不能把围栏内的注释当成标题。
+    QSet<int> fenced;
+    bool inCode = false;
+    for (int i = first; i < lines.size(); ++i) {
+        const bool fence = lines[i].trimmed().startsWith("```");
+        if (inCode || fence) fenced.insert(i);
+        if (fence) inCode = !inCode;
+    }
+    if (fenced.contains(first)) return source;
     bool titled = false;
     if (const QRegularExpressionMatch match = heading.match(top); match.hasMatch()) {
         lines[first] = QStringLiteral("# ") + match.captured(2);
@@ -284,9 +297,11 @@ QString draftMarkdown(const QString& markdown)
     if (!titled) return source;
     // The sections below it: the highest of them becomes "##", the rest keep their depth under it.
     int least = 7;
-    for (int i = first + 1; i < lines.size(); ++i)
+    for (int i = first + 1; i < lines.size(); ++i) {
+        if (fenced.contains(i)) continue;
         if (const QRegularExpressionMatch match = heading.match(lines[i].trimmed()); match.hasMatch())
             least = std::min(least, int(match.captured(1).size()));
+    }
     // No Markdown sections, but Chinese ones written as plain lines (the 1.7B does: "一、活动背景"
     // alone on its line): two or more of them are the sections, "（一）…" under them.
     if (least == 7) {
@@ -295,6 +310,7 @@ QString draftMarkdown(const QString& markdown)
         QList<int> chapters;
         QList<int> parts;
         for (int i = first + 1; i < lines.size(); ++i) {
+            if (fenced.contains(i)) continue;
             const QString text = lines[i].trimmed();
             if (ends.match(text).hasMatch()) continue;
             if (chapter.match(text).hasMatch()) chapters << i;
@@ -307,11 +323,13 @@ QString draftMarkdown(const QString& markdown)
         return lines.join(QLatin1Char('\n'));
     }
     if (least <= 6 && least != 2) {
-        for (int i = first + 1; i < lines.size(); ++i)
+        for (int i = first + 1; i < lines.size(); ++i) {
+            if (fenced.contains(i)) continue;
             if (const QRegularExpressionMatch match = heading.match(lines[i].trimmed()); match.hasMatch()) {
                 const int level = std::clamp(int(match.captured(1).size()) - least + 2, 2, 6);
                 lines[i] = QString(level, QLatin1Char('#')) + QLatin1Char(' ') + match.captured(2);
             }
+        }
     }
     return lines.join(QLatin1Char('\n'));
 }
@@ -361,6 +379,35 @@ bool numericCell(const QString& cell)
     static const QRegularExpression number(QStringLiteral(
         "^[-+]?[¥￥$€]?\\s*[\\d,]+(?:\\.\\d+)?\\s*(?:%|％|元|万元|万|亿|个|件|人|次|天|小时|分|kg|g|km|m|kPa|℃|°C)?$"));
     return number.match(plainCellText(cell)).hasMatch();
+}
+
+QString masthead(const WordVisualStyle& word)
+{
+    return QStringLiteral(
+        "<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;border:none;break-inside:avoid\">"
+        "<tr style=\"page-break-after:avoid;break-after:avoid\">"
+        "<td style=\"width:72%;border:none;background-color:%1;color:#FFFFFF;font-family:Consolas;font-size:9pt;font-weight:bold\">%2</td>"
+        "<td style=\"width:28%;border:none;background-color:%3;color:#FFFFFF;font-family:'Microsoft YaHei';font-size:9pt;"
+        "font-weight:bold;text-align:right\">%4</td></tr></table>")
+        .arg(word.palette.primary, word.eyebrow.toHtmlEscaped(), word.palette.accent, word.label.toHtmlEscaped());
+}
+
+QString panel(const QString& content, const QString& fill, const QString& accent)
+{
+    return QStringLiteral(
+        "<table cellpadding=\"9\" style=\"border-collapse:collapse;width:100%;border:none;break-inside:avoid\">"
+        "<tr style=\"page-break-inside:avoid;break-inside:avoid\"><td style=\"width:100%;padding:7pt 10pt;background-color:%1;"
+        "border-top:none;border-right:none;border-bottom:none;border-left:3pt solid %2\">%3</td></tr></table>")
+        .arg(fill, accent, content);
+}
+
+bool principleCards(const QList<QStringList>& rows)
+{
+    if (rows.size() != 2 || rows.first().size() != 3) return false;
+    static const QRegularExpression label(R"(^0([123])\s*[/·]\s*\S)");
+    for (int i = 0; i < 3; ++i)
+        if (label.match(plainCellText(rows.first()[i])).captured(1).toInt() != i + 1) return false;
+    return true;
 }
 
 // How wide a cell's text is: a Chinese or full-width character counts 2, the rest 1.
@@ -447,7 +494,9 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
     static const QRegularExpression quote(QStringLiteral("^>\\s?(.*)$"));
     const bool document = target == MarkdownTarget::Document;
     const StylePack* pack = style ? &style->pack : nullptr;
-    const StylePalette* colors = style ? &style->palette : nullptr;
+    const WordVisualStyle word = document && style ? wordStyleFor(*style) : WordVisualStyle{};
+    const StylePalette* colors = !style ? nullptr : document ? &word.palette : &style->palette;
+    const bool modernCode = document && pack && (pack->id == "linear-stripe" || pack->id == "keynote-swiss" || pack->id == "tech-teal");
 
     // With a style: the parts of the look, as inline styles the editor's paste keeps
     // (measured: colours, fonts, sizes, alignment, line height, indent, rules, cell fills).
@@ -537,14 +586,39 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
             + QStringLiteral("</li>");
     };
 
+    qsizetype panelEnd = -1;
+    int lead = -1;
     for (int i = 0; i < lines.size(); ++i) {
         const QString line = lines[i];
         const QString trimmed = line.trimmed();
         if (trimmed.startsWith(QStringLiteral("```"))) {
             closeList();
-            for (++i; i < lines.size() && !lines[i].trimmed().startsWith(QStringLiteral("```")); ++i)
-                html += QStringLiteral("<p><span style=\"font-family:Consolas\">") + lines[i].toHtmlEscaped()
-                    + QStringLiteral("</span></p>");
+            QString code;
+            for (++i; i < lines.size() && !lines[i].trimmed().startsWith(QStringLiteral("```")); ++i) {
+                const QString escaped = lines[i].toHtmlEscaped();
+                if (modernCode)
+                    code += QStringLiteral("<p style=\"margin:0pt;line-height:1.2;white-space:pre-wrap;font-family:'Cascadia Mono',Consolas;"
+                                           "font-size:9pt;color:#E2E8F0\">") + escaped + "</p>";
+                else
+                    code += QStringLiteral("<p><span style=\"font-family:Consolas\">") + escaped + QStringLiteral("</span></p>");
+            }
+            if (!code.isEmpty()) {
+                html += modernCode ? panel(code, "#0F1420", "#4F46E5") : code;
+                if (modernCode) panelEnd = html.size();
+            }
+            continue;
+        }
+        if (document && pack && pack->id != "official-classic" && pack->id != "academic-three-line" && trimmed.startsWith("> ")) {
+            closeList();
+            QString content;
+            do {
+                const QString part = lines[i].trimmed().mid(2).trimmed();
+                content += styled("p", itemCss) + inlineStyled(part) + "</p>";
+                ++i;
+            } while (i < lines.size() && lines[i].trimmed().startsWith("> "));
+            --i;
+            html += panel(content, colors->tint, colors->accent);
+            panelEnd = html.size();
             continue;
         }
         if (trimmed.isEmpty()) {
@@ -559,8 +633,21 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                 // A "# " first line is the title; then sections (# and ##) and sub-sections.
                 const bool title = i == firstLine && level == 1;
                 const int tag = title ? 1 : level <= 2 ? 2 : 3;
-                html += QStringLiteral("<h%1 style=\"%2\">%3</h%1>")
-                            .arg(tag).arg(title ? titleCss : level <= 2 ? headingCss : subheadingCss, text);
+                QString css = title ? titleCss : level <= 2 ? headingCss : subheadingCss;
+                if (title && word.magazine()) {
+                    html += masthead(word);
+                    css += ";margin-top:12pt;page-break-after:avoid;break-after:avoid";
+                    int next = i + 1;
+                    while (next < lines.size() && lines[next].trimmed().isEmpty()) ++next;
+                    const QString intro = lines.value(next).trimmed();
+                    if (!intro.isEmpty() && intro.size() <= 72 && !closing.contains(next) && !intro.contains("【】")
+                        && !intro.startsWith('#') && !intro.startsWith('>') && !intro.startsWith("```")
+                        && !tableLine(intro) && !rule.match(intro).hasMatch() && !bullet.match(intro).hasMatch()
+                        && !numbered.match(intro).hasMatch())
+                        lead = next;
+                    else css += ";border-bottom:0.75pt solid " + colors->rule + ";padding-bottom:6pt";
+                }
+                html += QStringLiteral("<h%1 style=\"%2\">%3</h%1>").arg(tag).arg(css, text);
             } else if (document) {
                 const QString keep = (level == 2 || level == 3) ? QStringLiteral(" style=\"page-break-after:avoid;break-after:avoid\"") : QString();
                 html += QStringLiteral("<h%1%2>%3</h%1>").arg(level).arg(keep, text);
@@ -578,21 +665,27 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
         int tableEnd = i;
         QList<QStringList> rows;
         if (tableLine(line) && readTable(lines, i, &tableEnd, &rows)) {
+            if (html.size() == panelEnd)
+                html += QStringLiteral("<p style=\"font-size:4pt;line-height:4pt;margin:0\">&nbsp;</p>");
             // Made regular first (a stray "|" line, the header after the separator, uneven rows),
             // then written as a page-wide table with a shaded header: without a width the
             // editor squeezes every column to its narrowest (measured in the real editor).
             closeList();
             const int columns = int(rows.first().size());
+            const bool cards = word.magazine() && principleCards(rows);
             QList<bool> numeric(columns, rows.size() > 1);
+            QList<bool> checks(columns, document && pack);
             for (int c = 0; c < columns; ++c) {
                 bool any = false;
-                for (int r = 1; r < rows.size() && numeric[c]; ++r) {
-                    const QString cell = rows[r].value(c).trimmed();
+                for (int r = 1; r < rows.size() && (numeric[c] || checks[c]); ++r) {
+                    const QString cell = plainCellText(rows[r].value(c));
                     if (cell.isEmpty()) continue;
                     any = true;
-                    numeric[c] = numericCell(cell);
+                    numeric[c] = numeric[c] && numericCell(cell);
+                    checks[c] = checks[c] && (cell == "☐" || cell == "☑" || cell == "[ ]");
                 }
                 numeric[c] = numeric[c] && any;
+                checks[c] = checks[c] && any;
             }
             // Round 2 of the aesthetic review (2026-12-05): the header in the heading font, each
             // column's header aligned like its cells; light-header tables with horizontal rules
@@ -602,14 +695,15 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
             const bool lineTable = pack && pack->tableHeader == QStringLiteral("line");
             const bool tintTable = pack && pack->tableHeader == QStringLiteral("tint");
             const bool solidTable = pack && pack->tableHeader == QStringLiteral("solid");
+            const bool horizontal = document && (word.magazine() || lineTable || tintTable);
             const QString fill = solidTable ? colors->primary : tintTable ? colors->tintStrong : QString();
             const QString headText = !pack ? QString() : solidTable ? QStringLiteral("#FFFFFF") : colors->ink;
             const QString cellSize = pack ? points(std::min(pack->bodySize, 11.0)) : QString();
             const QString cellFont = pack ? QStringLiteral("font-family:'%1';font-size:%2;").arg(pack->bodyFont, cellSize) : QString();
             const QString headFont = pack ? QStringLiteral("font-family:'%1';font-size:%2;").arg(pack->headingFont, cellSize) : QString();
-            const QList<int> widths = columnPercents(rows, columns);
+            const QList<int> widths = cards ? QList<int>{33, 34, 33} : columnPercents(rows, columns);
             if (document && pack) {
-                html += solidTable
+                html += solidTable && !horizontal
                     ? QStringLiteral("<table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;border:1px solid %1;"
                                      "margin-top:6pt;margin-bottom:10pt\">").arg(colors->border)
                     : QStringLiteral("<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;border:none;margin-top:6pt;margin-bottom:10pt\">");
@@ -620,22 +714,37 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
             }
             int banding = 0; // body rows so far, totals not counted
             for (int r = 0; r < rows.size(); ++r) {
-                html += QStringLiteral("<tr>");
+                if (horizontal && r == 0)
+                    html += QStringLiteral("<thead><tr style=\"page-break-after:avoid;break-after:avoid;break-inside:avoid\">");
+                else if (horizontal)
+                    html += QStringLiteral("<tr style=\"page-break-inside:avoid;break-inside:avoid\">");
+                else html += QStringLiteral("<tr>");
                 const bool last = r == rows.size() - 1;
                 const bool total = r > 0 && totalRow(rows[r]);
                 if (r > 0 && !total) ++banding;
                 for (int c = 0; c < columns; ++c) {
                     const QString cell = inlineStyled(rows[r].value(c));
-                    const QString align = numeric[c] ? QStringLiteral("right") : QStringLiteral("left");
+                    const QString align = checks[c] ? QStringLiteral("center") : numeric[c] ? QStringLiteral("right") : QStringLiteral("left");
+                    if (cards) {
+                        const QString tag = r ? "td" : "th";
+                        const QString ink = r ? colors->text : c == 1 ? colors->ink : colors->accent;
+                        QString css = (r ? cellFont : headFont) + QStringLiteral(
+                            "width:%1%;color:%2;background-color:%3;padding:6pt 8pt;text-align:left;vertical-align:top;"
+                            "border-left:none;border-right:none;").arg(widths[c]).arg(ink, colors->tint);
+                        css += r ? "border-top:none;border-bottom:0.75pt solid " + colors->primary
+                                 : "font-weight:bold;border-top:1.5pt solid " + colors->rule + ";border-bottom:none";
+                        html += styled(tag, css) + cell + "</" + tag + ">";
+                        continue;
+                    }
                     if (r == 0) {
                         QString css;
                         if (document && pack) {
                             css = QStringLiteral("font-weight:bold;width:%1%;color:%2;").arg(widths[c]).arg(headText) + headFont;
                             if (lineTable)
                                 css += QStringLiteral("border-top:1.5pt solid %1;border-bottom:0.75pt solid %1;border-left:none;border-right:none").arg(colors->text);
-                            else if (tintTable) // sides in the fill's colour, or a hairline seam shows between cells
+                            else if (horizontal)
                                 css += QStringLiteral("background-color:%1;border-top:1.25pt solid %2;border-bottom:1pt solid %2;"
-                                                      "border-left:0.5pt solid %1;border-right:0.5pt solid %1")
+                                                      "border-left:none;border-right:none")
                                            .arg(fill, colors->primary);
                             else // lines in the fill's own colour: one dark band, no light lines across it
                                 css += QStringLiteral("background-color:%1;border:1px solid %1").arg(fill);
@@ -655,19 +764,16 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                         const QString background = total ? (lineTable ? QString() : pack->banded ? colors->tintStrong : colors->tint)
                                                  : band  ? colors->tint
                                                          : QString();
-                        // A filled cell without side lines shows a hairline seam next to the next
-                        // one (seen in the PDF, 2026-12-05): its sides in its own colour.
-                        const QString sides = background.isEmpty() ? QStringLiteral("border-left:none;border-right:none")
-                                                                   : QStringLiteral("border-left:0.5pt solid %1;border-right:0.5pt solid %1").arg(background);
+                        if (horizontal) css += "border-left:none;border-right:none;";
                         if (lineTable) {
-                            css += QStringLiteral("border:none") + (background.isEmpty() ? QString() : QLatin1Char(';') + sides)
+                            css += QStringLiteral("border:none")
                                 + (total ? QStringLiteral(";border-top:0.75pt solid %1;border-bottom:1.5pt solid %1").arg(colors->text)
                                    : last ? QStringLiteral(";border-bottom:1.5pt solid %1").arg(colors->text)
                                           : QString());
-                        } else if (tintTable) {
-                            css += sides + QStringLiteral(";border-top:%1;border-bottom:%2")
-                                       .arg(total ? QStringLiteral("1.25pt solid %1").arg(colors->primary) : QStringLiteral("none"),
-                                            last ? QStringLiteral("1.25pt solid %1").arg(colors->primary)
+                        } else if (horizontal) {
+                            css += QStringLiteral("border-top:%1;border-bottom:%2")
+                                       .arg(total ? QStringLiteral("0.75pt solid %1").arg(colors->primary) : QStringLiteral("none"),
+                                            last || total ? QStringLiteral("1.5pt solid %1").arg(colors->primary)
                                                  : QStringLiteral("0.5pt solid %1").arg(colors->border));
                         } else {
                             css += QStringLiteral("border:1px solid %1").arg(colors->border);
@@ -682,7 +788,9 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                     html += styled(QStringLiteral("td"), css) + cell + QStringLiteral("</td>");
                 }
                 html += QStringLiteral("</tr>");
+                if (horizontal && r == 0) html += "</thead><tbody>";
             }
+            if (horizontal) html += "</tbody>";
             html += QStringLiteral("</table>");
             i = tableEnd - 1;
             continue;
@@ -698,6 +806,9 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
         closeList();
         const QString text = quote.match(trimmed).hasMatch() ? quote.match(trimmed).captured(1) : trimmed;
         QString css = !(document && pack) ? QString() : closing.contains(i) ? closingCss : paragraphCss;
+        if (i == lead)
+            css += ";color:" + (word.pageBackground.isEmpty() ? QString("#637188") : colors->accent)
+                + ";border-bottom:0.75pt solid " + colors->rule + ";padding-bottom:6pt;margin-bottom:12pt";
         if (!bodyFormat.isEmpty()) {
             const auto add = [&](const QString& key, const QString& property, const QString& unit) {
                 if (bodyFormat.contains(key)) css += QLatin1Char(';') + property + QLatin1Char(':') + QString::number(bodyFormat.value(key).toDouble()) + unit;
@@ -712,6 +823,8 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
         html += styled(QStringLiteral("p"), css) + inlineStyled(text) + QStringLiteral("</p>");
     }
     closeList();
+    if (document && pack && !html.isEmpty())
+        html.insert(html.indexOf('>'), QStringLiteral(" data-oo-style=\"%1\"").arg(pack->id.toHtmlEscaped()));
     return html;
 }
 

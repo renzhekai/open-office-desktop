@@ -65,6 +65,7 @@ struct SlideVisualStyle {
     QString themeMode = "light", coverStyle = "fluent", cardElevated, accent2, accent3, chartGrid;
     bool dark = false;
     int coverSize = 40, titleSize = 26, bodySize = 18, numberSize = 40, captionSize = 14;
+    QString bodyInk, pillBg, pillText, highlight;
     QJsonObject toJson() const;
 };
 SlideVisualStyle slideStyleFor(const StylePack& pack);
@@ -99,5 +100,14 @@ struct DocumentStyle {
     StylePalette palette;
 };
 DocumentStyle documentStyle(const StylePack& pack);
+
+// Word 的纸面配色独立于演示背景和工作表配色。
+struct WordVisualStyle {
+    StylePalette palette;
+    QString eyebrow, label, pageBackground;
+    QStringList chartColors;
+    bool magazine() const { return !eyebrow.isEmpty(); }
+};
+WordVisualStyle wordStyleFor(const DocumentStyle& style);
 
 } // namespace openoffice

@@ -19,7 +19,36 @@ namespace openoffice {
 namespace {
 
 constexpr int kMaxToolRounds = 4;
+constexpr int kDashboardToolRounds = 32;
+
+bool dashboardRequest(const QString& request, const QString& kind)
+{
+    static const QRegularExpression dashboard("追踪表|跟踪表|多表|跨表|三表|多工作表|看板|仪表盘");
+    static const QRegularExpression build("做|建|制作|生成|创建|设计|联动|汇总");
+    return kind == "spreadsheet" && !isQuestion(request) && dashboard.match(request).hasMatch() && build.match(request).hasMatch();
+}
 constexpr int kHistoryLimit = 16;
+
+QString latestUserRequest(const QJsonArray& history)
+{
+    for (qsizetype i = history.size(); i > 0; ) {
+        const auto message = history.at(--i).toObject();
+        if (message["role"] == "user") return message["content"].toString();
+    }
+    return {};
+}
+
+bool readOnlyQuestion(QString request, const QString& kind)
+{
+    static const QRegularExpression writeIntent(QStringLiteral("改|修改|写|加|添|插|删|清|替换|美化|排版|排序|筛选|合计|汇总|求和|公式|图表|新建|创建|生成|起草|做一份|画个|设置|调成|调整|冻结|标红|标绿|高亮|撤销|重做|重命名|去重|套用|换|把|将|帮我做|帮我改|请把"));
+    if (kind.isEmpty() || kind == "text") {
+        static const QRegularExpression explain("只(?:需|要)?(?:回答|解释|分析)|不要(?:修改|写入|插入)|^(?:请问|请告诉我)?(?:如何|怎么|怎样)");
+        if (explain.match(request).hasMatch()) return true;
+        // “这张图表说明什么”中的名词不构成写入授权。
+        request.remove("图表");
+    }
+    return isQuestion(request) && !writeIntent.match(request).hasMatch();
+}
 
 QString gigabytes(qint64 bytes)
 {
@@ -54,6 +83,13 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
             "公式里的列字母必须严格对照当前工作表实际表头（如单价在 B 列、数量在 C 列就写 =B2*C2），切勿照抄示例列号。\n"
             "- 设格式（加粗、字体、底色、文字颜色、对齐、数字格式、边框、行高）：cells_format，range 写成 A1:D1；"
             "合并单元格：cells_format 的 merge 用 true；只要横线不要竖线：borders 用 false，再给 borderTop、borderBottom、borderInsideH；\n"
+            "- 追踪表或多表看板按「总览仪表盘 + 明细台账」分表。先用 sheet_add 建好各表，每次操作指定 sheet。先写明细，再写总览跨表公式，最后配原生图表。没有数据留空，不能编造。\n"
+            "- 明细用 cells_filter 只给 range（包含表头，不含合计）启用筛选，sheet_freeze 的 rows 冻结到表头、cols 冻结左列，默认均为 0。"
+            "用 cells_validate 给状态等输入列设置下拉，range 仅含数据行，list 是可选文本数组。不要覆盖公式列。\n"
+            "- 跨表防归零：SUMIF、COUNTIFS、SUMPRODUCT 优先直接引用明细的原始数值或文本列。例如库存列是 J 时用 =COUNTIF(明细!J4:J15,\"<=10\")，年化用本表 =J11*12。"
+            "禁止用 COUNTIF/SUMIF 再统计跨表二级 =IF(...) 生成的文本列，ONLYOFFICE 单遍计算可能因未缓存而归零。按实际列号和范围写公式。\n"
+            "- cells_format 用 gridlines=false、borders=false、borderInsideH=thin，财务合计用 borderBottom=double。金额和大数 KPI 用 cells_fit 留足列宽，避免 ######。"
+            "图表在排好表格后插入，chart_add 可用 style 指定风格包、placement 指定 below 或 right，避免遮挡和重叠。sheet_printFit 用 landscape=true、pagesWide=1。\n"
             "- 排序：cells_sort，by 写表头上的名字（例如 \"销售额\"）或列字母，从大到小时 order 用 desc；\n"
             "- 只看某些行：cells_filter，column 写表头上的名字或列字母，values 是要看的值，或 condition 写成 >1000 这样；取消筛选：cells_clearFilter；\n"
             "  排序、筛选、删除重复时不用给 range，程序会用整张表；\n"
@@ -64,12 +100,14 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
             "- 撤销刚才的修改：edit_undo。\n")
             : QStringLiteral(
             "- 先看附带的幻灯片内容（不够时用 slides_read 读）；\n"
-            "- 加一页用 slide_add，给 title、layout 和 style（用户指定的风格包 ID，默认 fluent-light，可选 mckinsey-exec、dark-keynote）。"
-            "封面 cover、章节 section、结尾 ending 可写 subtitle。bullets 用 points，最多5条，每条22字以内。\n"
+            "- 加一页用 slide_add，给 title、layout 和 style（用户指定的风格包 ID，可选 keynote-swiss、linear-stripe、exec-consulting、oriental-paper，兼容 fluent-light、mckinsey-exec、dark-keynote）。"
+            "封面 cover、章节 section、正文和结尾 ending 均可写 subtitle。bullets 用 points，最多5条，每条44字以内，使用四字导语：一句精炼阐述。"
+            "bento 2×2 胶囊网格用2至4张 cards（title 最多16字、tag 最多8字、detail 最多48字）。"
+            "diagram 机理流程框图用 points 和3至4个 steps，summary 用三条 points 作序号结论收尾。相邻页不重复版式。\n"
             "- 两栏对比用 layout=compare，leftTitle、rightTitle 为栏标题，leftPoints、rightPoints 各最多4条。\n"
             "- agenda 用 points 列目录，timeline 用 steps 阶段数组（label、title、detail），table 用 headers 和二维 rows，"
-            "chart 用 chartType、categories、series（name、values）。没有真实数值改用 bullets，缺项写【待填：核心指标】。\n"
-            "- 核心数据三卡用 layout=metrics，cards 为最多3个对象，每个含 value、label、detail 字符串。"
+            "chart 用 chartType、categories、series（name、values）。没有真实数值改用 bullets，缺项留空。\n"
+            "- 核心数据用 layout=metrics，cards 为最多4个有真实数值的对象，每个含 value、label、detail 字符串。"
             "可用 eyebrow、footer、note 标注。只用用户提供的事实与指标，缺失留空，禁止编造财务或个人数据。\n"
             "- 改某一页的标题或正文：slide_setText，slide 是第几页，part 是 title、subtitle 或 body；\n"
             "- 撤销刚才的修改：edit_undo。\n");
@@ -85,6 +123,8 @@ QString systemPrompt(const QString& context, bool cloud, const QString& kind)
         "下面附有当前文档的内容和用户选中的文字。回答关于文档的问题时以它为准，不要编造文档里没有的内容。\n"
         "只是回答问题时直接回答，不要调用工具。用户要你修改文档时才调用工具，不要假装已经改了：\n"
         "- 往文档里写新内容：text_insert，format 用 markdown，position 用 after；用户说放在文末、最后时 position 用 end；只写正文，不要加解释；\n"
+        "- 报告、方案、白皮书用 # 标题和简短导语，重点用 > **小标题** 和连续引用行，比较用 Markdown 三线表。公文和用户指定格式优先。\n"
+        "- 确需作图且用户给齐真实数值时，调用 document_addChart 插入可编辑图表。给出 type、title、categories 和 series（name、values），文末用 position=end。不得编造或补零，个人信息缺项写【】。\n"
         "- 修改用户选中的文字：selection_replace，text 是改好的文字，expected 填原来选中的文字；\n"
         "- 把文档里某个词或句子改掉：document_replaceText；\n"
         "- 改几个字的格式（加粗、颜色、字号、突出显示）：format_text，find 填要改的那几个字；\n"
@@ -582,7 +622,9 @@ bool LocalAssistant::ask(const QString& text, const QString& documentContext)
 
 void LocalAssistant::trimHistory()
 {
-    while (m_history.size() > kHistoryLimit) {
+    // 保留当前多表任务的用户指令和成对的工具调用及回执，下一轮恢复常规窗口。
+    const int limit = dashboardRequest(lastRequest(), m_documentKind) ? 1 + 2 * kDashboardToolRounds : kHistoryLimit;
+    while (m_history.size() > limit) {
         m_history.removeFirst();
         // Never start the window with an orphaned tool result.
         while (!m_history.isEmpty() && m_history.first().toObject().value(QStringLiteral("role")).toString() != QStringLiteral("user"))
@@ -599,16 +641,8 @@ void LocalAssistant::send()
     const LocalModel model = currentModel();
     ChatOptions options;
     options.tools = model.tools ? tools() : QJsonArray();
-    QString lastUser;
-    for (qsizetype i = m_history.size() - 1; i >= 0; --i) {
-        const auto message = m_history.at(i).toObject();
-        if (message.value(QStringLiteral("role")).toString() == QStringLiteral("user")) {
-            lastUser = message.value(QStringLiteral("content")).toString();
-            break;
-        }
-    }
-    static const QRegularExpression writeIntent(QStringLiteral("改|修改|写|加|添|插|删|清|替换|美化|排版|排序|筛选|合计|汇总|求和|公式|图表|新建|创建|生成|起草|做一份|画个|设置|调成|调整|冻结|标红|标绿|高亮|撤销|重做|重命名|去重|套用|换|把|将|帮我做|帮我改|请把"));
-    const bool readonlyQuestion = isQuestion(lastUser) && !writeIntent.match(lastUser).hasMatch();
+    const QString lastUser = latestUserRequest(m_history);
+    const bool readonlyQuestion = readOnlyQuestion(lastUser, m_documentKind);
     const QSet<QString> readonlyTools{QStringLiteral("document.status"), QStringLiteral("document.outline"), QStringLiteral("table.read"), QStringLiteral("selection.getText"), QStringLiteral("sheet.read"), QStringLiteral("slides.read")};
     QJsonArray filtered;
     for (const auto& tool : options.tools) {
@@ -735,7 +769,8 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
     QJsonObject message{{QStringLiteral("role"), QStringLiteral("assistant")}, {QStringLiteral("content"), answer}};
     // One call runs at a time, so the history keeps that one (a service wants an answer to
     // every call it sees); past the round limit none runs, so none is kept.
-    const bool runsTool = !toolCalls.isEmpty() && m_rounds < kMaxToolRounds;
+    const int roundLimit = dashboardRequest(lastRequest(), m_documentKind) ? kDashboardToolRounds : kMaxToolRounds;
+    const bool runsTool = !toolCalls.isEmpty() && m_rounds < roundLimit;
     if (runsTool) {
         message.insert(QStringLiteral("tool_calls"), QJsonArray{toolCalls.first()});
         if (cloud() && m_thinkingTurn) message.insert("reasoning_content", m_reasoning);
@@ -750,6 +785,17 @@ void LocalAssistant::handleFinished(quint64 id, bool ok, const QString& content,
         ++m_rounds;
         emit replyFinished(content, true);
         const AssistantCommand proposal{commandName(m_pendingTool), arguments.toObject(), CommandSource::Assistant};
+        if (m_documentKind == "spreadsheet" && readOnlyQuestion(lastRequest(), m_documentKind)) {
+            const auto* spec = findCommand(proposal.name);
+            if (!spec || spec->changesDocument) {
+                commandFinished(proposal, {false, "read_only", "当前只回答问题，不能修改表格。", {}});
+                return;
+            }
+        }
+        if (proposal.name == "document.addChart" && readOnlyQuestion(latestUserRequest(m_history), m_documentKind)) {
+            commandFinished(proposal, {false, "read_only", "当前只回答问题，不能插入图表。", {}});
+            return;
+        }
         if (!cloud() && proposal.name == "editor.runApi") {
             commandFinished(proposal, {false, "unsupported_command", "请使用本地模型可用的标准命令。", {}});
             return;

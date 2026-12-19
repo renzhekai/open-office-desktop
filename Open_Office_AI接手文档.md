@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-18，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 111 条。**P0 全部 6 项真机工程硬伤修复 + 3 处复测热修落地、15 组真机前后对比与全新加题验收及新版瘦身安装包交付**：修复 PPT 负向约束误杀/科普空白洗清/标点智能截断与时间轴纠偏、Word 口语起草/留空去重与逗号防误抓主语、Excel 复合公式防劫持/跳过单价进价编号求和/数值列摘要/单列错位纠偏及纯问答只读工具隔离；100% 干净重建 `stage8-p0-fixes-2` 0 警告、CTest 4/4（224/224）全绿；原题复测与全新未见加题（义诊通知/书店台账/手冲咖啡 PPT）全部成片渲染验收；最新瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261217-2-win64.exe`（`364.3 MB`，`test_ok: true`、`6,544/6,544` 载荷全匹配、0 残留）通过全检。
+最后更新于 2026-12-18，Antigravity 首席审美总监，第 113 条。**V2.5 Word 杂志专刊级（4 份 × 3 页零空白页，内嵌 9 张 260-DPI 矢量信息图/瀑布图/节奏图谱）与 Excel 三表联动 BI 级（4 套 × 3 Tab / 4 页，跨表公式 + AutoFilter + 下拉菜单 + 6 卡 KPI + 三图大页）全面重构并经真机 OpenOffice.exe 终审过检（全套 53 张画面，零产品代码修改）**：吸收用户提供的《周末城市微旅行指南》与《2027 个人年度阅读与电影追踪表》标杆基因，同时攻克 ONLYOFFICE 无缓存跨表公式求值归零、KPI ######、双图重叠与多余空白页 4 类细节，等待用户终审拍板后制定程序落地改造方案。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -16,6 +16,10 @@
 - **项目根目录还有一份 `交接文档.md`（用户全局规则，2026-11-09 起）：** 按固定八项（用户要求、项目要求、当前进度、已完成、正在进行、未完成/待办、接手要点和坑、更新日志）写的简明版。每轮结束前和本文一起更新；本文保留详细历史。
 
 ## 0. 当前速览
+
+2026-12-18，Antigravity 首席审美总监，第 113 条。**V2.5 Word 杂志专刊级与 Excel 三表联动 BI 级全面重构终审过检（全套 12 份文件 / 53 张真机渲染画面，零产品代码修改）**：按用户反馈（肯定 PPT 并给出《周末城市微旅行指南》与《2027 阅读电影追踪表》参考），新增 scripts/v2_word_graphics.py 绘制 9 张 260-DPI 专属信息图并重构 4 份精准 3 页零空白页 Word；将 4 套 Excel 升级为「总览仪表盘 + 两张带 AutoFilter/下拉菜单/语义色块明细表」3-Tab BI 模型（严格 4 页/套，次页独立三图可视化），并修复 ONLYOFFICE 无缓存跨表 IF 列 COUNTIF 归零、KPI ###### 与双图微重叠，全部 53 张画面肉眼过检，待用户拍板后再动产品代码。
+
+2026-12-18，Antigravity 首席审美总监，第 112 条。**V2 四大旗舰视觉审美新标杆（12 份真机文件 / 37 张渲染画面）与 12 道评测好题全部制作、真机渲染并两轮精修完毕（零产品代码修改，待用户审片）**：在 aesthetic-benchmarks-v2/ 完成 4 套风格（深邃沉浸 Keynote/苹果瑞士极简风、Linear/Stripe 现代产品风、顶级咨询投行风、现代东方暖纸出版物风）× Word/Excel/PPT 共 12 份标杆与 27 份高 DPI 素材；通过 build/full-source-run-stage8-p0-fixes-r2/OpenOffice.exe 真实渲染 6 张高清审片总览图（previews/总览-*.png），两轮肉眼审计消除 Excel 图表遮挡、Word 断头分页、PPT 孤字换行并校准公式数值 100% 一致；同步输出 新标杆审美规范与12道评测好题.md（含 4 风格 Design Tokens、落地红线、12 道全新真机盲测题及 100 分验收表），等待用户肉眼拍板后再动产品代码。
 
 2026-12-18，Antigravity 监理 + Codex (gpt-6.3-astra high)，第 111 条。**P0 全部 6 项真机工程硬伤修复 + 3 处热修、15 组真机实测验收与新版瘦身安装包交付**：按用户批准落地全部 6 项修复（`assistant_tasks.{h,cpp}`、`local_assistant.cpp`、`main_window.cpp`、`assistant_test.cpp`）及复测抓出的 3 处收口（去撞名 `F1/小计` 提示词示例、补齐 `进价/售价` 等 8 项单价过滤、逗号细分子句防误抓「学校」）；清空 `build/full-source-host` 干净重建 `stage8-p0-fixes-2`（**0 警告、CTest 4/4 共 224/224 全绿**），装配 `build/full-source-run-stage8-p0-fixes-r2`（`host_sha256: e824c243...d912`）完成原题复测＋全新未见加题（创客社团义诊通知、书店进货台账、手冲咖啡 5 页 PPT）全部 PDF/PNG 渲染验收；默认打包源切换至 `build/full-source-run-stage8-p0-fixes-r2`，产出并全检瘦身安装包 `dist/OpenOffice-Setup-0.1.0-dev-20261217-2-win64.exe`（`364,276,921` 字节，SHA-256 `2c3356e4...f04c`，`test_ok: true`、`install_match: true`、`6,544/6,544` 载荷全匹配、卸载 0 残留）。
 
@@ -1841,6 +1845,45 @@ python -B scripts/verify_full_source_docx_sample.py
   - `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-stage8-p0-fixes-r2`，产出 `dist/OpenOffice-Setup-0.1.0-dev-20261217-2-win64.exe`（`364,276,921` 字节 / `347.4 MiB`，SHA-256 `2c3356e4295321efbe1e6134cf82b4f13b139f60ecb09dee1972ae485e51f04c`，编译 72.25s）。
   - 证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261217-2-win64.json`：`test_ok: true`、`install_match: true`、`6,544/6,544` 载荷 SHA-256 全匹配、`engine_licenses_installed: true`、`crt_loaded_from_app: true`、静默启动零 CEF 首页通过、卸载 0 残留、`prior_install_unchanged: true`。
 
+
+### 第 112 条（2026-12-18，Antigravity 首席审美总监）V2 四大旗舰视觉审美新标杆（12 份真机文件）与 12 道评测好题交付待审片（零产品代码修改）
+
+- **背景与用户决议**：用户指出旧版程序与 V1 标杆审美老气，上传《深海发光生物的秘密》校准视觉品味，拍板四套高水准视觉方向全做且先由 Antigravity 产出真机高清渲染样图审片确认，再进入产品代码落地阶段。
+- **交付资产（aesthetic-benchmarks-v2/，零产品代码改动）**：
+  - 视觉素材（scripts/v2_assets.py → ssets/）：27 份高清素材（17 枚 4× 超采样图标徽章、3 张微质感封面背景、4 张极简科学线稿标本图、3 张 Storytelling-With-Data 批注图表）。
+  - 4 套 PPT（slides/，共 25 页）：深邃沉浸 Keynote（7 页）、Linear 现代产品（6 页）、顶级咨询投行（6 页）、现代东方暖纸（6 页），全面采用 1%–3% 无边框卡片、三段式无横线页眉、2×2 胶囊 Bento、矢量框图与序号收尾。
+  - 4 份 Word（docs/，严格 2 页/份）：苹果瑞士白皮书、Linear 暗底代码块 RFC、高盛三线财务备忘录、暖棉宣纸（#F9F6EF）东方策展专刊。
+  - 4 份 Excel（sheets/，严格 1 页横版）：隐藏网格线、零竖线三线表、100% 动态公式（SUM/AVERAGE/IF/跨行滚动引用）＋同色系原生可编辑图表。
+  - 真机渲染与两轮精修（previews/）：通过 build/full-source-run-stage8-p0-fixes-r2/OpenOffice.exe 批量导出 PDF 并拼合 6 张审片总览图；第二轮精准修复 Excel 图表宽度防压字、SaaS 评注与公式数值对齐、Word 01 跨页断头与 Word 03 单字标题折行及 PPT 孤字，37 张渲染画面全检无瑕。
+  - 规范与评测集：aesthetic-benchmarks-v2/新标杆审美规范与12道评测好题.md 收录 4 风格 Design Tokens、代码落地红线、12 道全新真机盲测题与 100 分双轨验收表。
+- **当前状态**：未改动任何产品代码或安装包，无残留后台进程，待用户肉眼审片确认后启动产品渲染器/风格包改造方案 review。
+
+### 第 113 条（2026-12-18，Antigravity 首席审美总监）V2.5 Word 杂志专刊级与 Excel 三表联动 BI 级全面重构与真机终审（零产品代码修改）
+
+- **用户反馈**：肯定 V2 四套 PPT（「ppt 做得很好」），提供《周末城市微旅行指南》（杂志级图文 Word）与《2027 个人年度阅读与电影追踪表》（三表联动跨表公式 BI Excel）作为 Word/Excel 拔高标杆。
+- **重构与真机验证（aesthetic-benchmarks-v2/，零产品代码改动）**：
+  - **Word 杂志级跃升（4 份 × 3 页 = 12 页，零空白页）**：新增 scripts/v2_word_graphics.py 绘制 9 张 260-DPI 矢量信息图/瀑布桥接图/双轨里程碑图/680㎡ 展陈步行闭环地图，融合双色杂志刊头、三栏原则卡、带英文副标左杠实操手册与 ☐ 核对清单。
+  - **Excel 三表联动 BI 级跃升（4 套 × 3 Tab / 4 页 = 16 页）**：每套构建 总览仪表盘 + 两张带 AutoFilter、下拉菜单、冻结首行与语义色块胶囊的明细台账，配备 6 卡双色 KPI、2×2 跨表汇总矩阵与次页独立三图可视化。
+  - **精修 4 类真机缺陷**：针对 ONLYOFFICE 单遍打开无缓存 .xlsx 对跨表 IF 公式列 COUNTIF/SUMIF 归零的特性，统一改用基于原始数值列的 SUMPRODUCT/COUNTIF 与 =J11*12；修复投行表 KPI 3 ######；微调左图宽度彻底消除双图微重叠；锁定 print_area 消除 WB 3/WB 4 多余空白页。
+  - 同步更新 aesthetic-benchmarks-v2/新标杆审美规范与12道评测好题.md 与高清审片画廊，全套 12 份文件（25 页 PPT + 12 页 Word + 16 页 Excel = 53 页）真机验收无瑕，待用户拍板。
+
+### 第 114 条（2026-12-19，Antigravity 首席审美总监/监理 + Codex GPT-6.3-Astra high）V2.5 四大旗舰视觉体系与 100% 原生可编辑三件套全面落地、12 题真机复验与瘦身正式安装包发布
+
+- **用户拍板与架构边界**：批准 V2.5 全套新标杆与 A/B/C 三批次代码实施方案，明确现阶段不接外部联网搜索与生图，全部 Word/Excel/PPT 视觉组件 100% 以原生可编辑 Office 对象实现（原生矢量形状、表格、实时动态公式、下拉验证、冻结窗格、原生可编辑图表），用户打开文档即可直接编辑无需返工。
+- **产品代码改造（官方 `codex-cli` / `gpt-6.3-astra high` 分三批 + 1 轮真机热修实施，12 源码与测试文件）**：
+  - **Batch A（4 套旗舰风格包 + 全原生 PPT 引擎）**：`app/assistant/style_packs.json`、`document_style.{h,cpp}`、`assistant_commands.cpp`、`assistant_tasks.cpp`、`local_assistant.cpp`、`app/engine/onlyoffice_engine_adapter_native.cpp` 统一上线 `keynote-swiss`、`linear-stripe`、`exec-consulting`、`oriental-paper` 四套 V2.5 旗舰风格（保留全部既有风格包 ID）；重写 `kStyledSlideScript` 彻底移除硬灰卡框、顶部色条、靶心双圈、页眉横线与土气箭头，新增 `bento`（2×2 胶囊网格）、`diagram`（机理流程图）、`summary`（序号收尾页）及冒号前加粗导语；验证 22 页实机 PPTX 含 `346` 个原生矢量图形、`1` 张原生表格、`3` 张原生可编辑图表、`0` 张栅格 PNG。
+  - **Batch B（Word 杂志专刊级原生排版 + 原生可编辑图表）**：升级 `app/assistant/markdown_html.{h,cpp}` 实现双色刊头、`>` 左侧色条 Callout 提示框、深海蓝 `#0F172A` 代码块、三栏原则条、无竖线三线表、跨页自动复现表头、居中 `☐` 清单列、东方暖棉纸 `#FAF7F0` 底色与 Callout-表格 4pt 微间隔；新增 `document.addChart`（柱形/横条/折线/饼图/圆环图，自动嵌入真实 Excel 数据源并支持一步撤销/重做）。
+  - **Batch C（Excel BI 级原生引擎 + 实机边界修复）**：补齐 `sheet.freeze`、`cells.validate` 原生数据验证下拉、`cells.format` 会计双底线（`borderBottom: "double"`）与隐藏默认网格线、与风格包配色同步且自动避让零重叠的 `chart.add`；升级 `defaultSheetStyle()` 为零竖线隐藏网格 + 4 语义色块状态胶囊（绿 `#E6F4EA`/黄 `#FEF7E0`/红 `#FCE8E6`/蓝 `#E8F0FE`）+ 多表 BI 提示与防跨表归零公式指引；同步修复 3 项 Batch A 真机 PPT 边界（`groundedSlide` 误杀技术分享「总结」与空格/货币符号指标、`parseSlideDeckPlan` 副标题要点与 240/44 截断余量）及 3 项终验真机热修（`classifyRequest` 覆盖「我要办一场…请帮我写一份…」与「整理成一份备忘录」、`namedStylePack` 优先匹配 4 旗舰风格且不再被「不要编造/不要杜撰」误拦、`defaultSheetStyle` 补齐「经营定位」列及「预警需排查/预警需纠偏」短词预警红标）。
+- **构建、CTest 与装配证据**：
+  - 经 100% 干净重建 `v25-batch-c-1`（96/96 步 0 警告）及 3 项热修增量验证 `v25-final-r3`（0 警告），CTest **4/4 共 244/244 全通过**（`engine_contract 24 / native_ui 93 / assistant 115 / cli_test 12`，0 失败 0 跳过）。
+  - 装配最终候选运行目录 `build/full-source-run-v25-final-r2`（`5,952` 文件拷贝、`5,938` 校验一致、`host_sha256: 47fbcedc0b45da4dc97ef488b2710334cf1b9d21fdb07fb2a5bf23aab34f1740`、562 主题与中文语言包），报告 `evidence/host-candidate/candidate-runtime-full-source-run-v25-final-r2.json` 与 `runtime-extras-full-source-run-v25-final-r2.json`。
+- **纯离线真机 12 题全量验收 + MCP 直连冒烟**：
+  - 使用 `aesthetic-benchmarks-v2/scripts/run_v25_live_qa.py` 在隔离配置与内置 R7 专精模型下实跑全部 12 题并逐图目检（证据 `build/assistant-live/v25-final/` 与复验 `build/assistant-live/v25-final-r2/`）：PPT `P1–P4`（`8B-R7`）4 套旗舰风格视觉与 3 项热修全生效；Word `W1–W4`（`4B-R7`）4 套旗舰专刊（含 `W2` 暗色 JSON 代码块 + 跨页复现表头、`W3` 投行双色刊头 + 无竖线三线表、`W4` 3 页 `#FAF7F0` 东方暖纸 + 跨页表头 + 陶土色提示框 + `【】` 留空）全部过检；Excel `E1/E3/E4`（`4B-R7`）零竖线、隐藏网格、会计双底线与红/黄/绿状态胶囊全亮。
+  - 直连 MCP 冒烟（`build/assistant-live/v25-final/mcp-smoke/smoke_report.json`）：Word `document.addChart` 实测写入 2 张原生图表（`word/charts/chart1..2.xml` + 2 份内嵌 `Microsoft_Excel_Worksheet*.xlsx`）与双色板渲染通过；Excel `sheet.view(gridlines=false)`、`sheet.freeze(2,1) -> B3`、`cells.validate` 原生 XML 数据验证、`2× chart.add` 自动避让零重叠（`drawing1.xml` 锚点分别落于 `row 10` 与 `row 26`）全部通过。
+  - 如实记录本地小模型固有边界：`8B-R7`（基于 V2.5 前语料微调）在 `bento` 卡片中偶略可选 `detail` 字段；`4B-R7` 在 `E2` 单句同时要求美化 + 新增计算列 + 插柱状图三复合指令下仅触发首条格式化工具（适合拆分两步或云端模型，后续可纳入 R8-V2.5 微调覆盖）。
+- **新版瘦身正式安装包与验证证据**：
+  - `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-v25-final-r2`，产出 `dist/OpenOffice-Setup-0.1.0-dev-20261218-win64.exe`（`364,163,774` 字节 / `347.3 MiB`，SHA-256 `d3d9351180eb9267ed65b7112419003b53ea01fbdecf213875186f1f4223a82c`，编译耗时 `55.67s`）。
+  - 隔离验证证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261218-win64-retest-1.json`（含原始构建记录 `OpenOffice-Setup-0.1.0-dev-20261218-win64.json`）：`test_ok: true`、`install_match: true`、`6,544/6,544` 载荷 SHA-256 全匹配、`engine_licenses_installed: true`、`cef_initialized: false`（首页零 CEF 懒加载不退化）、`crt_loaded_from_app: true`、卸载 `0` 文件残留、`prior_install_unchanged: true`。
 
 ## 附录 A：requirements.md 完整原文
 

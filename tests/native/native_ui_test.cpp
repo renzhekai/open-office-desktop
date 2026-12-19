@@ -2002,7 +2002,7 @@ private slots:
         engine.completeCommand(engine.lastCommandId, true, "完成");
         QTRY_VERIFY(!panel->working());
         panel->submitText("换成深色发布会风");
-        QTRY_VERIFY(panel->lastMessageText().contains("深色发布会风") && panel->lastMessageText().contains("已读取"));
+        QTRY_VERIFY(panel->lastMessageText().contains("极夜瑞士极简") && panel->lastMessageText().contains("已读取"));
         QVERIFY(panel->clickCardAction("不要"));
         const QList<QPair<QString,QString>> cases{{"在最后加一页时间轴", "timeline"}, {"加一页双栏对比", "compare"}, {"加一页总结", "ending"}};
         for (const auto& item : cases) {

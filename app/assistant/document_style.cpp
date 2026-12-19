@@ -357,6 +357,10 @@ struct SlideMaster {
     QString id, palette, name;
 };
 const QList<SlideMaster> slideMasters{
+    {"keynote-swiss", "keynoteSwiss", "极夜瑞士极简"},
+    {"linear-stripe", "linearStripe", "Linear 产品风"},
+    {"exec-consulting", "execConsulting", "投行咨询极简"},
+    {"oriental-paper", "orientalPaper", "东方暖纸出版"},
     {"fluent-light", "fluentLight", "浅色科技风"},
     {"mckinsey-exec", "mckinseyExec", "咨询高管风"},
     {"dark-keynote", "darkKeynote", "深色发布会风"}
@@ -367,7 +371,7 @@ QStringList slideStyleIds()
 {
     QStringList ids;
     for (const auto& m : slideMasters) ids << m.id;
-    for (const auto& pack : builtinStylePacks()) ids << pack.id;
+    for (const auto& pack : builtinStylePacks()) if (!ids.contains(pack.id)) ids << pack.id;
     return ids;
 }
 
@@ -388,6 +392,9 @@ QString slidePaletteId(const QString& id)
 
 SlideVisualStyle slideStyleFor(const StylePack& pack)
 {
+    // 同一风格包的文档色板和幻灯片母版分别解析，避免把深色背景带入 Word。
+    for (const auto& master : slideMasters)
+        if (master.id == pack.id) return slideStyleFor(master.palette);
     const StylePalette p = paletteFor(pack.hue, pack.chroma);
     const QString pale = contrastRatio(p.primary, "#E2EAF3") >= 4.5 ? "#E2EAF3" : "#F8FAFC";
     return {p.primary, p.accent, "#FFFFFF", p.tint, p.tintStrong, p.border, "#1A2233", "#5A667A",
@@ -398,14 +405,25 @@ SlideVisualStyle slideStyleFor(const StylePack& pack)
 
 SlideVisualStyle slideStyleFor(const QString& id)
 {
-    if (const auto* pack = findStylePack(id)) return slideStyleFor(*pack);
+    const auto palette = slidePaletteId(id);
     const QString font = "Microsoft YaHei";
-    if (slidePaletteId(id) == "darkKeynote")
-        return {"#232B3D", "#4E8DFB", "#121620", "#1A202E", "#232B3D", "#2C364A", "#EEF2F8", "#94A3B8",
-                "#EEF2F8", "#94A3B8", font, font, "dark", "halo", "#232B3D", "#2ECC96", "#F29B56", "#2B364C", true};
-    if (slidePaletteId(id) == "mckinseyExec")
-        return {"#163A6B", "#2B6CB0", "#FFFFFF", "#FFFFFF", "#F3F6FB", "#E2E8F0", "#1A202C", "#5A677A",
-                "#FFFFFF", "#DBEAFE", font, font, "light", "split", "#F3F6FB", "#0F7655", "#B45309", "#E2E8F0"};
+    if (palette == "keynoteSwiss" || palette == "darkKeynote")
+        return {"#0F1A2E", "#22D3EE", "#0B1322", "#161E2E", "#1F2A3E", "#2B364C", "#FFFFFF", "#8B9BB4",
+                "#FFFFFF", "#CBD5E1", font, font, "dark", "keynote", "#1F2A3E", "#FACC15", "#34D399", "#233045",
+                true, 44, 26, 18, 40, 14, "#CBD5E1", "#F5EFE0", "#182132", "#FACC15"};
+    if (palette == "linearStripe")
+        return {"#151A25", "#818CF8", "#0D1017", "#151A25", "#1B2233", "#293247", "#F8FAFC", "#8B95A8",
+                "#F8FAFC", "#CBD5E1", font, font, "dark", "linear", "#1B2233", "#10B981", "#38BDF8", "#202634",
+                true, 42, 26, 18, 40, 14, "#CBD5E1", "#1D253A", "#A5B4FC", "#FACC15"};
+    if (palette == "execConsulting" || palette == "mckinseyExec")
+        return {"#141B2D", "#2B5B84", "#FFFFFF", "#F5F7FA", "#EDF1F7", "#DDE3EC", "#141B2D", "#64748B",
+                "#FFFFFF", "#CBD5E1", font, font, "light", "split", "#EDF1F7", "#1D6F5A", "#B84A39", "#EDF1F7",
+                false, 38, 26, 18, 40, 14, "#334155", "#EDF1F7", "#141B2D", "#141B2D"};
+    if (palette == "orientalPaper")
+        return {"#2E4C40", "#9E3B2B", "#F6F2EA", "#EBE4D6", "#E3DAC9", "#D4CBB8", "#1F1D1A", "#625A50",
+                "#FFFFFF", "#E3DAC9", "STZhongsong", font, "light", "frame", "#E3DAC9", "#2E4C40", "#8A5A2B", "#E3DAC9",
+                false, 40, 26, 18, 40, 14, "#4A443C", "#E6D5CE", "#9E3B2B", "#2E4C40"};
+    if (const auto* pack = findStylePack(id)) return slideStyleFor(*pack);
     return {"#1B437E", "#2563EB", "#F7F9FC", "#FFFFFF", "#EBF2FF", "#E2E8F0", "#161E2E", "#5A667A",
             "#FFFFFF", "#DBEAFE", font, font, "light", "fluent", "#EBF2FF", "#0F9D73", "#E07024", "#E2E8F0"};
 }
@@ -414,6 +432,8 @@ QJsonObject SlideVisualStyle::toJson() const
 {
     return {{"themeMode", themeMode}, {"dark", dark}, {"coverStyle", coverStyle},
             {"cardElevated", cardElevated}, {"accent2", accent2}, {"accent3", accent3}, {"chartGrid", chartGrid},
+            {"bodyInk", bodyInk.isEmpty() ? ink : bodyInk}, {"pillBg", pillBg.isEmpty() ? cardElevated : pillBg},
+            {"pillText", pillText.isEmpty() ? primary : pillText}, {"highlight", highlight.isEmpty() ? primary : highlight},
             {"primary", primary},
             {"accent", accent},
             {"canvas", canvas},
@@ -436,6 +456,44 @@ QJsonObject SlideVisualStyle::toJson() const
 DocumentStyle documentStyle(const StylePack& pack)
 {
     return {pack, paletteFor(pack.hue, pack.chroma)};
+}
+
+WordVisualStyle wordStyleFor(const DocumentStyle& style)
+{
+    WordVisualStyle word;
+    auto& p = word.palette;
+    p = style.palette;
+    const auto& id = style.pack.id;
+    // 刊头只标明版式，不推测期号、日期、审批状态或所属机构。
+    if (id == "keynote-swiss") {
+        word.eyebrow = "SWISS EDITION";
+        word.label = "瑞士极简";
+        p.primary = "#111827"; p.accent = "#1D4ED8"; p.tint = "#F3F5F8";
+        word.chartColors = {p.accent, p.primary, "#3B82F6", "#15803D"};
+    } else if (id == "linear-stripe") {
+        word.eyebrow = "PRODUCT NOTES";
+        word.label = "产品专刊";
+        p.primary = "#0F172A"; p.accent = "#4F46E5"; p.tint = "#F4F5FB";
+        word.chartColors = {p.accent, "#0F9473", p.primary, "#818CF8"};
+    } else if (id == "exec-consulting") {
+        word.eyebrow = "EXECUTIVE BRIEF";
+        word.label = "决策简报";
+        p.primary = "#141B2D"; p.accent = "#295982"; p.tint = "#F4F6F8";
+        word.chartColors = {p.accent, "#18745D", "#B94A36", p.primary};
+    } else if (id == "oriental-paper") {
+        word.eyebrow = "ORIENTAL EDITION";
+        word.label = "东方专刊";
+        word.pageBackground = "#FAF7F0";
+        p.primary = "#2E4D40"; p.accent = "#A75836"; p.tint = "#F1EBDF";
+        p.tintStrong = "#E9E1D2"; p.border = "#DCD2C1"; p.text = "#473F36";
+        word.chartColors = {p.primary, p.accent, "#8B8174", "#698570"};
+    } else {
+        word.chartColors = {p.accent, p.primary, p.text};
+        return word;
+    }
+    p.ink = p.primary;
+    p.rule = (id == "exec-consulting" || id == "oriental-paper") ? p.primary : p.accent;
+    return word;
 }
 
 } // namespace openoffice

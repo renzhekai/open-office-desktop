@@ -293,13 +293,13 @@ const QStringList& editorCommandNames()
                                    QStringLiteral("document.replaceText"), QStringLiteral("edit.undo"), "editor.runApi",
                                    QStringLiteral("edit.redo"), QStringLiteral("document.outline"),
                                    QStringLiteral("table.read"), QStringLiteral("table.setCell"),
-                                   "document.cleanup", "page.setup", "document.headerFooter", "document.insertBreak",
+                                   "document.cleanup", "document.addChart", "page.setup", "document.headerFooter", "document.insertBreak",
                                    "document.insertToc", "document.insertRule", "table.style",
                                    QStringLiteral("format.cells"), QStringLiteral("format.paragraphs"),
                                    QStringLiteral("format.text"), QStringLiteral("selection.select"),
                                    QStringLiteral("format.read"), QStringLiteral("format.selection"),
                                    "cells.cleanData", "sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
-                                   QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
+                                   "cells.validate", QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze"),
                                    QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText"), "slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"};
@@ -315,7 +315,7 @@ bool commandFitsKind(const QString& name, DocumentKind kind)
     if (name == "page.setup" || name == "document.headerFooter" || name.startsWith("document.insert")
         || name == "table.style" || name == "format.paragraphs") return kind == DocumentKind::Text;
     static const QStringList sheet{"sheet.pivotSummary","cells.cleanData", "sheet.combine", "cells.highlightDuplicates", QStringLiteral("sheet.read"), QStringLiteral("cells.set"), QStringLiteral("cells.format"),
-                                   QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
+                                   "cells.validate", QStringLiteral("cells.conditionalFormat"), QStringLiteral("cells.sort"), QStringLiteral("cells.filter"), QStringLiteral("cells.clearFilter"),
                                    QStringLiteral("cells.removeDuplicates"), QStringLiteral("chart.add"), QStringLiteral("sheet.add"),
                                    QStringLiteral("sheet.rename"), QStringLiteral("cells.fit"), QStringLiteral("sheet.printFit"), QStringLiteral("sheet.view"), QStringLiteral("sheet.freeze")};
     static const QStringList slides{"slide.insertImage",QStringLiteral("slides.read"), QStringLiteral("slide.add"), QStringLiteral("slide.setText"), "slides.theme", "slide.insertTable", "slide.insertShape", "slide.styleElement"};
@@ -418,6 +418,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
         {"editor.runApi", {{"summary", true, 300, {}}, {"code", true, 8192, {}}}},
         {QStringLiteral("text.insert"),
          {{"text", true, 20000, {}},
+          {"pageBackground", false, 0, {}, 'c'},
           {"format", false, 0, {QStringLiteral("plain"), QStringLiteral("markdown")}},
           {"position", false, 0, {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end"), QStringLiteral("replaceDocument")}},
           {"html", false, 400000, {}}, fontSize(), {"font", false, 80, {}}, {"firstLineIndentChars", false, 0, {}, 'd', 0, 20}, {"lineHeight", false, 0, {}, 'd', 1, 10}, {"spaceBefore", false, 0, {}, 'd', 0, 720}, {"spaceAfter", false, 0, {}, 'd', 0, 720}}},
@@ -437,6 +438,7 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                              {"delimiter", false, 16, {}}}},
         {"cells.highlightDuplicates", {{"range", false, 20, {}, 'a'}}},
         {"page.setup", {{"paperSize", false, 0, {"A4", "A3", "B5", "Letter"}},
+                        {"pageBackground", false, 0, {}, 'c'},
                         {"orientation", false, 0, {"portrait", "landscape"}},
                         {"marginTopCm", false, 0, {}, 'd', 0.5, 10}, {"marginBottomCm", false, 0, {}, 'd', 0.5, 10},
                         {"marginLeftCm", false, 0, {}, 'd', 0.5, 10}, {"marginRightCm", false, 0, {}, 'd', 0.5, 10},
@@ -489,17 +491,12 @@ const QHash<QString, QList<EngineArgument>>& editorCommandArguments()
                                           flag("wrap"), {"bandFill", false, 0, {}, 'c'}, {"rowHeight", false, 0, {}, 'i', 6, 400},
                                           {"verticalAlign", false, 0, {QStringLiteral("top"), QStringLiteral("center"), QStringLiteral("bottom")}},
                                           {"font", false, 60, {}}, flag("merge"), edge("borderTop"), edge("borderBottom"), edge("borderLeft"),
-                                          edge("borderRight"), edge("borderInsideH"), edge("borderInsideV"), sheet()}},
+                                          edge("borderRight"), edge("borderInsideH"), edge("borderInsideV"), flag("gridlines"), sheet()}},
         {QStringLiteral("cells.fit"), {{"range", false, 20, {}, 'a'}, sheet()}},
         {QStringLiteral("sheet.printFit"), {{"pagesWide", false, 0, {}, 'i', 0, 10}, flag("landscape"), sheet()}},
-        {"sheet.view", {{"gridlines", true, 0, {}, 'b'}, sheet()}},
-        {QStringLiteral("sheet.freeze"), {{"rows", false, 0, {}, 'i', 0, 1048575}, {"columns", false, 0, {}, 'i', 0, 16383}, sheet(), flag("unfreeze")}},
         {QStringLiteral("cells.sort"), {{"by", false, 40, {}, 'k'}, {"keys", false, 40, {}, 'l', 0, 5}, {"order", false, 0, {QStringLiteral("asc"), QStringLiteral("desc")}},
                                         {"range", false, 20, {}, 'a'}, flag("header"), flag("hasHeader"), sheet()}},
         {QStringLiteral("cells.conditionalFormat"), {{"range", true, 20, {}, 'a'}, {"rule", true, 0, {"greaterThan", "lessThan", "between", "equal", "notEqual", "greaterOrEqual", "lessOrEqual", "textContains", "top10", "colorScale", "dataBar"}}, {"value", false, 100, {}}, {"value2", false, 100, {}}, {"fillColor", false, 0, {}, 'c'}, {"textColor", false, 0, {}, 'c'}, flag("bold"), sheet()}},
-        {QStringLiteral("cells.filter"), {{"column", true, 40, {}, 'k'}, {"values", false, 100, {}, 'l', 0, 20},
-                                          {"condition", false, 60, {}}, {"top", false, 0, {}, 'i', 1, 500},
-                                          {"bottom", false, 0, {}, 'i', 1, 500}, {"range", false, 20, {}, 'a'}, sheet()}},
         {QStringLiteral("cells.clearFilter"), {sheet()}},
         {QStringLiteral("cells.removeDuplicates"), {{"range", false, 20, {}, 'a'}, {"columns", false, 40, {}, 'l', 0, 10},
                                                     flag("header"), sheet()}},
@@ -529,7 +526,7 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
     if (name.startsWith(QStringLiteral("format.")) && name != QStringLiteral("format.read"))
         return std::any_of(formats.begin(), formats.end(), [&arguments](const QString& key) { return arguments.contains(key); });
     if (name == QStringLiteral("cells.format")) {
-        static const QStringList cellFormats{QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("fontSize"),
+        static const QStringList cellFormats{QStringLiteral("gridlines"), QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("fontSize"),
                                              QStringLiteral("color"), QStringLiteral("fill"), QStringLiteral("align"),
                                              QStringLiteral("numberFormat"), QStringLiteral("borders"), QStringLiteral("wrap"),
                                              QStringLiteral("bandFill"), QStringLiteral("rowHeight"), QStringLiteral("verticalAlign"),
@@ -540,14 +537,6 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
     }
     if (name == QStringLiteral("slide.setText"))
         return arguments.contains(QStringLiteral("text")) != arguments.contains(QStringLiteral("points"));
-    if (name == QStringLiteral("cells.filter")) {
-        // One way to say which rows stay: values, a comparison, or the largest or smallest few.
-        static const QRegularExpression comparison(QStringLiteral("^(>=|<=|<>|>|<|=)\\s*\\S.*$"));
-        const int ways = (arguments.contains(QStringLiteral("values")) ? 1 : 0) + (arguments.contains(QStringLiteral("condition")) ? 1 : 0)
-            + (arguments.contains(QStringLiteral("top")) ? 1 : 0) + (arguments.contains(QStringLiteral("bottom")) ? 1 : 0);
-        return ways == 1 && (!arguments.contains(QStringLiteral("condition"))
-                             || comparison.match(arguments.value(QStringLiteral("condition")).toString().trimmed()).hasMatch());
-    }
     if (name == QStringLiteral("selection.select")) {
         const int ways = (arguments.contains(QStringLiteral("find")) ? 1 : 0)
             + (arguments.contains(QStringLiteral("paragraph")) ? 1 : 0) + (arguments.contains(QStringLiteral("table")) ? 1 : 0);
@@ -559,7 +548,9 @@ bool editorArgumentsComplete(const QString& name, const QJsonObject& arguments)
 bool editorArgumentsValid(const QString& name, const QJsonObject& arguments)
 {
     if (name == "document.convertChinese" || name == "document.insertFootnote" || name == "document.insertEndnote" || name == "document.insertImage" || name == "slide.insertImage" || name == "sheet.pivotSummary") return validateCommand({name, arguments}).ok;
-    if (name == "cells.sort" || name == "cells.conditionalFormat" || name == "chart.add") return validateCommand({name, arguments}).ok;
+    if (name == "sheet.view" || name == "sheet.freeze" || name == "cells.validate" || name == "cells.filter"
+        || name == "cells.sort" || name == "cells.conditionalFormat" || name == "chart.add" || name == "document.addChart")
+        return validateCommand({name, arguments}).ok;
     if (name == QStringLiteral("slide.add") || name == "slides.theme" || name == "slide.insertTable" || name == "slide.insertShape" || name == "slide.styleElement") return validateCommand({name, arguments}).ok;
     const QList<EngineArgument> allowed = editorCommandArguments().value(name);
     for (auto it = arguments.begin(); it != arguments.end(); ++it) {
@@ -619,6 +610,19 @@ var textFormat=function(range,a){if(!range)return 0;var n=0;
   return n;};
 var alignOf=function(v){return v==='justify'?'both':v;};
 if(!B){reply(false,'editor_not_ready',null);return;}
+// 与本机 asc_putPageColor 使用同一文档模型，沿用当前粘贴/页面设置的撤销记录。
+function pageColor(hex){
+  if(!hex)return;
+  try{
+    var doc=B.GetDocument(),c=rgb(hex);
+    if(logic.IsSelectionLocked&&logic.IsSelectionLocked(AscCommon.changestype_Document_Settings))return;
+    if(typeof doc.SetPageColor==='function')doc.SetPageColor(B.CreateRGBColor(c[0],c[1],c[2]));
+    else if(logic.setBackgroundColor&&window.AscCommonWord&&AscCommonWord.CDocumentColor)
+      logic.setBackgroundColor(new AscCommonWord.CDocumentColor(c[0],c[1],c[2],false),null);
+    else return;
+    if(logic.Redraw)logic.Redraw();
+  }catch(ignored){}
+}
 )JS";
 
 const char* const kOutlineScript = R"JS(
@@ -734,6 +738,7 @@ edit(function(){
     }
   }
   if(a.watermark==='none')doc.RemoveWatermark();else if(a.watermark)doc.InsertWatermark(a.watermark,true);
+  pageColor(a.pageBackground);
   return {sections:sections.length};
 },'page_setup');
 )JS";
@@ -816,6 +821,56 @@ edit(function(){
   if(!logic.GetTableOfContents())throw new Error('未能插入目录');
   return {levels:levels};
 },'toc_inserted');
+)JS";
+
+const char* const kWordChartScript = R"JS(
+var doc=B.GetDocument(),at=doc.GetElementsCount();
+if(args.position!=='end'){
+  var p=logic.GetCurrentParagraph();
+  if(logic.IsSelectionUse()){
+    var range=doc.GetRangeBySelect(),ps=range&&range.GetAllParagraphs();
+    if(ps&&ps.length)p=ps[ps.length-1].Paragraph;
+  }
+  // 单元格内光标取其所在的顶层表，避免把单元格内的段号当作正文段号。
+  var path=p&&p.GetDocumentPositionFromObject(),root=path&&path[0];
+  if(!root||root.Class!==logic||root.Position<0||root.Position>=at){reply(false,'no_position',null);return;}
+  at=root.Position+1;
+}
+edit(function(){
+  var type=args.type==='barHorizontal'?'horizontalBar':args.type==='line'?'lineNormal':args.type;
+  var round=type==='pie'||type==='doughnut',column=logic.GetColumnSize&&logic.GetColumnSize();
+  var width=Math.round(Math.min(165,column&&column.W>0?column.W:160)*36000),height=Math.round(width*0.55);
+  var values=args.series.map(function(s){return s.values;}),names=args.series.map(function(s){return s.name;});
+  var chart=B.CreateChart(type,values,names,args.categories,width,height,2);
+  if(!chart)throw new Error('当前引擎无法创建此图表');
+  var colors=args.colors||logic.openOfficeChartColors||args.defaultColors;
+  function fill(hex){var c=rgb(hex);return B.CreateSolidFill(B.CreateRGBColor(c[0],c[1],c[2]));}
+  var none=B.CreateStroke(0,B.CreateNoFill());
+  chart.SetTitle(args.title,24,true);
+  chart.SetLegendPos(round||names.length>1?'bottom':'none');
+  chart.SetFill(B.CreateNoFill());
+  chart.SetOutLine(none);
+  chart.SetPlotAreaFill(B.CreateNoFill());
+  chart.SetPlotAreaOutLine(none);
+  if(!round){
+    chart.SetMajorVerticalGridlines(none);
+    chart.SetMajorHorizontalGridlines(B.CreateStroke(4763,fill('#E2E8F0')));
+  }
+  for(var i=0;i<names.length;i++){
+    var tone=fill(colors[i%colors.length]);
+    if(type!=='lineNormal')chart.SetSeriesFill(tone,i,false);
+    chart.SetSeriesOutLine(type==='lineNormal'?B.CreateStroke(25400,tone):none,i,false);
+    if(round)for(var k=0;k<args.categories.length;k++)
+      chart.SetDataPointFill(fill(colors[k%colors.length]),i,k,false);
+  }
+  var paragraph=B.CreateParagraph();
+  paragraph.SetJc('center');
+  if(!paragraph.AddDrawing(chart)||!doc.AddElement(at,paragraph))throw new Error('无法插入图表段落');
+  logic.RemoveSelection();
+  paragraph.Paragraph.SetThisElementCurrent();
+  paragraph.Paragraph.MoveCursorToEndPos(false);
+  return {title:args.title,type:args.type,series:names.length,categories:args.categories.length};
+},'word_chart_added');
 )JS";
 
 const char* const kTableStyleScript = R"JS(
@@ -1054,6 +1109,7 @@ if(bool(args.merge)){var filled=[];for(var mr=box.r1;mr<=box.r2;mr++)for(var mc=
     if((mr!==box.r1||mc!==box.c1)&&valueAt(sh.worksheet,mr,mc)!=='')filled.push(name(mr,mc));
   if(filled.length){reply(false,'merge_would_lose',{range:boxName(box),filled:filled.slice(0,10)});return;}}
 edit(function(){if(has(args.sheet))sh.SetActive();var g=sh.GetRange(boxName(box)),ws=sh.worksheet;
+  if(has(args.gridlines))sh.SetDisplayGridlines(bool(args.gridlines));
   if(has(args.merge)){var done=ws.getMergedByCell(box.r1,box.c1);
     if(bool(args.merge)){if(!done||done.r1!==box.r1||done.c1!==box.c1||done.r2!==box.r2||done.c2!==box.c2)g.Merge(false);}
     else g.UnMerge();}
@@ -1061,7 +1117,6 @@ edit(function(){if(has(args.sheet))sh.SetActive();var g=sh.GetRange(boxName(box)
   if(has(args.italic))g.SetItalic(bool(args.italic));
   if(has(args.font))g.SetFontName(String(args.font));
   if(has(args.fontSize))g.SetFontSize(+args.fontSize);
-  if(has(args.color)){var c=rgb(args.color);g.SetFontColor(C.CreateColorFromRGB(c[0],c[1],c[2]));}
   if(has(args.fill)){if(args.fill==='none')g.SetFillColor('No Fill');else{var b=rgb(args.fill);g.SetFillColor(C.CreateColorFromRGB(b[0],b[1],b[2]));}}
   if(has(args.align))g.SetAlignHorizontal(args.align);
   if(has(args.verticalAlign))g.SetAlignVertical(String(args.verticalAlign));
@@ -1075,6 +1130,7 @@ edit(function(){if(has(args.sheet))sh.SetActive();var g=sh.GetRange(boxName(box)
   // Every other row (the 2nd, 4th... of the range) lightly filled, the rest left as they are.
   if(has(args.bandFill)){var t=rgb(args.bandFill);for(var br=box.r1+1;br<=box.r2;br+=2)
     sh.GetRange(name(br,box.c1)+':'+name(br,box.c2)).SetFillColor(C.CreateColorFromRGB(t[0],t[1],t[2]));}
+  if(has(args.color)){var c=rgb(args.color);g.SetFontColor(C.CreateColorFromRGB(c[0],c[1],c[2]));}
   if(has(args.rowHeight))g.SetRowHeight(+args.rowHeight);
   return {cells:(box.r2-box.r1+1)*(box.c2-box.c1+1),range:name(box.r1,box.c1)+':'+name(box.r2,box.c2)};},'formatted');
 )JS";
@@ -1100,10 +1156,14 @@ edit(function(){if(has(args.sheet))sh.SetActive();
   for(var c=box.c1;c<=box.c2;c++){var w=ws.getColWidth(c);
     if(!(w>0)&&view&&typeof ws.charCountToModelColWidth==='function')w=ws.charCountToModelColWidth(view.getColumnWidthInSymbols(c));
     if(!(w>0))continue;
-    if(w+1.5>50){sh.SetColumnWidth(c,50);
+    var label=valueAt(ws,box.r1,c);
+    // 给千分位、货币符号和公式重算后的大数留出空间，不依赖当前缓存值的宽度。
+    var amount=/金额|单价|营收|销售额|利润|毛利|成本|预算|收入|费用|余额|MRR|ARR|KPI|[¥￥]/i.test(label);
+    var width=Math.max(w+(amount||w>=12?3:1.5),amount?18:0);
+    if(width>50){sh.SetColumnWidth(c,50);
     sh.GetRange(name(box.r1,c)+':'+name(box.r2,c)).SetWrap(true);capped.push(letterOf(c));
       for(var r=box.r1;r<=box.r2;r++){var text=valueAt(ws,r,c),shown=0;for(var k=0;k<text.length;k++)shown+=text.charCodeAt(k)>=0x2E80?2:1;
-        if(shown>48&&ws.getRowCustomHeight(r))tall[r]=true;}}else sh.SetColumnWidth(c,w+1.5);}
+        if(shown>48&&ws.getRowCustomHeight(r))tall[r]=true;}}else sh.SetColumnWidth(c,width);}
   var grown=[];for(var tr in tall){ws.setRowBestFit(true,AscCommonExcel.oDefaultMetrics.RowHeight,+tr,+tr);grown.push(+tr+1);}
   return {range:boxName(box),columns:box.c2-box.c1+1,capped:capped,rowsAuto:grown};},'fitted');
 )JS";
@@ -1150,6 +1210,31 @@ const char* const kCellsFilterScript = R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
 var ws=sh.worksheet,ref=ws.AutoFilter&&ws.AutoFilter.Ref,box=ref?{r1:ref.r1,c1:ref.c1,r2:ref.r2,c2:ref.c2}:rangeOf(ws,args.range);
 if(!box){reply(false,'bad_address',{range:args.range});return;}
+if(!has(args.column)){
+  var target=area(args.range);
+  if(!target||target.r2<=target.r1){reply(false,'too_few_rows',{range:args.range});return;}
+  // SetAutoFilter 无参数是开关。重复执行不能撤销已有筛选，或清空用户的条件。
+  var existing=ref,parts=ws.TableParts||[];
+  for(var p=0;p<parts.length;p++){
+    var part=parts[p].Ref;
+    if(part&&!(target.c2<part.c1||target.c1>part.c2||target.r2<part.r1||target.r1>part.r2)){
+      if(!parts[p].AutoFilter){reply(false,'filter_conflict',null);return;}
+      existing=part;break;
+    }
+  }
+  if(existing){var same=boxName(existing)===boxName(target);
+    reply(same,same?'filter_enabled':'filter_conflict',{range:boxName(existing)});return;}
+  edit(function(){if(has(args.sheet))sh.SetActive();
+    var range=sh.GetRange(boxName(target));
+    // 当前 SDK 的无参数 SetAutoFilter 在新建后还会按未定义的列号清条件。
+    if(ws.autoFilters&&typeof ws.autoFilters.addAutoFilter==='function'&&range.range&&typeof range._checkProtection==='function'){
+      if(!range._checkProtection())return {refused:'not_filtered'};
+      ws.autoFilters.addAutoFilter(null,range.range.bbox);
+    }else range.SetAutoFilter();
+    var current=ws.AutoFilter&&ws.AutoFilter.Ref;
+    return current?{range:boxName(current)}:{refused:'not_filtered'};},'filter_enabled');
+  return;
+}
 var kc=columnIn(ws,box,args.column);if(kc<0){reply(false,'no_column',{column:args.column});return;}
 if(kc<box.c1||kc>box.c2){reply(false,'outside_range',{column:args.column,range:boxName(box)});return;}
 if(box.r2<=box.r1){reply(false,'too_few_rows',{range:boxName(box)});return;}
@@ -1200,12 +1285,72 @@ if(all.r2===all.r1&&all.c2===all.c1){reply(false,'too_few_cells',{range:args.ran
 var quote="'"+ws.getName().replace(/'/g,"''")+"'!",abs=function(b){return '$'+letterOf(b.c1)+'$'+(b.r1+1)+':$'+letterOf(b.c2)+'$'+(b.r2+1);};
 var ref=areas.map(function(b){return quote+abs(b);}).join(',');
 var inRows=areas.length===1&&(all.c2-all.c1)>(all.r2-all.r1);
-var used=usedOf(ws),right=args.placement==='right',col=right?used.c2+2:used.c1,row=right?all.r1:used.r2+2;
-for(var i=0;i<ws.Drawings.length;i++){var d=ws.Drawings[i];if(d&&d.from&&d.to&&d.to.col>=col&&(right||d.from.col<=used.c2))row=Math.max(row,d.to.row+2);}
+// 以真实单元格宽度（毫米）计算并排所需空间。单锚点图形在调列宽后 to 可能过时。
+var used=usedOf(ws),right=args.placement==='right',metrics=AscCommonExcel.oDefaultMetrics;
+var colWidth=function(c){
+  if(ws.getColHidden(c))return 0;
+  var width=ws.getColWidth(c);
+  return ws.modelColWidthToColWidth(width>0?width:metrics.ColWidthChars)*AscCommon.g_dKoef_pix_to_mm;
+};
+var nextVisible=function(index,count,max,hidden){
+  while(index<max&&(count||hidden(index))){if(!hidden(index))count--;index++;}
+  return index;
+};
+var afterCol=function(c){return nextVisible(c+1,1,16384,function(i){return ws.getColHidden(i);});};
+var afterRow=function(r){return nextVisible(r+1,2,1048576,function(i){return ws.getRowHidden(i);});};
+var lastCol=Math.max(used.c2,all.c2),lastRow=Math.max(used.r2,all.r2);
+var col=right?afterCol(lastCol):0,row=right?all.r1:afterRow(lastRow);
+var drawings=ws.Drawings||[],bounds=[],tableWidth=0;
+for(var i=0;i<=lastCol&&i<16384;i++)tableWidth+=colWidth(i);
+for(var i=0;i<drawings.length;i++){
+  var d=drawings[i],to=d&&d.to;
+  if(!d||!d.from||!to){reply(false,'chart_space',null);return;}
+  var actual=d.ext&&d.ext.cx>0&&d.ext.cy>0&&typeof d.calculateModelTo==='function'?d.calculateModelTo():to;
+  var edge={c:Math.max(to.col,actual.col),r:Math.max(to.row,actual.row)};
+  if(!isFinite(edge.c)||!isFinite(edge.r)||edge.c<d.from.col||edge.r<d.from.row){reply(false,'chart_space',null);return;}
+  bounds.push(edge);
+}
+// 右置一律在数据右侧。下置优先在表宽内排两张，放不下时移到所有相交图形下方。
+var widthMM=Math.min(178,Math.max(120,tableWidth)),pairWidth=0;
+if(!right&&tableWidth>=210){
+  var before=0;
+  for(var c=0;c<=lastCol;c++){
+    var gap=colWidth(c);
+    if(gap>0)pairWidth=Math.max(pairWidth,Math.min(before,tableWidth-before-gap));
+    before+=gap;
+    if(before>=tableWidth/2)break;
+  }
+  if(pairWidth>=105)widthMM=Math.min(150,pairWidth-1);
+}
+var endColumn=function(start){
+  var left=widthMM;
+  for(var c=start;c<16384;c++){left-=colWidth(c);if(left<=0)return c;}
+  return 16384;
+};
+bounds.sort(function(a,b){return a.r-b.r;});
+for(var i=0;i<bounds.length;i++){
+  var edge=bounds[i];
+  if(edge.c<col-1&&!ws.getColHidden(col-1))continue;
+  var next=afterCol(edge.c);
+  if(col>=next)continue;
+  var below=afterRow(edge.r);
+  if(row>=below)continue;
+  if(!right&&endColumn(next)<=lastCol)col=next;
+  else {row=below;if(!right)col=0;}
+}
+var compact=!right&&row<=14&&(kind==='column'||kind==='line'),heightEMU=compact?2380000:3200000;
+var remainingMM=heightEMU/36000;
+for(var r=row;r<1048576&&remainingMM>0;r++){
+  if(ws.getRowHidden(r))continue;
+  var height=ws.getRowHeight(r);
+  remainingMM-=AscCommonExcel.convertPtToPx(height>0?height:metrics.RowHeight)*AscCommon.g_dKoef_pix_to_mm;
+}
+if(!(remainingMM<=0)||endColumn(col)>=16384){reply(false,'chart_space',null);return;}
+var palette=args.colors||args.styleColors||ws.openOfficeChartColors||args.defaultColors;
 edit(function(){if(has(args.sheet))sh.SetActive();
-  // 下置图表给横向 A4 留出表头、明细与旋转轴标签的空间。
-  var compact=!right&&row<=13&&(kind==='column'||kind==='line');
-  var chart=sh.AddChart(ref,inRows,type,2,6400000,compact?2380000:3200000,col,0,row,0);if(!chart)return {refused:'no_chart'};
+  var chart=sh.AddChart(ref,inRows,type,2,Math.round(widthMM*36000),heightEMU,col,0,row,0);
+  if(!chart)return {refused:'no_chart'};
+  if(args.styleColors)ws.openOfficeChartColors=args.styleColors;
   var series=chart.GetAllSeries?chart.GetAllSeries().length:0,round=kind==='pie'||kind==='doughnut';
   if(typeof C.CreateNoFill==='function'){
     if(typeof chart.SetFill==='function')chart.SetFill(C.CreateNoFill());
@@ -1218,17 +1363,26 @@ edit(function(){if(has(args.sheet))sh.SetActive();
   if(typeof C.CreateSolidFill==='function'&&typeof C.CreateRGBColor==='function'){
     if(!round&&typeof chart.SetMajorHorizontalGridlines==='function'&&typeof C.CreateStroke==='function')
       chart.SetMajorHorizontalGridlines(C.CreateStroke(6350,C.CreateSolidFill(C.CreateRGBColor(226,232,240))));
-    var palette=args.colors||['#1E4673','#168477','#94A3B8'];
-    if(typeof chart.SetSeriesFill==='function')for(var j=0;j<series;j++){
-      var tone=rgb(palette[j%palette.length]);
-      chart.SetSeriesFill(C.CreateSolidFill(C.CreateRGBColor(tone[0],tone[1],tone[2])),j,false);
+    var seriesFill=function(index){var tone=rgb(palette[index%palette.length]);
+      return C.CreateSolidFill(C.CreateRGBColor(tone[0],tone[1],tone[2]));};
+    for(var j=0;j<series;j++){
+      if(typeof chart.SetSeriesFill==='function')chart.SetSeriesFill(seriesFill(j),j,false);
+      if(typeof chart.SetSeriesOutLine==='function'&&typeof C.CreateStroke==='function'&&typeof C.CreateNoFill==='function')
+        chart.SetSeriesOutLine(kind==='line'?C.CreateStroke(25400,seriesFill(j)):C.CreateStroke(0,C.CreateNoFill()),j,false);
+    }
+    if(round&&series&&typeof chart.SetDataPointFill==='function'){
+      var count=inRows?all.c2-all.c1:all.r2-all.r1;
+      for(var k=0;k<Math.min(count,500);k++)chart.SetDataPointFill(seriesFill(k),0,k,false);
     }
   }
   // No title given: one series is named by its header ("销售额"), the way a person would title it.
   var title=has(args.title)?String(args.title):'';
   if(!title&&series===1&&!inRows){var last=areas[areas.length-1],head=valueAt(ws,last.r1,last.c2).trim();if(head&&!numeric(head))title=head;}
-  if(title)chart.SetTitle(title,28,false);
+  if(title)chart.SetTitle(title,title.length>24?20:24,true);
   chart.SetLegendPos(round?'right':series<=1?'none':'bottom');
+  if((round||series>1)&&chart.SetLegendFontSize)chart.SetLegendFontSize(18);
+  if(!round&&chart.SetHorAxisLabelsFontSize)chart.SetHorAxisLabelsFontSize(18);
+  if(!round&&chart.SetVertAxisLabelsFontSize)chart.SetVertAxisLabelsFontSize(18);
   return {sheet:ws.getName(),type:kind,range:areas.map(boxName).join(','),at:name(row,col),series:series,title:title,charts:sh.GetAllCharts().length};},'chart_added');
 )JS";
 
@@ -1277,7 +1431,7 @@ var blankSlide=function(sl){
     });
   }catch(e){return false;}
 };
-function paintChart(ch,v,count,type){
+function paintChart(ch,v,count,type,categories){
   function solid(hex){var n=parseInt(hex.slice(1),16);return S.CreateSolidFill(S.CreateRGBColor(n>>16,(n>>8)&255,n&255));}
   var none=S.CreateStroke(0,S.CreateNoFill()),colors=[v.accent,v.accent2,v.accent3];
   if(typeof ch.SetShadow==='function')ch.SetShadow(null);
@@ -1286,7 +1440,8 @@ function paintChart(ch,v,count,type){
   if(typeof ch.SetPlotAreaFill==='function')ch.SetPlotAreaFill(S.CreateNoFill());
   if(typeof ch.SetPlotAreaOutLine==='function')ch.SetPlotAreaOutLine(none);
   if(typeof ch.SetMajorHorizontalGridlines==='function'&&type!=='pie')
-    ch.SetMajorHorizontalGridlines(S.CreateStroke(6350,solid(v.chartGrid)));
+    ch.SetMajorHorizontalGridlines(S.CreateStroke(4763,solid(v.chartGrid)));
+  if(type!=='pie'&&ch.SetMajorVerticalGridlines)ch.SetMajorVerticalGridlines(none);
   // 原生图表默认使用浅色主题的深灰轴标签，在深底上不可读。
   if(type!=='pie'&&ch.Chart&&ch.Chart.chart&&ch.Chart.chart.plotArea){
     var plot=ch.Chart.chart.plotArea;
@@ -1300,16 +1455,35 @@ function paintChart(ch,v,count,type){
   }
   for(var i=0;i<count;i++){
     if(typeof ch.SetSeriesFill==='function')ch.SetSeriesFill(solid(colors[i%3]),i,false);
-    if(type==='lineNormal'&&typeof ch.SetSeriesOutLine==='function')ch.SetSeriesOutLine(S.CreateStroke(25400,solid(colors[i%3])),i,false);
+    if(ch.SetSeriesOutLine)ch.SetSeriesOutLine(type==='lineNormal'?S.CreateStroke(25400,solid(colors[i%3])):none,i,false);
   }
-  if(typeof ch.SetLegendPos==='function')ch.SetLegendPos(count>1?'bottom':'none');
+  var pie=type==='pie';
+  if((pie||type==='bar'&&count===1)&&ch.SetDataPointFill){
+    if(!categories&&ch.Chart&&ch.Chart.getAllSeries){
+      var series=ch.Chart.getAllSeries()[0];categories=series&&series.getNumPts?series.getNumPts().length:0;
+    }
+    var tones=pie?colors.concat([v.muted,v.dark?v.bodyInk:v.primary]):[v.muted,v.accent,v.accent3,v.accent2];
+    for(var k=0;k<categories;k++)ch.SetDataPointFill(solid(tones[k%tones.length]),0,k,false);
+  }
+  if(ch.SetLegendPos)ch.SetLegendPos(count>1||pie?'bottom':'none');
+  if((count>1||pie)&&ch.SetLegendFontSize){
+    ch.SetLegendFontSize(22);
+    var legend=ch.Chart&&ch.Chart.chart&&ch.Chart.chart.legend;
+    if(legend&&legend.txPr&&legend.txPr.content){
+      var para=legend.txPr.content.Content[0],pr=para.Pr.Copy();
+      if(pr.DefaultRunPr){pr.DefaultRunPr.Unifill=solid(v.bodyInk).UniFill;para.Set_Pr(pr);}
+    }
+  }
 }
-function paintCell(cell,r,v,fill){
-  cell.SetShd(fill(r===0?v.primary:r%2?v.cardBg:v.cardElevated));
-  ['Left','Right','Top','Bottom'].forEach(function(side){
-    var border='SetCellBorder'+side;
-    if(typeof cell[border]==='function')cell[border]('none',0,S.CreateNoFill());
-  });
+function tableHeading(v){return v.coverStyle==='frame'?v.onPrimary:v.dark?v.accent:v.primary;}
+function paintCell(cell,r,rows,v,fill){
+  var line=v.dark?v.muted:v.primary,head=v.coverStyle==='frame'?v.primary:v.dark?v.cardElevated:v.cardBg;
+  cell.SetShd(fill(r===0?head:r%2?v.canvas:v.cardBg));
+  // 表格宽度以毫米计，形状描边则以 EMU 计。
+  cell.SetCellBorderLeft('none',0,S.CreateNoFill());
+  cell.SetCellBorderRight('none',0,S.CreateNoFill());
+  cell.SetCellBorderTop(r?'none':'single',r?0:.55,r?S.CreateNoFill():fill(line));
+  cell.SetCellBorderBottom('single',r===rows-1 ? .55:r===0 ? .32:.12,fill(!r||r===rows-1?line:v.border));
 }
 var setLines=function(shape,lines){var dc=shape.GetDocContent();dc.RemoveAllElements();
   var first=dc.GetElementsCount()>0?dc.GetElement(0):null;
@@ -1381,7 +1555,8 @@ edit(function(){
     }
     pages.forEach(function(i){
       var sl=p.GetSlideByIndex(i),parts=partsOf(sl),cover=i===0;
-      sl.SetBackground(fillOf(args.backgroundColor||(v?v.canvas:colors[0])));
+      var inverseEnd=v&&v.coverStyle==='split'&&sl.GetAllShapes().some(function(sh){return /^oo:(ending|summary):/.test(sh.GetName());});
+      sl.SetBackground(fillOf(args.backgroundColor||(inverseEnd?v.primary:v?v.canvas:colors[0])));
       sl.GetAllShapes().forEach(function(sh){
         if(typeof sh.SetShadow==='function')sh.SetShadow(null);
         var title=titleShape(sh,parts),role=(sh.GetName()||'').split(':')[2]||'',hasText=linesOf(sh).length;
@@ -1393,17 +1568,32 @@ edit(function(){
           if(hasText){
             if(role==='splitTitle'||role==='overview'||role==='splitTag'||role==='inverse')a.textColor=v.onPrimary;
             if(role==='badgeText')a.textColor=v.ink;
+            if(role==='seal')a.textColor='#FFFFFF';
+            if(/tag$|^step\dlabel$/.test(role))a.textColor=/^oo:diagram:/.test(sh.GetName())?v.bodyInk:v.pillText;
+            if(role==='connector')a.textColor=v.accent;
+            if(role==='note'&&/^oo:metrics:/.test(sh.GetName()))a.textColor=v.highlight;
+            if(role==='pointLead')a.textColor=v.ink;
             if(/value$|^eyebrow$|^number$/.test(role))a.textColor=v.accent;
+            if(/^oo:cover:eyebrow:/.test(sh.GetName())&&v.coverStyle==='keynote')a.textColor=v.accent2;
+            if(role==='number')a.textColor=/^oo:(summary|ending|agenda|bullets):/.test(sh.GetName())?(v.dark?v.canvas:'#FFFFFF'):v.ink;
+            if(inverseEnd)a.textColor=role==='number'?v.primary:muted?v.onPrimaryMuted:v.onPrimary;
             if(!/^oo:/.test(sh.GetName())){
               a.fontSizePt=hero?36:title?26:cover?20:18;
               a.bold=title;
               if(!kindOf(sh)&&typeof sh.SetFill==='function')sh.SetFill(S.CreateNoFill());
             }
           }else if(!kindOf(sh)){
-            a.fillColor=({card:v.cardBg,tint:v.cardElevated,rule:v.border,ring:v.cardElevated,
+            a.fillColor=({card:v.cardBg,tint:v.cardElevated,rule:v.border,ring:v.cardElevated,pill:v.pillBg,node:v.cardElevated,coreNode:v.cardElevated,
                           panel:v.primary,green:v.accent2,orange:v.accent3})[role]||args.accentColor||v.accent;
             if(role==='ring'&&typeof sh.SetOutLine==='function')sh.SetOutLine(S.CreateStroke(9525,fillOf(v.border)));
-            if(role==='card'&&typeof sh.SetOutLine==='function')sh.SetOutLine(S.CreateStroke(6350,fillOf(v.border)));
+            if(role==='card'&&sh.SetOutLine)sh.SetOutLine(S.CreateStroke(0,S.CreateNoFill()));
+            if((role==='node'||role==='coreNode')&&sh.SetOutLine)
+              sh.SetOutLine(S.CreateStroke(19050,fillOf(role==='coreNode'?v.accent2:v.accent)));
+            if(inverseEnd&&role==='card')a.fillColor='#1B263C';
+            if(inverseEnd&&role==='accent')a.fillColor='#96BBD8';
+            if(role==='orbit'||role==='frame'){
+              delete a.fillColor;sh.SetFill(S.CreateNoFill());sh.SetOutLine(S.CreateStroke(role==='orbit'?5715:9525,fillOf(v.border)));
+            }
           }
         }else if(!kindOf(sh)&&!hasText)a.fillColor=args.accentColor||colors[3];
         styleShape(sh,a);
@@ -1416,8 +1606,8 @@ edit(function(){
         if(typeof tbl.SetShadow==='function')tbl.SetShadow(null);
         for(var r=0;r<tbl.GetRowsCount();r++)for(var c=0;c<tbl.GetColumnsCount();c++){
           var cell=tbl.GetRow(r).GetCell(c);if(!cell)continue;
-          paintCell(cell,r,v,fillOf);
-          styleShape(cell,{fontFamily:args.fontFamily||v.bodyFont,textColor:r?v.ink:v.onPrimary,bold:r===0});
+          paintCell(cell,r,tbl.GetRowsCount(),v,fillOf);
+          styleShape(cell,{fontFamily:args.fontFamily||v.bodyFont,textColor:r?v.bodyInk:tableHeading(v),bold:r===0});
         }
       });
       sl.GetAllCharts().forEach(function(ch){
@@ -1458,11 +1648,14 @@ const char* const kSlidesReadScript = R"JS(
 var p=S.GetPresentation(),n=p.GetSlidesCount(),out=[];
 for(var i=0;i<n;i++){var sl=p.GetSlideByIndex(i),parts=partsOf(sl),o={slide:i+1,title:'',body:[]},other=[];
   if(n===1)o.blank=blankSlide(sl);
-  var semantic=false;
+  var semantic=false,pendingLead='';
   p.GetSlideByIndex(i).GetAllShapes().forEach(function(s){
-    var m=/^oo:(cover|agenda|section|bullets|compare|metrics|timeline|table|chart|ending):([a-zA-Z0-9]+)(?::.+)?$/.exec(s.GetName());if(!m)return;
+    var m=/^oo:(cover|agenda|section|bullets|compare|metrics|bento|diagram|timeline|table|chart|summary|ending):([a-zA-Z0-9]+)(?::.+)?$/.exec(s.GetName());if(!m)return;
     semantic=true;o.layout=m[1];var key=m[2],lines=linesOf(s),value=lines.join(' ');if(!value)return;
-    if(key==='badgeText'||key==='number'||key==='overview'||key==='inverse')return;
+    if(key==='seal'||key==='badgeText'||key==='number'||key==='overview'||key==='connector')return;
+    if(key==='inverse'){if(o.layout!=='cover')return;key='footer';}
+    if(key==='pointLead'){pendingLead=value;return;}
+    if(key==='point'&&pendingLead){lines[0]=pendingLead+lines[0];pendingLead='';}
     if(key==='splitTitle')key='title';
     if(key==='splitTag')key='eyebrow';
     var step=/^step([0-3])(label|title|detail)$/.exec(key);
@@ -1470,7 +1663,7 @@ for(var i=0;i<n;i++){var sl=p.GetSlideByIndex(i),parts=partsOf(sl),o={slide:i+1,
       if(step[2]!=='label')o.body.push(value);return;}
     if(key==='point'){o.points=(o.points||[]).concat(lines);o.body=o.body.concat(lines);return;}
     if(key==='leftPoint'||key==='rightPoint'){var list=key+'s';o[list]=(o[list]||[]).concat(lines);o.body=o.body.concat(lines);return;}
-    var card=/^card([0-2])(value|label|detail)$/.exec(key);
+    var card=/^card([0-3])(value|label|title|tag|detail)$/.exec(key);
     if(card){if(!o.cards)o.cards=[];var j=+card[1];o.cards[j]=o.cards[j]||{};o.cards[j][card[2]]=value;o.body.push(value);return;}
     if(key!=='rule')o[key]=value;
   });
@@ -1552,171 +1745,307 @@ edit(function(){
     var l=master.GetLayout(i);if(l.GetLayoutType()==='blank'){slide.ApplyLayout(l);break;}
   }
   slide.RemoveAllObjects();
-  var serial=0,suffix=Date.now().toString(36),colors=[v.accent,v.accent2,v.accent3];
-  var points=args.points||[],split=v.coverStyle==='split',hero=v.dark?v.ink:v.primary;
+  var serial=0,suffix=Date.now().toString(36),points=args.points||[],cards=args.cards||[],steps=args.steps||[];
+  var split=v.coverStyle==='split',paper=v.coverStyle==='frame',linear=v.coverStyle==='linear',night=v.coverStyle==='keynote';
+  var closing=layout==='ending'||layout==='summary',ink=v.ink,body=v.bodyInk||ink,muted=v.muted;
+  var hero=v.dark?ink:v.primary,accent=v.accent,bg=v.canvas,surface=v.cardBg;
+  if(closing&&split){
+    bg=v.primary;surface='#1B263C';ink=v.onPrimary;body=v.onPrimaryMuted;muted='#A5B6CE';accent='#96BBD8';
+  }
   function color(hex){var n=parseInt(hex.slice(1),16);return S.CreateRGBColor(n>>16,(n>>8)&255,n&255);}
   function fill(hex){return hex?S.CreateSolidFill(color(hex)):S.CreateNoFill();}
   function X(x){return Math.round(x*W);}
   function Y(y){return Math.round(y*H);}
   function pad(n){return n<10?'0'+n:String(n);}
-  function shape(role,x,y,w,h,bg,kind,edge){
-    var s=S.CreateShape(kind||'rect',X(w),Y(h),fill(bg),S.CreateStroke(edge?6350:0,fill(edge)));
-    s.SetPosition(X(x),Y(y));slide.AddObject(s);s.SetShadow(null);
-    s.SetName('oo:'+layout+':'+role+':'+suffix+'-'+(++serial));return s;
+  function name(obj,role){obj.SetName('oo:'+layout+':'+role+':'+suffix+'-'+(++serial));}
+  function shape(role,x,y,w,h,tone,kind,edge,pt){
+    var s=S.CreateShape(kind||'rect',X(w),Y(h),fill(tone),S.CreateStroke(edge?Math.round(12700*pt):0,fill(edge)));
+    s.SetPosition(X(x),Y(y));slide.AddObject(s);s.SetShadow(null);name(s,role);
+    if(kind==='roundRect'&&s.GetGeometry){
+      var geometry=s.GetGeometry();
+      if(geometry&&geometry.SetAdjValue)geometry.SetAdjValue('adj',role==='pill'?50000:Math.min(17000,Math.round(12000000000/Math.min(X(w),Y(h)))));
+    }
+    return s;
   }
-  function text(role,value,x,y,w,h,size,hex,bold,center){
-    if(value===undefined||value===null||String(value).trim()==='')return;
+  function card(x,y,w,h){shape('card',x,y,w,h,surface,'roundRect');}
+  function rule(x,y,w,c){shape('rule',x,y,w,12700/H,c);}
+  function units(value){
+    return String(value).split('').reduce(function(n,c){return n+(c.charCodeAt(0)<128 ? .57:1);},0);
+  }
+  function run(para,str,size,tone,bold){
+    var r=S.CreateRun();r.AddText(String(str));r.SetFontFamily(bold?v.headingFont:v.bodyFont);
+    r.SetFontSize(Math.round(size*2));r.SetBold(!!bold);r.SetColor(color(tone));para.AddElement(r);
+  }
+  function lead(value){
+    var line=String(value),cut=line.indexOf('：');
+    return cut>0&&cut<line.length-1&&line.indexOf('【待填')!==0?[line.slice(0,cut+1),line.slice(cut+1).trim()]:[line,''];
+  }
+  // 文字以半磅设置。只在实际宽高不足时收缩，普通正文不继承母版的粗体。
+  function text(role,value,x,y,w,h,size,tone,bold,center,rich){
+    if(value==null||!String(value).trim())return;
     var s=shape(role,x,y,w,h);s.SetPaddings(0,0,0,0);s.SetVerticalTextAlign('center');
-    var para=s.GetDocContent().GetElement(0),run=S.CreateRun();
+    var para=s.GetDocContent().GetElement(0),length=units(value);
     para.SetJc(center?'center':'left');
-    var length=String(value).split('').reduce(function(n,c){return n+(c.charCodeAt(0)<128 ? .57 : 1);},0);
-    while(size>11&&Math.ceil(length*size*12700/X(w))*size*15875>Y(h))size--;
-    run.AddText(String(value));run.SetFontFamily(bold?v.headingFont:v.bodyFont);run.SetFontSize(size*2);
-    run.SetBold(!!bold);run.SetColor(color(hex));para.AddElement(run);
+    while(size>9&&Math.ceil(length*size*13000/X(w))*size*15900>Y(h))size-=.5;
+    var pair=rich&&lead(value);
+    if(pair&&pair[1]){
+      run(para,pair[0],size,ink,true);run(para,pair[1],size,body,false);
+    }else run(para,value,size,tone,bold);
+    return s;
   }
-  function rule(x,y,w,h,c){shape(c===v.border?'rule':c===v.accent2?'green':c===v.accent3?'orange':'accent',x,y,w,h,c);}
-  function card(x,y,w,h,c){
-    shape('card',x,y,w,h,v.cardBg,'roundRect',v.border);
-    if(c)rule(x+.016,y,w-.032,28575/H,c);
+  function disc(value,x,y,d,solid){
+    var w=d*H/W;
+    shape(solid?'accent':'tint',x,y,w,d,solid?accent:v.cardElevated,'ellipse');
+    text('number',value,x,y,w,d,solid?17:12,solid?(v.dark||closing&&split?bg:'#FFFFFF'):hero,true,true);
   }
-  function circle(cx,cy,d,bg,edge){
-    var w=d*H/W;shape('ring',cx-w/2,cy-d/2,w,d,bg,'ellipse',edge);
+  function pill(role,value,x,y,w){
+    if(!value)return;
+    shape('pill',x,y,w,.052,v.pillBg,'roundRect');
+    text(role,value,x+.005,y,w-.01,.052,11,v.pillText,true,true);
   }
-  function halo(cx,cy,d){
-    circle(cx,cy,d,v.dark?v.cardBg:v.cardElevated,v.border);
-    circle(cx,cy,d*.73,v.canvas,v.border);circle(cx,cy,d*.46,v.cardElevated,v.border);
-    circle(cx,cy,d*.19,v.cardBg,v.border);
+  function seal(x,y){
+    var d=.08,w=d*H/W;
+    shape('accent',x,y,w,d,accent);
+    text('seal','雅',x,y,w,d,19,'#FFFFFF',true,true);
   }
-  function badge(value,x,y,w,h){
-    shape('tint',x,y,w,h,v.cardElevated,'roundRect');
-    text('badgeText',value,x,y,w,h,13,hero,true,true);
+  function foot(x,y,w,center){
+    text('footer',[args.note,args.footer].filter(Boolean).join('   ·   '),x,y,w,.068,11,muted,false,center);
   }
-  function list(agenda){
-    var x=agenda ? .39 : .065,w=.935-x,n=points.length,row=.535/Math.max(3,n);
-    points.forEach(function(line,j){
-      var y=.31+j*row;
-      if(!agenda&&n>=2&&n<=3){
-        var cw=(w+.022)/n-.022,cx=x+j*(cw+.022);
-        card(cx,.335,cw,.425,colors[j]);badge(pad(j+1),cx+.024,.391,.055,.073);
-        text('point',line,cx+.024,.49,cw-.048,.2,20,v.ink,true);
-      }else{
-        card(x,y,w,row*.84);badge(pad(j+1),x+.014,y+row*.12,.052,row*.6);
-        text('point',line,x+.088,y,w-.11,row*.84,18,v.ink,true);
+  function background(){
+    var gradient=(layout==='cover'||closing&&!points.length)&&(linear||night||paper);
+    if(gradient&&S.CreateLinearGradientFill&&S.CreateGradientStop){
+      var stops=linear?['#10222B',bg,'#26244D']:night?['#08101E',bg,'#102253']:[bg,bg,'#DFDFD5'];
+      slide.SetBackground(S.CreateLinearGradientFill(stops.map(function(c,i){return S.CreateGradientStop(color(c),i*50000);}),linear?18900000:paper?5400000:0));
+    }else slide.SetBackground(fill(bg));
+    if(night&&layout==='cover'){
+      // 极细交错轨道保留为独立可编辑椭圆。
+      [-27,18,39].forEach(function(angle,j){
+        var orbit=shape('orbit',.365-j*.008,.317+j*.018,.46-j*.032,.35,null,'ellipse','#162D4A',.45);
+        orbit.SetRotation(angle);
+      });
+      [[.42,.349],[.685,.696],[.754,.389]].forEach(function(dot){
+        shape('star',dot[0],dot[1],.009*H/W,.009,'#316184','ellipse');
+      });
+    }
+    if(paper&&(layout==='cover'||closing&&!points.length))
+      shape('frame',.039,.065,.922,.87,null,'rect',v.border,.75);
+  }
+  function cover(){
+    if(split){
+      shape('panel',0,0,.32,1,v.primary);rule(.05,.116,.04,accent);
+      text('splitTag',args.eyebrow||'EXECUTIVE BRIEF',.05,.135,.24,.06,11,v.onPrimaryMuted,true);
+      text('inverse',args.footer,.05,.71,.225,.16,12,v.onPrimaryMuted);
+      text('title',args.title,.37,.2,.56,.235,v.coverSize,ink,true);
+      text('subtitle',args.subtitle,.37,.45,.56,.14,16,muted);
+      rule(.37,.625,.56,v.border);text('note',args.note,.37,.65,.56,.15,15,hero,true);
+    }else if(linear){
+      var items=cards.length?cards:points.slice(0,4).map(function(line){var p=lead(line);return {title:p[0],detail:p[1]};});
+      var width=items.length ? .51:.81;
+      pill('eyebrow',args.eyebrow||'PRODUCT BRIEF',.06,.185,.275);
+      var titleWidth=width;
+      if(units(args.title)*v.coverSize*12700>X(width))
+        titleWidth=Math.min(width,Math.max(.355,units(args.title)*v.coverSize*7600/W));
+      text('title',args.title,.06,.26,titleWidth,.25,v.coverSize,ink,true);
+      text('subtitle',args.subtitle,.06,.52,width,.14,16,muted);
+      if(items.length){
+        card(.615,.185,.33,.64);
+        text('badgeText',cards.length?'METRICS':'HIGHLIGHTS',.64,.21,.28,.055,10,v.accent2,true);
+        items.forEach(function(item,j){
+          var h=.51/items.length,y=.28+j*h,role='card'+j,offset=(h-.1)/2;
+          shape('tint',.638,y,.284,h-.014,v.cardElevated,'roundRect');
+          text(role+(item.value?'value':'title'),item.value||item.title||item.label,.654,y+offset,.25,.048,16,j%2?accent:v.accent2,true);
+          text(role+'detail',[item.value&&(item.title||item.label),item.detail,item.tag].filter(Boolean).join(' · '),.654,y+offset+.046,.25,.042,11,muted);
+        });
       }
+      foot(.06,.85,.86);
+    }else if(paper){
+      seal(.086,.193);text('eyebrow',args.eyebrow,.147,.195,.72,.075,11,muted);
+      text('title',args.title,.086,.315,.81,.248,v.coverSize,ink,true);
+      text('subtitle',args.subtitle,.086,.564,.8,.107,16,body);foot(.086,.807,.81);
+    }else{
+      var gold=night?v.accent2:accent;
+      text('eyebrow',args.eyebrow||'PRESENTATION',.12,.285,.76,.06,11,gold,true,true);
+      rule(.455,.355,.09,gold);
+      text('title',args.title,.057,.375,.886,.174,v.coverSize,ink,true,true);
+      text('subtitle',args.subtitle,.11,.551,.78,.088,18,muted,false,true);foot(.1,.858,.8,true);
+    }
+  }
+  function header(){
+    var heads={agenda:'AGENDA',bullets:'KEY POINTS',compare:'COMPARISON',metrics:'METRICS',bento:'OVERVIEW',
+               diagram:'PROCESS',timeline:'ROADMAP',table:'DATA',chart:'INSIGHTS'};
+    text('eyebrow',args.eyebrow||heads[layout],.055,.049,.89,.05,11,accent,true);
+    text('title',args.title,.055,.095,.89,.08,v.titleSize,ink,true);
+    text('subtitle',args.subtitle,.055,.17,.89,.056,12.5,muted);
+  }
+  function metrics(){
+    var step=.908/Math.max(1,cards.length),w=step-.018;
+    cards.forEach(function(item,j){
+      var x=.055+j*step,role='card'+j;
+      card(x,.265,w,.51);disc(pad(j+1),x+.024,.31,.074,false);
+      var numberSize=Math.min(v.numberSize,Math.floor(X(w-.048)/(13000*Math.max(1,units(item.value||'')))));
+      text(role+'value',item.value,x+.024,.418,w-.048,.119,numberSize,hero,true);
+      text(role+'label',item.label||item.title,x+.024,.529,w-.048,.071,16,ink,true);
+      text(role+'detail',item.detail,x+.024,.595,w-.048,.151,13,muted);
     });
+    text('note',args.note,.055,.81,.89,.085,14,v.highlight,true);
+  }
+  function bento(){
+    var items=cards.length?cards:points.map(function(line){
+      var p=lead(line);return {title:p[1]?p[0].slice(0,-1):p[0],detail:p[1]};
+    });
+    items.forEach(function(item,j){
+      var x=.055+(j%2)*.457,y=.265+Math.floor(j/2)*.326,w=items.length===3&&j===2 ? .89:.433;
+      var h=items.length===2 ? .49:.295,role='card'+j,tag=item.tag||item.value,tw=tag?Math.max(.078,units(tag)*.012+.026):0;
+      card(x,y,w,h);disc(pad(j+1),x+.024,y+.04,.072,false);
+      text(role+(item.title?'title':'label'),item.title||item.label,x+.079,y+.024,w-.112-tw,.106,17,ink,true);
+      pill(role+(item.tag?'tag':'value'),tag,x+w-.022-tw,y+.05,tw);
+      text(role+'detail',item.detail,x+.024,y+.131,w-.048,h-.158,14,body);
+    });
+  }
+  function insights(lines,x,y,w,h,role){
+    var pitch=h/Math.max(2,lines.length);
+    lines.forEach(function(line,j){
+      var top=y+j*pitch;
+      text('badgeText','▸',x,top,.015,pitch-.008,13,accent,true,true);
+      text(role,line,x+.023,top,w-.023,pitch-.008,14,body,false,false,true);
+    });
+  }
+  function diagram(){
+    var left=points.length||args.note,x=left ? .47:.18,w=left ? .475:.64;
+    insights(points,.055,.255,.38,args.note ? .445:.61,'point');
+    if(args.note){
+      card(.055,.75,.38,.136);text('note',args.note,.073,.755,.344,.126,12,body);
+    }
+    card(x,.265,w,.625);
+    var gap=.054,h=(.555-gap*(steps.length-1))/steps.length;
+    steps.forEach(function(step,j){
+      var y=.3+j*(h+gap),core=j===Math.floor(steps.length/2),tone=core?v.accent2:j===steps.length-1?v.accent3:accent;
+      var role='step'+j,dx=x+.05,dw=w-.1;
+      shape(core?'coreNode':'node',dx,y,dw,h,v.cardElevated,'roundRect',tone,1.5);
+      var label=step.label ? .075:0,th=step.detail?h*.45:h;
+      text(role+'label',step.label,dx+.008,y,label,th,10,body,true,true);
+      text(role+'title',step.title,dx+.01+label,y,dw-.02-label,th,15,core?tone:ink,true,true);
+      if(step.detail)text(role+'detail',step.detail,dx+.01,y+th,dw-.02,h-th,11,body,false,true);
+      if(j<steps.length-1)text('connector','↓',x,y+h,w,gap,18,core?v.accent2:accent,true,true);
+    });
+  }
+)JS"
+R"JS(
+  function compare(){
+    ['left','right'].forEach(function(side,j){
+      var x=.055+j*.457,w=.433;
+      card(x,.265,w,.62);
+      text(side+'Title',args[side+'Title']||(j?'方案':'现状'),x+.026,.307,w-.052,.085,21,j?accent:hero,true);
+      insights(args[side+'Points']||[],x+.022,.405,w-.044,.44,side+'Point');
+    });
+  }
+  function timeline(){
+    var pitch=.914/steps.length,w=pitch-.024;
+    steps.forEach(function(step,j){
+      var x=.055+j*pitch,role='step'+j;
+      card(x,.27,w,.596);
+      text('badgeText','STEP '+pad(j+1),x+.017,.303,w-.034,.046,11,j===steps.length-1?v.accent2:accent,true);
+      text(role+'title',step.title,x+.017,.35,w-.034,.119,16,ink,true);
+      text(role+'detail',step.detail,x+.017,.48,w-.034,.256,14,body);
+      pill(role+'label',step.label,x+.017,.767,Math.min(w-.034,Math.max(.101,units(step.label||'')*.012+.025)));
+      if(j<steps.length-1)text('connector','→',x+w,.513,.024,.076,16,muted,true,true);
+    });
+    if(points.length)text('point',points.join(' · '),.055,.868,.89,.055,12,body);
   }
   function table(){
     var data=[args.headers].concat(args.rows),cols=args.headers.length,rows=data.length;
-    var tbl=S.CreateTable(rows,cols),width=X(.87),height=Y(Math.min(.43,.099*rows));
+    var tbl=S.CreateTable(rows,cols),width=X(.89),height=Y(Math.min(.56,.103*rows));
     if(!slide.AddObject(tbl))throw new Error('无法插入摘要表');
-    if(typeof tbl.SetShadow==='function')tbl.SetShadow(null);
+    name(tbl,'table');if(tbl.SetShadow)tbl.SetShadow(null);
+    var numeric=[],weights=[],total=0;
+    args.headers.forEach(function(head,c){
+      var values=args.rows.map(function(row){return String(row[c]).trim();}).filter(Boolean);
+      numeric[c]=values.length>0&&values.every(function(s){return /^[￥¥$€(（+\-−]*\s*\d[\d,.]*(?:%|％|万|亿|元|万元|亿元|倍|pp|x|×)?[)）]?$/.test(s);});
+      var max=values.reduce(function(n,val){return Math.max(n,units(val));},units(head));
+      weights[c]=Math.min(17,Math.max(7,max+2));total+=weights[c];
+    });
+    weights.forEach(function(weight,c){tbl.SetColumnWidth(c,Math.round(width*weight/total));});
     data.forEach(function(row,r){
       row.forEach(function(value,c){
-        var cell=tbl.GetRow(r).GetCell(c),para=cell.GetContent().GetElement(0),run=S.CreateRun();
-        paintCell(cell,r,v,fill);
-        run.AddText(String(value));run.SetFontFamily(r?v.bodyFont:v.headingFont);
-        run.SetFontSize(rows>6?24:30);run.SetColor(color(r?v.ink:v.onPrimary));run.SetBold(!r);
-        para.AddElement(run);
+        var cell=tbl.GetRow(r).GetCell(c),para=cell.GetContent().GetElement(0);
+        paintCell(cell,r,rows,v,fill);
+        para.SetJc(numeric[c]?'right':'left');
+        if(numeric[c]&&cell.SetCellMarginRight)cell.SetCellMarginRight(245);
+        if(cell.SetVerticalAlign)cell.SetVerticalAlign('center');
+        run(para,value,rows>6?12:14,r?body:tableHeading(v),!r);
       });
+      tbl.GetRow(r).SetHeight(Math.round(height/rows));
     });
-    for(var c=0;c<cols;c++)tbl.SetColumnWidth(c,Math.round(width/cols));
-    for(var r=0;r<rows;r++)tbl.GetRow(r).SetHeight(Math.round(height/rows));
-    tbl.SetSize(width,height);tbl.SetPosition(X(.065),Y(.31));
-    if(args.note){
-      shape('tint',.065,.77,.87,.086,v.cardElevated,'roundRect');
-      text('note',args.note,.085,.77,.83,.086,16,hero,true);
-    }
+    tbl.SetSize(width,height);tbl.SetPosition(X(.055),Y(.275));
+    text('note',args.note,.055,.85,.89,.054,11,muted);
   }
   function chart(){
-    var type=args.chartType||'bar',series=args.series;
+    var type=args.chartType||'bar',series=args.series,side=points.length||args.note;
     var ch=S.CreateChart(type,series.map(function(s){return s.values;}),series.map(function(s){return s.name;}),
-                         args.categories,X(.54),Y(.49),2);
-    ch.SetPosition(X(.065),Y(.32));slide.AddObject(ch);paintChart(ch,v,series.length,type);
-    card(.655,.31,.28,.52,v.accent);
-    text('note',args.note||'核心洞察',.678,.365,.234,.14,22,hero,true);
-    points.slice(0,3).forEach(function(line,j){text('point',line,.678,.515+j*.095,.234,.09,15,v.ink);});
-  }
-  slide.SetBackground(fill(v.canvas));
-  if(layout==='cover'){
-    if(split){
-      shape('panel',0,0,.36,1,v.primary);
-      text('splitTag',args.eyebrow||'EXECUTIVE BRIEF',.042,.16,.28,.07,13,v.onPrimaryMuted,true);
-      text('splitTitle',args.title,.042,.28,.278,.41,34,v.onPrimary,true);
-      text('subtitle',args.subtitle,.426,.31,.49,.25,26,v.ink,true);
-      rule(.426,.622,.49,9525/H,v.border);text('note',args.note,.426,.65,.49,.12,15,v.muted);
-    }else{
-      if(v.coverStyle==='halo')rule(0,0,1,.005,v.accent);
-      else rule(.061,.18,.007,.5,v.accent);
-      halo(.784,.447,.63);
-      text('eyebrow',args.eyebrow||'PRESENTATION',.095,.185,.48,.07,14,v.accent,true);
-      text('title',args.title,.095,.275,.49,.245,42,v.ink,true);
-      text('subtitle',args.subtitle,.095,.55,.49,.14,20,v.muted);
-      rule(.095,.763,.81,9525/H,v.border);text('note',args.note,.095,.78,.81,.079,14,v.muted);
+                         args.categories,X(side ? .50:.89),Y(.64),2);
+    ch.SetPosition(X(.055),Y(.265));slide.AddObject(ch);name(ch,'chart');paintChart(ch,v,series.length,type,args.categories.length);
+    // 自动缩轴会夸大柱高差异。只对全非负的新柱图设置零基线，换主题不动用户的轴范围。
+    if(type==='bar'&&ch.Chart&&ch.Chart.chart&&series.every(function(s){return s.values.every(function(n){return n>=0;});})){
+      var axis=ch.Chart.chart.plotArea.getVerticalAxis();
+      if(axis&&axis.scaling&&axis.scaling.setMin)axis.scaling.setMin(0);
     }
-  }else if(layout==='ending'){
-    if(v.dark)halo(.86,.21,.36);
-    text('eyebrow',args.eyebrow||'CLOSING',.25,.214,.5,.065,13,v.muted,true,true);
-    rule(.46,.305,.08,.008,v.accent);text('title',args.title,.11,.343,.78,.17,42,v.ink,true,true);
-    text('subtitle',args.subtitle,.15,.534,.7,.11,20,v.muted,false,true);
-    text('note',args.note,.12,.721,.76,.09,14,v.muted,false,true);
-  }else if(layout==='section'){
-    rule(.067,.177,.009,.546,v.accent);
-    text('eyebrow',args.eyebrow||'01',.115,.141,.71,.24,86,v.border,true);
-    text('title',args.title,.12,.395,.79,.15,36,hero,true);
-    text('subtitle',args.subtitle,.12,.59,.79,.11,20,v.muted);
+    text('note',args.note,.59,.266,.355,.094,15,hero,true);
+    insights(points,.59,args.note ? .37:.26,.355,args.note ? .5:.62,'point');
+  }
+  function list(summary){
+    var n=points.length,columns=!summary&&n>=2&&n<=3;
+    var start=summary ? .348:.267,pitch=(.895-start)/Math.max(n,summary?3:2);
+    points.forEach(function(line,j){
+      var pair=lead(line);
+      if(columns){
+        var w=.912/n-.022,x=.055+j*(w+.022),h=pair[1] ? .49:.32;
+        card(x,.29,w,h);disc(pad(j+1),x+.024,.34,.073,false);
+        text(pair[1]?'pointLead':'point',pair[0],x+.024,.426,w-.048,pair[1] ? .105:.165,19,ink,true);
+        text('point',pair[1],x+.024,.533,w-.048,.206,15,body);
+      }else{
+        var y=start+j*pitch,bh=pitch*.88,d=Math.min(.079,bh*.62),lx=summary ? .094:.055,rw=1-2*lx;
+        card(lx,y,rw,bh);disc(j+1,lx+.023,y+(bh-d)/2,d,true);
+        if(summary&&pair[1]){
+          text('pointLead',pair[0],lx+.087,y+bh*.1,rw-.11,bh*.38,16,ink,true);
+          text('point',pair[1],lx+.087,y+bh*.47,rw-.11,bh*.42,13,body);
+        }else text('point',line,lx+.087,y,rw-.11,bh,summary?16:15,summary?ink:body,summary,false,true);
+      }
+    });
+  }
+  function ending(){
+    if(points.length>=2||layout==='summary'&&points.length){
+      text('eyebrow',args.eyebrow||'SUMMARY',.12,.083,.76,.059,11,accent,true,true);
+      text('title',args.title,.07,.146,.86,.107,33,ink,true,true);
+      text('subtitle',args.subtitle,.11,.246,.78,.063,14,muted,false,true);
+      list(true);foot(.1,.891,.75,true);
+    }else{
+      text('eyebrow',args.eyebrow,.15,.226,.7,.056,12,accent,true,true);
+      text('title',args.title,.065,.304,.87,.171,40,ink,true,true);
+      text('subtitle',args.subtitle||points[0],.12,.482,.76,.088,17,muted,false,true);
+      if(paper)seal(.5-.04*H/W,.615);else rule(.456,.622,.088,accent);
+      foot(.12,.76,.76,true);
+    }
+  }
+  background();
+  if(layout==='cover')cover();
+  else if(closing)ending();
+  else if(layout==='section'){
+    text('eyebrow',args.eyebrow,.105,.24,.78,.082,19,accent,true);
+    text('title',args.title,.105,.33,.79,.19,36,ink,true);
+    text('subtitle',args.subtitle,.105,.536,.79,.135,20,muted);
   }else{
-    var heads={agenda:'AGENDA',bullets:'KEY POINTS',compare:'COMPARISON',metrics:'METRICS',
-               timeline:'ROADMAP',table:'SUMMARY',chart:'INSIGHTS'};
-    text('eyebrow',args.eyebrow||heads[layout],.065,.052,.87,.052,13,v.accent,true);
-    if(split)shape('tint',.052,.116,.896,.116,v.cardElevated,'roundRect');
-    text('title',args.title,.065,.114,.87,.117,28,hero,true);
-    rule(.065,.253,.87,9525/H,v.border);
-    if(layout==='agenda'){
-      shape('panel',.065,.31,.29,.514,v.primary,'roundRect');
-      text('overview','OVERVIEW / 汇报目录',.092,.38,.236,.098,17,v.onPrimary,true);
-      rule(.092,.505,.06,.006,v.accent);
-      text('inverse',args.subtitle||args.title,.092,.535,.236,.18,18,v.onPrimaryMuted);
-      list(true);
-    }else if(layout==='compare'){
-      ['left','right'].forEach(function(side,j){
-        var x=.065+j*.465,w=.405;card(x,.32,w,.49,j?v.accent:hero);
-        text(side+'Title',args[side+'Title']||(j?'方案':'现状'),x+.026,.36,w-.052,.09,21,j?v.accent:hero,true);
-        var lines=args[side+'Points']||[],row=.303/Math.max(2,lines.length);
-        lines.forEach(function(line,k){text(side+'Point',line,x+.026,.465+k*row,w-.052,row,17,v.ink);});
-      });
-      circle(.5,.564,.094,v.cardElevated,v.border);
-      shape('accent',.486,.545,.028,.038,v.accent,'rightArrow');
-    }else if(layout==='metrics'){
-      var cards=args.cards||[],cw=.89/Math.max(2,cards.length)-.02;
-      cards.forEach(function(item,j){
-        var x=.065+j*(cw+.02);card(x,.32,cw,.43,colors[j]);
-        badge('KPI '+pad(j+1),x+cw/2-.05,.36,.1,.057);
-        text('card'+j+'value',item.value||'【待填】',x+.01,.426,cw-.02,.13,item.value?40:19,colors[j],true,true);
-        text('card'+j+'label',item.label,x+.014,.56,cw-.028,.07,18,v.ink,true,true);
-        text('card'+j+'detail',item.detail,x+.014,.642,cw-.028,.08,14,v.muted,false,true);
-      });
-      text('note',args.note,.065,.778,.87,.075,14,v.muted);
-    }else if(layout==='timeline'){
-      var steps=args.steps,w=.89/steps.length;
-      rule(.055+w/2,.447,.89-w,.004,v.border);
-      steps.forEach(function(step,j){
-        var x=.065+j*w,mid=x+(w-.02)/2,c=colors[j%3];
-        text('step'+j+'label',step.label||'PHASE '+pad(j+1),x,.32,w-.02,.06,14,c,true,true);
-        circle(mid,.449,.082,v.cardElevated,c);
-        text('number',j+1,mid-.02,.408,.04,.082,16,hero,true,true);
-        card(x,.54,w-.02,.264,c);
-        text('step'+j+'title',step.title,x+.012,.57,w-.044,.09,18,v.ink,true,true);
-        text('step'+j+'detail',step.detail,x+.012,.667,w-.044,.112,14,v.muted,false,true);
-      });
-    }else if(layout==='table')table();
+    header();
+    if(layout==='metrics')metrics();
+    else if(layout==='bento')bento();
+    else if(layout==='diagram')diagram();
+    else if(layout==='compare')compare();
+    else if(layout==='timeline')timeline();
+    else if(layout==='table')table();
     else if(layout==='chart')chart();
     else list(false);
   }
   var removeFirst=replace&&p.GetSlidesCount()===2&&blankSlide(p.GetSlideByIndex(0));
-  var left=split&&layout==='cover' ? .426 : .065;
-  rule(left,.898,.935-left,9525/H,v.border);
-  text('footer',args.footer,left,.912,.78-left,.058,12,v.muted);
-  text('pageLabel',args.pageLabel||(removeFirst?'01 / 01':pad(at+1)+' / '+pad(p.GetSlidesCount())),.825,.912,.11,.058,12,v.muted,true,true);
+  if(layout!=='cover')text('pageLabel',args.pageLabel||(removeFirst?'01 / 01':pad(at+1)+' / '+pad(p.GetSlidesCount())),.855,.928,.09,.043,9,muted,false,true);
   if(removeFirst){p.RemoveSlides(0,1);at=0;}
   return {slide:at+1,layout:layout,count:p.GetSlidesCount()};},'slide_added');
 )JS";
@@ -1727,8 +2056,37 @@ edit(function(){var p=S.GetPresentation(),slide=p.GetSlideByIndex(+args.slide-1)
   var target=tagged.length?tagged.filter(function(s){
     var key=s.GetName().split(':')[2];return key===args.part||(args.part==='title'&&key==='splitTitle');
   })[0]:partsOf(slide)[args.part];
+  if(!target&&args.part==='body'){
+    target=tagged.find(function(s){return /^oo:[^:]+:(point|leftPoint|rightPoint|card\d+detail|step\d+detail):/.test(s.GetName());})
+      ||tagged.find(function(s){return /^oo:[^:]+:(card\d+(title|label|value)|step\d+title):/.test(s.GetName());});
+  }
   if(!target)return {refused:'no_placeholder',slide:+args.slide,part:args.part};
-  var lines=args.points?args.points:String(args.text).replace(/\r\n?/g,'\n').split('\n');setLines(target,lines);
+  var lines=args.points?args.points:String(args.text).replace(/\r\n?/g,'\n').split('\n');
+  // 在现有文字段上改字，保留字号、颜色、对齐和导语层次。
+  function replaceText(sh,line){
+    var dc=sh.GetDocContent(),para=dc.GetElement(0),runs=[];
+    for(var i=0;para&&i<para.GetElementsCount();i++){
+      var run=para.GetElement(i);
+      if(run&&run.SetText&&run.GetText&&run.GetText())runs.push(run);
+    }
+    if(!runs.length||dc.GetElementsCount()!==1){setLines(sh,[line]);return;}
+    var cut=runs.length>1?line.indexOf('：'):-1;
+    runs[0].SetText(cut>0?line.slice(0,cut+1):line);
+    for(var j=1;j<runs.length;j++)runs[j].SetText(j===1&&cut>0?line.slice(cut+1):'');
+  }
+  function replaceField(sh,line){
+    var preceding=tagged[tagged.indexOf(sh)-1],cut=line.indexOf('：');
+    if(preceding&&preceding.GetName().split(':')[2]==='pointLead'&&cut>0){
+      replaceText(preceding,line.slice(0,cut+1));line=line.slice(cut+1);
+    }
+    replaceText(sh,line);
+  }
+  if(tagged.length&&lines.length===1)replaceField(target,String(lines[0]));
+  else if(tagged.length&&args.part==='body'&&args.points&&lines.length>1){
+    var fields=tagged.filter(function(s){return /^oo:[^:]+:(point|leftPoint|rightPoint|card\d+detail):/.test(s.GetName());});
+    if(fields.length===lines.length)fields.forEach(function(s,j){replaceField(s,String(lines[j]));});
+    else setLines(target,lines);
+  }else setLines(target,lines);
   return {slide:+args.slide,part:args.part,lines:lines.length};},'slide_text_set');
 )JS";
 
@@ -1845,6 +2203,12 @@ edit(function(){var d=B.GetDocument();
 if(target){logic.RemoveSelection();target.Paragraph.SetThisElementCurrent();target.Paragraph.MoveCursorToEndPos(false);}
 var note=args.endnote?d.AddEndnote():d.AddFootnote();note.GetElement(0).AddText(args.text);return {};},'note_inserted');
 )JS", a);
+    } else if (name == "document.addChart") {
+        auto a = arguments;
+        const auto* pack = findStylePack(a.value("style").toString("keynote-swiss"));
+        if (pack && !a.contains("colors"))
+            a[a.contains("style") ? "colors" : "defaultColors"] = QJsonArray::fromStringList(wordStyleFor(documentStyle(*pack)).chartColors);
+        body = structureScript(kWordChartScript, a);
     } else if (name == "document.insertImage" || name == "slide.insertImage") {
         auto a = arguments; a["presentation"] = name == "slide.insertImage";
         body = officeScript("", R"JS(
@@ -1877,20 +2241,61 @@ var h=out.GetRange('A1:B1');h.SetBold(true);h.SetFillColor(C.CreateColorFromRGB(
         // and starts a new one, unless the cursor already sits in an empty one.
         QJsonObject layout = arguments;
         for (const char* key : {"text", "html", "position", "format"}) layout.remove(QLatin1String(key));
+        const QString html = arguments["html"].toString();
+        // 只读取转换器在首个元素上写入的内置风格 ID，正文片段也能沿用配色。
+        static const QRegularExpression draftStyle(R"re(^<[^>]+ data-oo-style="([a-z0-9-]+)">)re");
+        if (const auto* pack = findStylePack(draftStyle.match(html).captured(1))) {
+            const auto word = wordStyleFor(documentStyle(*pack));
+            layout["chartColors"] = QJsonArray::fromStringList(word.chartColors);
+            if (!word.pageBackground.isEmpty() && !layout.contains("pageBackground"))
+                layout["pageBackground"] = word.pageBackground;
+        }
+        if (html.contains("break-inside:avoid")) layout["keepRows"] = true;
         const QString paste = layout.isEmpty() ? QStringLiteral("pasteHtml(h,{},done)") : QStringLiteral(R"JS(
                 var before=paraIds(), initial=logic.GetCurrentParagraph();
                 var container=document.createElement('div');container.innerHTML=h;
                 var bodyTexts=new Set(Array.from(container.children).filter(function(e){return e.tagName==='P';}).map(function(e){return e.textContent.trim();}));
+                var tables=args.keepRows?B.GetDocument().GetAllTables():[];
+                var existing=new Set(tables.map(function(t){return t.GetInternalId();}));
+                var sourceTables=Array.from(container.querySelectorAll('table'));
                 pasteHtml(h,{},function(){try{
-                  logic.GetAllParagraphs({All:true}).forEach(function(p){
-                    if(before[p.GetId()]&&p!==initial)return;
-                    var para=B.GetByInternalId(p.GetId());if(!para||!bodyTexts.has(String(para.GetText()).trim()))return;
-                    textFormat(para.GetRange(),args);paraLayout(para,args);
-                  });done();
+                  if(args.chartColors)logic.openOfficeChartColors=args.chartColors;
+                  pageColor(args.pageBackground);
+                  if(args.keepRows){
+                    var added=B.GetDocument().GetAllTables().filter(function(t){return !existing.has(t.GetInternalId());});
+                    // HTML 导入会识别 thead，但不会把 CSS 的 avoid 写成 Word 的 cantSplit/keepNext。
+                    if(added.length===sourceTables.length)added.forEach(function(t,index){
+                      var src=sourceTables[index];
+                      if(!src.rows.length||src.rows.length!==t.GetRowsCount())return;
+                      for(var i=0;i<src.rows.length;i++){
+                        var row=t.GetRow(i),css=src.rows[i].style;
+                        // 导入器直接设置 Pr.TableHeader，桌面保存重放历史时需要一条对应的变更。
+                        if(i===0&&src.tHead&&row.Row){
+                          var Header=AscDFH.changesFactory[AscDFH.historyitem_TableRow_TableHeader];
+                          if(row.Row.Pr.TableHeader&&Header)
+                            AscCommon.History.Add(new Header(row.Row,undefined,true));
+                          else if(row.Row.SetHeader)row.Row.SetHeader(true);
+                        }
+                        if((css.breakInside==='avoid'||src.style.breakInside==='avoid')&&row.Row&&row.Row.SetCanSplit)
+                          row.Row.SetCanSplit(false);
+                        if(i===0&&css.breakAfter==='avoid')for(var c=0;c<row.GetCellsCount();c++)
+                          row.GetCell(c).GetContent().GetAllParagraphs().forEach(function(p){p.GetParaPr().SetKeepNext(true);});
+                      }
+                    });
+                  }
+                  if(has(args.font)||has(args.fontSize)||has(args.firstLineIndentChars)||has(args.lineHeight)||has(args.spaceBefore)||has(args.spaceAfter)){
+                    logic.GetAllParagraphs({All:true}).forEach(function(p){
+                      if(before[p.GetId()]&&p!==initial)return;
+                      var para=B.GetByInternalId(p.GetId());if(!para||!bodyTexts.has(String(para.GetText()).trim()))return;
+                      textFormat(para.GetRange(),args);paraLayout(para,args);
+                    });
+                  }
+                  done();
                 }catch(e){reply(false,'edit_failed',String(e));}})
             )JS");
         body = QStringLiteral("var t=%1,h=%2,pos=%3;"
-            "var done=function(){reply(true,'inserted',{length:t.length});};"
+            "var done=function(){if(!h&&typeof args!=='undefined'&&args.pageBackground)pageColor(args.pageBackground);"
+            "reply(true,'inserted',{length:t.length});};"
             "if(pos==='replaceDocument'){if(!logic||!h){reply(false,'editor_not_ready',null);return;}"
             "logic.SelectAll();if(!logic.IsSelectionUse()){reply(false,'selection_changed',null);return;}}"
             "if(pos==='end'){if(!logic){reply(false,'editor_not_ready',null);return;}"
@@ -1995,26 +2400,54 @@ reply(true,'raw_paragraphs',{lines:lines});
     } else if (name == QStringLiteral("sheet.printFit")) {
         body = officeScript(kSheetHelpers, kSheetPrintFitScript, arguments);
     } else if (name == "sheet.view") {
+        auto a = arguments;
+        if (const auto* pack = findStylePack(a.value("style").toString()))
+            a["chartColors"] = QJsonArray::fromStringList(wordStyleFor(documentStyle(*pack)).chartColors);
         body = officeScript(kSheetHelpers, R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
 edit(function(){
   if(has(args.sheet))sh.SetActive();
   sh.SetDisplayGridlines(bool(args.gridlines));
+  if(args.chartColors)sh.worksheet.openOfficeChartColors=args.chartColors;
   return {gridlines:bool(args.gridlines)};
 },'sheet_view');
-)JS", arguments);
+)JS", a);
     } else if (name == QStringLiteral("sheet.freeze")) {
         body = officeScript(kSheetHelpers, R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
 edit(function(){
   if(has(args.sheet))sh.SetActive();
-  var rows=+args.rows||0,cols=+args.columns||0,panes=sh.GetFreezePanes();
-  if(bool(args.unfreeze)||(!rows&&!cols))panes.Unfreeze();
+  var rows=+args.rows||0,cols=+(has(args.cols)?args.cols:args.columns)||0;
+  if(bool(args.unfreeze))rows=cols=0;
+  var panes=typeof sh.GetFreezePanes==='function'?sh.GetFreezePanes():null;
+  var method=!rows&&!cols?'Unfreeze':!cols?'FreezeRows':!rows?'FreezeColumns':'FreezeAt';
+  if(!panes||typeof panes[method]!=='function')return {refused:'freeze_unavailable'};
+  if(!rows&&!cols)panes.Unfreeze();
   else if(!cols)panes.FreezeRows(rows);
   else if(!rows)panes.FreezeColumns(cols);
+  // FreezeAt 冻结直到传入范围的右下角（含该格）。
   else panes.FreezeAt(sh.GetRange(name(rows-1,cols-1)));
-  return {rows:rows,columns:cols};
+  return {sheet:sh.GetName(),rows:rows,cols:cols,columns:cols};
 },'frozen');
+)JS", arguments);
+    } else if (name == "cells.validate") {
+        body = officeScript(kSheetHelpers, R"JS(
+var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
+edit(function(){
+  if(has(args.sheet))sh.SetActive();
+  var g=sh.GetRange(args.range);
+  if(g&&typeof g._checkProtection==='function'&&!g._checkProtection())return {refused:'validation_failed'};
+  if(!g||typeof g.GetValidation!=='function')return {refused:'validation_unavailable'};
+  var validation=g.GetValidation();
+  if(!validation||typeof validation.Add!=='function')return {refused:'validation_unavailable'};
+  // 不删除已设置的验证规则。Builder 接受列表数组并自行引用、转义与记录历史。
+  if(Array.isArray(validation.validations)&&validation.validations.some(function(v){return v.ranges&&v.ranges.length;}))
+    return {refused:'validation_exists'};
+  var added=validation.Add('xlValidateList',undefined,undefined,args.list);
+  if(!added||(typeof validation.GetType==='function'&&validation.GetType()!=='xlValidateList'))
+    return {refused:'validation_failed'};
+  return {sheet:sh.GetName(),range:args.range,items:args.list.length};
+},'validated');
 )JS", arguments);
     } else if (name == QStringLiteral("cells.conditionalFormat")) {
         body = officeScript(kSheetHelpers, R"JS(
@@ -2039,7 +2472,11 @@ edit(function(){if(has(args.sheet))sh.SetActive();var fc=sh.GetRange(args.range)
     } else if (name == QStringLiteral("cells.removeDuplicates")) {
         body = officeScript(kSheetHelpers, kCellsRemoveDuplicatesScript, arguments);
     } else if (name == QStringLiteral("chart.add")) {
-        body = officeScript(kSheetHelpers, kChartAddScript, arguments);
+        auto a = arguments;
+        const auto* pack = findStylePack(a.value("style").toString("keynote-swiss"));
+        if (pack) a[a.contains("style") ? "styleColors" : "defaultColors"] =
+            QJsonArray::fromStringList(wordStyleFor(documentStyle(*pack)).chartColors);
+        body = officeScript(kSheetHelpers, kChartAddScript, a);
     } else if (name == QStringLiteral("sheet.add")) {
         body = officeScript(kSheetHelpers, kSheetAddScript, arguments);
     } else if (name == QStringLiteral("sheet.rename")) {
@@ -2374,6 +2811,13 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
     if (code == "combined") return QString("已合并 %1 张表，共 %2 行。").arg(value["sheets"].toInt()).arg(value["rows"].toInt());
     if (code == "incompatible") return "至少需要两张表头相同的非空工作表，请检查表头。";
     if (code == "page_setup") return "已更新页面设置，可以撤销。";
+    if (code == "freeze_unavailable") return "当前表格引擎不支持冻结窗格。";
+    if (code == "validation_unavailable") return "当前表格引擎不支持原生下拉列表。";
+    if (code == "validation_exists") return "该区域已有数据验证，已保留原规则。";
+    if (code == "validation_failed") return "无法添加下拉列表，请检查区域和选项。";
+    if (code == "validated") return QString("已为 %1 设置 %2 个下拉选项。").arg(value["range"].toString()).arg(value["items"].toInt());
+    if (code == "filter_conflict") return "已有表格或筛选区域与目标冲突，已保留原设置。";
+    if (code == "filter_enabled") return QString("已启用 %1 的筛选按钮。").arg(value["range"].toString());
     if (code == "sheet_view") return value["gridlines"].toBool() ? "已显示默认网格线。" : "已隐藏默认网格线。";
     if (code == "frozen") return value["rows"].toInt() || value["columns"].toInt()
         ? QString("已冻结前 %1 行、前 %2 列。").arg(value["rows"].toInt()).arg(value["columns"].toInt()) : QString("已取消冻结窗格。");
@@ -2460,6 +2904,7 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
     if (code == QStringLiteral("deduped"))
         return QStringLiteral("已删除 %1 行重复的（每组留第一行），可以撤销。").arg(value.value(QStringLiteral("removed")).toInt());
     if (code == QStringLiteral("no_duplicates")) return QStringLiteral("没有重复的行，没有改动。");
+    if (code == "word_chart_added") return QString("已插入可编辑图表《%1》，可以撤销。").arg(value["title"].toString());
     if (code == QStringLiteral("chart_added")) {
         static const QHash<QString, QString> kinds{{QStringLiteral("column"), QStringLiteral("柱形图")}, {QStringLiteral("bar"), QStringLiteral("条形图")},
                                                    {QStringLiteral("line"), QStringLiteral("折线图")}, {QStringLiteral("pie"), QStringLiteral("饼图")},
@@ -2500,6 +2945,7 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
     if (code == QStringLiteral("cannot_dedupe")) return QStringLiteral("没能删除重复的行（范围里可能有合并的单元格或表格）。");
     if (code == QStringLiteral("bad_chart_type")) return QStringLiteral("不认识这种图表。");
     if (code == QStringLiteral("too_few_cells")) return QStringLiteral("做图表至少要两格以上的数据。");
+    if (code == "chart_space") return "无法确认图表有足够的空白空间，请调整工作表布局。";
     if (code == QStringLiteral("no_chart")) return QStringLiteral("没能插入图表（数据可能不合适）。");
     if (code == QStringLiteral("not_added")) return QStringLiteral("没能新建工作表。");
     if (code == QStringLiteral("not_renamed")) return QStringLiteral("没能给工作表改名。");

@@ -228,6 +228,109 @@ private slots:
         QVERIFY(describeCommand(stringCounts).contains(QStringLiteral("前 2 行、前 3 列")));
         QCOMPARE(describeCommand({QStringLiteral("sheet.freeze"), {}}), QStringLiteral("取消冻结窗格。"));
     }
+    void nativeSheetControls()
+    {
+        const AssistantCommand freeze{"sheet.freeze", {{"sheet", "明细"}, {"rows", 3}, {"cols", 1}}};
+        QVERIFY(validateCommand(freeze).ok);
+        QVERIFY(describeCommand(freeze).contains("前 3 行、前 1 列"));
+        QVERIFY(validateCommand({"sheet.freeze", {{"cols", 0}}}).ok);
+        QVERIFY(!validateCommand({"sheet.freeze", {{"cols", 16384}}}).ok);
+        QVERIFY(!validateCommand({"sheet.freeze", {{"cols", 2}, {"columns", 1}}}).ok);
+        const auto* spec = findCommand("cells.validate");
+        QVERIFY(spec && spec->changesDocument && commandFitsDocument(*spec, "spreadsheet"));
+        QVERIFY(!commandFitsDocument(*spec, "text"));
+        QJsonObject options{{"sheet", "明细"}, {"range", "G4:G15"}, {"list", QJsonArray{"已上线", "开发中", "排期中"}}};
+        QVERIFY(validateCommand({"cells.validate", options}).ok);
+        QVERIFY(describeCommand({"cells.validate", options}).contains("开发中"));
+        for (const auto& area : {"G0", "XFE1", "A1048577", "G4:G15,H2"}) {
+            options["range"] = area;
+            QVERIFY(!validateCommand({"cells.validate", options}).ok);
+        }
+        options["range"] = "G4:G15";
+        for (const auto& list : {QJsonArray{}, QJsonArray{" "}, QJsonArray{false}, QJsonArray{1}, QJsonArray{"=A1"},
+                                 QJsonArray{"已上线,开发中"}, QJsonArray{"已上线\n开发中"}, QJsonArray{QString(255, 'a'), "b"}}) {
+            options["list"] = list;
+            QVERIFY(!validateCommand({"cells.validate", options}).ok);
+        }
+        QVERIFY(validateCommand({"cells.filter", {{"range", "A3:G15"}}}).ok);
+        QVERIFY(!validateCommand({"cells.filter", {{"range", "A3:G15"}, {"top", 1}}}).ok);
+        QVERIFY(validateCommand({"cells.format", {{"range", "A1"}, {"gridlines", false}}}).ok);
+        QVERIFY(validateCommand({"chart.add", {{"range", "A1:B8"}, {"style", "linear-stripe"}}}).ok);
+        QVERIFY(!validateCommand({"chart.add", {{"range", "A1:B8"}, {"style", "unknown"}}}).ok);
+        const auto& pack = *findStylePack("linear-stripe");
+        QVERIFY(!planSheetWish("创建三表联动看板，含销售明细表和柱状图", {}, pack));
+        const auto tracker = planBlankSheetWish("建个项目进度追踪表");
+        QVERIFY(tracker);
+        QMap<QString, QString> controls;
+        for (const auto& step : tracker->edits)
+            controls[step.command.name] = step.command.arguments["range"].toString();
+        QCOMPARE(controls["cells.filter"], "A5:H13");
+        QCOMPARE(controls["cells.validate"], "G6:G13");
+    }
+
+    void sheetPositionAndBudgetWarnings()
+    {
+        const QJsonObject read{{"used", "A1:B4"}, {"rows", QJsonArray{
+            QJsonArray{"经营定位", "预算状态"}, QJsonArray{"核心利润款", "预警需排查"},
+            QJsonArray{"补货预警", "预警需纠偏"}, QJsonArray{"区域经销", "预警需排查、预警需纠偏"}}}};
+        QHash<QString, QJsonObject> formats;
+        for (const auto& step : defaultSheetStyle(read, documentStyle(*findStylePack("exec-consulting")))) {
+            const auto& args = step.command.arguments;
+            if (step.command.name == "cells.format") formats.insert(args["range"].toString(), args);
+        }
+        QCOMPARE(formats["A2"]["fill"].toString(), "#E6F4EA");
+        QCOMPARE(formats["A2"]["color"].toString(), "#137333");
+        for (const auto* cell : {"A3", "B2", "B3"}) {
+            QCOMPARE(formats[cell]["fill"].toString(), "#FCE8E6");
+            QCOMPARE(formats[cell]["color"].toString(), "#B84A39");
+            QVERIFY(formats[cell]["bold"].toBool());
+            QCOMPARE(formats[cell]["align"].toString(), "center");
+        }
+        QVERIFY(!formats.contains("A4") && !formats.contains("B4"));
+    }
+
+    void sheetStatusAndHorizontalRules()
+    {
+        const QJsonObject read{{"used", "A1:E7"}, {"rows", QJsonArray{
+            QJsonArray{"经营总览"}, QJsonArray{"单位：元"}, QJsonArray{"名称", "当前状态", "动态评级", "评估结论", "金额"},
+            QJsonArray{"", "已上线", "核心利润款", "超额达成"}, QJsonArray{"", "开发中", "补货预警", "基本达标"},
+            QJsonArray{"已上线", "排期中", "补货预警", "未达预期"}, QJsonArray{"合计", "已完成"}}}};
+        for (const auto& pack : builtinStylePacks()) {
+            const auto plan = defaultSheetStyle(read, documentStyle(pack));
+            QHash<QString, QJsonObject> formats;
+            bool hidden = false, landscape = false;
+            for (const auto& step : plan) {
+                const auto& a = step.command.arguments;
+                QVERIFY2(validateCommand(step.command).ok, qPrintable(step.place));
+                if (step.command.name == "sheet.view") hidden = !a["gridlines"].toBool(true);
+                if (step.command.name == "sheet.printFit") landscape = a["landscape"].toBool() && a["pagesWide"].toInt() == 1;
+                if (step.command.name != "cells.format") continue;
+                QVERIFY(!a["borders"].toBool() && !a.contains("borderInsideV") && !a.contains("borderLeft") && !a.contains("borderRight"));
+                formats.insert(a["range"].toString(), a);
+            }
+            QVERIFY(hidden && landscape);
+            QCOMPARE(formats["A3:E7"]["font"].toString(), "Microsoft YaHei");
+            QCOMPARE(formats["A3:E7"]["borderInsideH"].toString(), "thin");
+            QCOMPARE(formats["A3:E3"]["borderTop"].toString(), "medium");
+            QCOMPARE(formats["A3:E3"]["borderBottom"].toString(), "thin");
+            QCOMPARE(formats["A7:E7"]["borderTop"].toString(), "thin");
+            if (pack.id == "exec-consulting") QCOMPARE(formats["A7:E7"]["borderBottom"].toString(), "double");
+            if (pack.id == "keynote-swiss" || pack.id == "exec-consulting")
+                QCOMPARE(formats["A1:E1"]["borderBottom"].toString(), "thin");
+            else QCOMPARE(formats["A1:E1"]["color"].toString(), "#FFFFFF");
+            QCOMPARE(formats["A2:E2"]["fill"].toString(), "#F1F5F9");
+            QCOMPARE(formats["B4"]["fill"].toString(), "#E6F4EA");
+            QCOMPARE(formats["D4"]["color"].toString(), "#137333");
+            QCOMPARE(formats["B5"]["fill"].toString(), "#FEF7E0");
+            QCOMPARE(formats["D5"]["color"].toString(), "#9A6700");
+            QCOMPARE(formats["C5:C6"]["fill"].toString(), "#FCE8E6");
+            QCOMPARE(formats["D6"]["color"].toString(), "#B84A39");
+            QCOMPARE(formats["B6"]["fill"].toString(), "#E8F0FE");
+            QCOMPARE(formats["B6"]["color"].toString(), "#1967D2");
+            QVERIFY(formats["B6"]["bold"].toBool() && !formats.contains("B7") && !formats.contains("A6"));
+        }
+    }
+
     void sessionMemoryAndTaskContext()
     {
         LocalAssistant ai;
@@ -377,27 +480,190 @@ private slots:
         QVERIFY(!cloud.contains("repeat_penalty") && !cloud.contains("chat_template_kwargs"));
     }
 
+    void flagshipPacksAndPalettes()
+    {
+        const QStringList ids{"keynote-swiss", "linear-stripe", "exec-consulting", "oriental-paper"};
+        QCOMPARE(slideStyleIds().mid(0, 4), ids);
+        const QStringList covers{"keynote", "linear", "split", "frame"};
+        const QStringList backgrounds{"#0B1322", "#0D1017", "#FFFFFF", "#F6F2EA"};
+        const QStringList headers{"tint", "solid", "line", "tint"};
+        const QList<double> hues{221, 239, 220, 155}, chromas{.65, .62, .35, .25};
+        for (int i = 0; i < 4; ++i) {
+            const auto& pack = builtinStylePacks().at(i);
+            QCOMPARE(pack.id, ids[i]);
+            QCOMPARE(pack.hue, hues[i]);
+            QCOMPARE(pack.chroma, chromas[i]);
+            QCOMPARE(pack.headingRule, i != 1);
+            QCOMPARE(pack.banded, i == 3);
+            QCOMPARE(pack.tableHeader, headers[i]);
+            QCOMPARE(pack.titleAlign, "left");
+            QCOMPARE(pack.headingFont, i == 3 ? "STZhongsong" : "Microsoft YaHei");
+            const auto v = slideStyleFor(pack);
+            QCOMPARE(v.canvas, backgrounds[i]);
+            QCOMPARE(v.dark, i < 2);
+            QCOMPARE(v.coverStyle, covers[i]);
+            QCOMPARE(v.toJson(), slideStyleFor(slidePaletteId(pack.id)).toJson());
+            for (const auto key : {"pillBg", "pillText", "bodyInk", "highlight"})
+                QCOMPARE(v.toJson()[key].toString().size(), 7);
+            QVERIFY(contrastRatio(v.pillText, v.pillBg) >= 4.5);
+            QVERIFY(contrastRatio(v.bodyInk, v.cardBg) >= 4.5);
+        }
+        QCOMPARE(slideStyleFor("dark-keynote").toJson(), slideStyleFor(ids[0]).toJson());
+        QCOMPARE(slideStyleFor("mckinsey-exec").toJson(), slideStyleFor(ids[2]).toJson());
+    }
+
+    void flagshipKeywordRouting()
+    {
+        for (auto key : {"深海蓝", "深邃", "暗色", "发布会", "KEYNOTE"}) QCOMPARE(namedSlideStyle(key), "keynote-swiss");
+        for (auto key : {"Linear", "vercel", "Stripe", "极客", "开发者发布会"}) QCOMPARE(namedSlideStyle(key), "linear-stripe");
+        QVERIFY(namedSlideStyle("不要暗色").isEmpty());
+        QCOMPARE(namedSlideStyle("不要用 Linear，换成宋韵"), "oriental-paper");
+        for (auto key : {"投行", "咨询", "麦肯锡", "高管", "董事会", "白底极简"}) QCOMPARE(namedSlideStyle(key), "exec-consulting");
+        for (auto key : {"东方", "宋韵", "宣纸", "暖纸", "国风", "策展", "美术馆", "书院"}) QCOMPARE(namedSlideStyle(key), "oriental-paper");
+        for (const auto& id : slideStyleIds()) QCOMPARE(namedSlideStyle(id), id);
+    }
+
+    void slidesPreserveGroundedMetricsAndTechnicalContent()
+    {
+        const auto page = QJsonObject{{"layout", "bullets"}, {"title", "核心总结"}, {"points", QJsonArray{"按流量逐步上线"}}};
+        QCOMPARE(groundedSlide(page, "做一套技术分享 PPT，讲上线总结和核心总结")["points"], page["points"]);
+        QVERIFY(groundedSlide(page, "做一套年度总结 PPT")["points"] != page["points"]);
+        const auto plan = parseSlideDeckPlan(R"({"slides":[{"layout":"metrics","title":"经营指标","cards":[
+            {"value":"￥860万"},{"value":"+11 %"},{"value":"6.5%"},{"value":"61.2%"}]}]})",
+            "linear-stripe", "860 万、11%、6.5%、61.2%");
+        QCOMPARE(plan.size(), 3);
+        const auto a = plan[1].command.arguments;
+        QCOMPARE(a["layout"].toString(), "metrics");
+        const auto cards = a["cards"].toArray();
+        QCOMPARE(cards.size(), 4);
+        QCOMPARE(cards[0].toObject()["value"].toString(), "￥860万");
+        QCOMPARE(cards[1].toObject()["value"].toString(), "+11 %");
+        QCOMPARE(cards[2].toObject()["value"].toString(), "6.5%");
+        QCOMPARE(cards[3].toObject()["value"].toString(), "61.2%");
+        const auto signedPlan = parseSlideDeckPlan(R"({"slides":[{"layout":"metrics","title":"金额","cards":[
+            {"value":"-¥860.50万"},{"value":"11%","label":"核验"}]}]})", "keynote-swiss", "金额 -￥860.50 万，111%");
+        QCOMPARE(signedPlan.size(), 3);
+        const auto values = signedPlan[1].command.arguments["cards"].toArray();
+        QCOMPARE(values.size(), 2);
+        QCOMPARE(values.first().toObject()["value"].toString(), "-¥860.50万");
+        QVERIFY(!values.last().toObject().contains("value"));
+        const auto negative = groundedSlide({{"layout", "metrics"}, {"cards", QJsonArray{QJsonObject{{"value", "6.5%"}}}}}, "-6.5 %");
+        QCOMPARE(negative["cards"].toArray().first().toObject()["value"].toString(), "-6.5%");
+    }
+
+    void slidesRecoverSubtitleAndClosingPoints()
+    {
+        const QString line = "先核对原始资料，再核对统计口径，确认引用范围之后重新计算并核验最终结论。";
+        QVERIFY(line.size() * 3 > 100 && line.size() <= 44);
+        const auto plan = parseSlideDeckPlan(QString(R"({"slides":[
+            {"layout":"agenda","title":"目录","subtitle":"输入；计算。结论。"},
+            {"layout":"bullets","title":"计算","points":[],"subtitle":"核对数据;复查公式。"},
+            {"layout":"summary","title":"结论","points":["%1","%1","%1"]}]})").arg(line),
+            "exec-consulting", "做技术分享 PPT，核心总结");
+        QCOMPARE(plan.size(), 4);
+        QCOMPARE(plan[1].command.arguments["points"].toArray(), (QJsonArray{"输入", "计算", "结论"}));
+        QVERIFY(!plan[1].command.arguments.contains("subtitle"));
+        QCOMPARE(plan[2].command.arguments["points"].toArray(), (QJsonArray{"核对数据", "复查公式"}));
+        QCOMPARE(plan.last().command.arguments["points"].toArray(), (QJsonArray{line, line, line}));
+    }
+
+    void flagshipLayoutContracts()
+    {
+        QJsonObject card{{"title", "阶段"}, {"tag", "选品"}, {"detail", QString(48, QChar(0x8336))}};
+        QJsonObject page{{"layout", "bento"}, {"title", "策展"}, {"subtitle", "宋韵茶器"}, {"cards", QJsonArray{card, card, card, card}}};
+        QVERIFY(validateCommand({"slide.add", page}).ok);
+        page["layout"] = "metrics";
+        QVERIFY(!validateCommand({"slide.add", page}).ok);
+        page["layout"] = "bento";
+        card["tag"] = "超过八个字的胶囊标签";
+        page["cards"] = QJsonArray{card, card};
+        QVERIFY(!validateCommand({"slide.add", page}).ok);
+        page.remove("cards");
+        page["points"] = QJsonArray{"器物", "空间"};
+        QVERIFY(validateCommand({"slide.add", page}).ok);
+        page["layout"] = "summary";
+        QVERIFY(validateCommand({"slide.add", page}).ok);
+        page["layout"] = "diagram";
+        QVERIFY(!validateCommand({"slide.add", page}).ok);
+        card.remove("tag");
+        page["steps"] = QJsonArray{card, card, card};
+        QVERIFY(validateCommand({"slide.add", page}).ok);
+    }
+
+    void flagshipDeckRoundTrip()
+    {
+        const auto plan = parseSlideDeckPlan(R"({"slides":[
+          {"layout":"bento","title":"空间动线","subtitle":"走进展厅","cards":[
+           {"title":"序厅","tag":"入静","detail":"以半透亚麻垂幔与浅水石庭过滤外界喧嚣，引导访客放缓步速并完成净手净心仪式。"},
+           {"label":"正厅"},{"title":"茶席"},{"title":"尾厅","tag":"99%"}]},
+          {"layout":"diagram","title":"策展流程","points":["器物：观器"],"steps":[{"title":"入静"},{"title":"观器"},{"title":"品茗"}]},
+          {"layout":"summary","title":"结论","points":["器物：回归使用","空间：留白"]}]})",
+          "oriental-paper", "制作宋韵茶器策展演示", true);
+        QCOMPARE(plan.size(), 4);
+        const auto grid = plan.at(1).command.arguments;
+        QCOMPARE(grid["subtitle"].toString(), "走进展厅");
+        QCOMPARE(grid["cards"].toArray().size(), 4);
+        QVERIFY(grid["cards"].toArray().first().toObject()["detail"].toString().endsWith("仪式。"));
+        QVERIFY(!QJsonDocument(grid).toJson().contains("99%"));
+        QCOMPARE(plan.at(2).command.arguments["steps"].toArray().size(), 3);
+        QCOMPARE(plan.at(2).command.arguments["points"].toArray().size(), 1);
+        QCOMPARE(plan.last().command.arguments["layout"].toString(), "summary");
+        QCOMPARE(plan.last().command.arguments["points"].toArray().size(), 2);
+    }
+
+    void slideLayoutFallbackKeepsGrounding()
+    {
+        const auto plan = parseSlideDeckPlan(R"({"slides":[
+          {"layout":"diagram","title":"器物","points":["光影呼吸：引入北向漫射天光"],"steps":[{"title":"入静"}]},
+          {"layout":"metrics","title":"展品","cards":[{"label":"选品","value":"99%"}]},
+          {"layout":"summary","title":"结论","points":["器物克制：呈现胎釉肌理","光影呼吸：引入北向漫射天光"]}]})",
+          "linear-stripe", "制作一份宋韵茶器科普演示");
+        QCOMPARE(plan.size(), 4);
+        QCOMPARE(plan[1].command.arguments["layout"].toString(), "bullets");
+        QCOMPARE(plan[1].command.arguments["points"].toArray().first().toString(), "光影呼吸：引入北向漫射天光");
+        QVERIFY(plan[2].command.arguments["layout"] != "metrics");
+        QVERIFY(!QJsonDocument(plan[2].command.arguments).toJson().contains("99%"));
+        QCOMPARE(plan.last().command.arguments["layout"].toString(), "summary");
+    }
+
+    void alternatingPresentationLayouts()
+    {
+        const auto plan = parseSlideDeckPlan(R"({"slides":[
+          {"layout":"bullets","title":"空间","points":["观器","品茗"]},
+          {"layout":"bullets","title":"展厅","points":["序厅","正厅"]},
+          {"layout":"timeline","title":"选品","steps":[{"title":"入静"},{"title":"观器"},{"title":"品茗"}]},
+          {"layout":"timeline","title":"导览","steps":[{"title":"入静"},{"title":"观器"},{"title":"品茗"}]},
+          {"layout":"ending","title":"回顾","points":["观器","品茗"]}]})",
+          "keynote-swiss", "制作茶器展览演示");
+        QCOMPARE(plan.size(), 6);
+        QCOMPARE(plan[2].command.arguments["layout"].toString(), "bento");
+        QCOMPARE(plan[4].command.arguments["layout"].toString(), "diagram");
+        QCOMPARE(plan[5].command.arguments["points"].toArray().size(), 2);
+        for (int i = 1; i < plan.size(); ++i)
+            QVERIFY(plan.at(i-1).command.arguments["layout"] != plan.at(i).command.arguments["layout"]);
+    }
+
     void presentationMastersAndLayouts()
     {
-        QCOMPARE(slideStyleIds().size(), 17);
+        QCOMPARE(slideStyleIds().size(), 21);
         const auto dark = slideStyleFor("dark-keynote");
         QVERIFY(dark.dark);
-        QCOMPARE(dark.canvas, "#121620");
-        QCOMPARE(dark.cardBg, "#1A202E");
-        QCOMPARE(dark.cardElevated, "#232B3D");
-        QCOMPARE(dark.chartGrid, "#2B364C");
-        QCOMPARE(dark.coverStyle, "halo");
+        QCOMPARE(dark.canvas, "#0B1322");
+        QCOMPARE(dark.cardBg, "#161E2E");
+        QCOMPARE(dark.cardElevated, "#1F2A3E");
+        QCOMPARE(dark.chartGrid, "#233045");
+        QCOMPARE(dark.coverStyle, "keynote");
         QVERIFY(!QJsonDocument(dark.toJson()).toJson().contains("#000000"));
         QCOMPARE(slideStyleFor("fluent-light").canvas, "#F7F9FC");
         QCOMPARE(slideStyleFor("mckinsey-exec").coverStyle, "split");
-        QCOMPARE(slideStyleFor("mckinsey-exec").primary, "#163A6B");
+        QCOMPARE(slideStyleFor("mckinsey-exec").primary, "#141B2D");
         for (const auto& id : slideStyleIds()) {
             QVERIFY(validateCommand({"slides.theme", {{"palette", slidePaletteId(id)}}}).ok);
             const auto v = slideStyleFor(id);
             QVERIFY(!v.accent2.isEmpty() && !v.accent3.isEmpty() && !v.chartGrid.isEmpty());
         }
-        for (auto text : {"深色科技风", "发布会风", "暗黑风"}) QCOMPARE(namedSlideStyle(text), "dark-keynote");
-        for (auto text : {"麦肯锡", "咨询风", "高管复盘"}) QCOMPARE(namedSlideStyle(text), "mckinsey-exec");
+        for (auto text : {"深色科技风", "发布会风", "暗黑风"}) QCOMPARE(namedSlideStyle(text), "keynote-swiss");
+        for (auto text : {"麦肯锡", "咨询风", "高管复盘"}) QCOMPARE(namedSlideStyle(text), "exec-consulting");
         for (auto text : {"浅色科技风", "简约商务", "Fluent"}) QCOMPARE(namedSlideStyle(text), "fluent-light");
         for (auto text : {"帮我做个季度经营复盘，6 页，深色科技风", "整一份产品发布汇报", "写个年终总结，8 页"}) {
             QVERIFY(slideDeckRequest(text, true));
@@ -522,10 +788,10 @@ private slots:
                                                  QStringLiteral("steady-blue"), {});
         QCOMPARE(fallback.size(), 3);
         QCOMPARE(fallback[1].command.arguments.value("layout").toString(), QStringLiteral("bullets"));
-        QCOMPARE(builtinStylePacks().size(), 14);
+        QCOMPARE(builtinStylePacks().size(), 18);
         for (const auto& pack : builtinStylePacks()) {
             const auto v = slideStyleFor(pack);
-            QVERIFY(v.coverSize >= 38 && v.coverSize <= 42);
+            QVERIFY(v.coverSize >= 38 && v.coverSize <= (pack.id == "keynote-swiss" ? 44 : 42));
             QVERIFY(v.titleSize >= 26 && v.titleSize <= 28);
             QVERIFY(v.bodySize >= 18 && v.bodySize <= 20);
             QVERIFY(v.numberSize >= 38 && v.numberSize <= 44);
@@ -1110,10 +1376,10 @@ private slots:
             QCOMPARE(byRange["B4:C8"]["numberFormat"].toString(), "#,##0.00");
             QCOMPARE(byRange["A8:E8"]["borderTop"].toString(), "thin");
             QCOMPARE(byRange["A8:E8"]["borderBottom"].toString(), "double");
-            QCOMPARE(byRange["E4"]["fill"].toString(), "#E6F6F0");
-            QCOMPARE(byRange["E5"]["color"].toString(), "#1D56B8");
-            QCOMPARE(byRange["E6"]["fill"].toString(), "#FEF3E2");
-            QCOMPARE(byRange["E7"]["color"].toString(), "#64748B");
+            QCOMPARE(byRange["E4"]["fill"].toString(), "#E6F4EA");
+            QCOMPARE(byRange["E5"]["color"].toString(), "#9A6700");
+            QCOMPARE(byRange["E6"]["fill"].toString(), "#FCE8E6");
+            QCOMPARE(byRange["E7"]["color"].toString(), "#1967D2");
         }
         const auto argsFor = [&](const QString& request, const QString& command) {
             const auto plan = planSheetWish(request, read, pack);
@@ -1143,7 +1409,7 @@ private slots:
             if (edit.command.name == "sheet.freeze") QCOMPARE(edit.command.arguments["rows"].toInt(), 1);
             if (edit.command.name == "chart.add") {
                 QCOMPARE(edit.command.arguments["placement"].toString(), "below");
-                QCOMPARE(edit.command.arguments["colors"].toArray().first().toString(), documentStyle(pack).palette.primary);
+                QCOMPARE(edit.command.arguments["colors"].toArray().first().toString(), wordStyleFor(documentStyle(pack)).chartColors.first());
                 QCOMPARE(edit.command.arguments["range"].toString(), "A3:A7,B3:B7");
             }
         }
@@ -1450,6 +1716,58 @@ private slots:
         QVERIFY(!QJsonDocument(assistant.tools()).toJson().contains("editor_runApi"));
     }
 
+    void nativeWordChartCommand()
+    {
+        const QJsonArray categories{"engine_contract", "native_ui", "assistant", "cli_test"};
+        // 取自 v25-batch-a-1/ctest.log，单位为秒。
+        const QJsonObject series{{"name", "耗时"}, {"values", QJsonArray{0.06, 43.82, 18.21, 12.13}}};
+        QJsonObject args{{"type", "barHorizontal"}, {"title", "批次 A 测试时间"}, {"categories", categories},
+                         {"series", QJsonArray{series}}, {"position", "end"}, {"style", "linear-stripe"},
+                         {"colors", QJsonArray{"#4F46E5"}}};
+        const auto good = [](const QJsonObject& a) { return validateCommand({"document.addChart", a}).ok; };
+        for (const auto* type : {"bar", "barHorizontal", "line", "pie", "doughnut"}) {
+            auto a = args;
+            a["type"] = type;
+            QVERIFY(good(a));
+            const QString summary = describeCommand({"document.addChart", a});
+            QVERIFY(summary.contains("批次 A 测试时间") && summary.contains("文末") && summary.contains("4 个分类"));
+        }
+        QVERIFY(describeCommand({"document.addChart", args}).contains("横向条形图"));
+        for (const auto* key : {"type", "title", "series", "categories"}) {
+            auto a = args;
+            a.remove(key);
+            QVERIFY(!good(a));
+        }
+        const auto invalid = [&](const QString& key, const QJsonValue& value) {
+            auto a = args;
+            a[key] = value;
+            return !good(a);
+        };
+        QVERIFY(invalid("type", "lineNormal") && invalid("position", "cursor") && invalid("title", "  "));
+        QVERIFY(invalid("colors", QJsonArray{"red"}) && invalid("style", "unknown") && invalid("unknown", true));
+        QVERIFY(invalid("categories", QJsonArray{"engine_contract", " ", "assistant", "cli_test"}));
+        QVERIFY(invalid("categories", QJsonArray{"engine_contract", true, "assistant", "cli_test"}));
+        QVERIFY(invalid("categories", QJsonArray{"engine_contract"}) && invalid("series", QJsonArray{}));
+        auto bad = series;
+        bad["name"] = " ";
+        QVERIFY(invalid("series", QJsonArray{bad}));
+        bad = series;
+        bad["values"] = QJsonArray{0.06, 43.82, "18.21", 12.13};
+        QVERIFY(invalid("series", QJsonArray{bad}));
+        args["type"] = "pie";
+        QVERIFY(invalid("series", QJsonArray{series, series}));
+        bad["values"] = QJsonArray{0, 0, 0, 0};
+        QVERIFY(invalid("series", QJsonArray{bad}));
+        bad["values"] = QJsonArray{-1, 0, 0, 0};
+        QVERIFY(invalid("series", QJsonArray{bad}));
+        for (const auto* key : {"colors", "style", "position"}) args.remove(key);
+        QVERIFY(good(args));
+        QVERIFY(describeCommand({"document.addChart", args}).contains("当前段落后"));
+        QVERIFY(validateCommand({"page.setup", {{"pageBackground", "#FAF7F0"}}}).ok);
+        QVERIFY(validateCommand({"text.insert", {{"text", "正文"}, {"pageBackground", "#FAF7F0"}}}).ok);
+        QVERIFY(!validateCommand({"page.setup", {{"pageBackground", "invalid"}}}).ok);
+    }
+
     void toolsMirrorTheCommandCatalog()
     {
         LocalAssistant assistant;
@@ -1464,10 +1782,11 @@ private slots:
                 list << value.toObject().value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
             return list;
         };
-        for (auto name : {"page_setup", "document_headerFooter", "document_insertToc", "document_insertRule",
+        for (auto name : {"page_setup", "document_addChart", "document_headerFooter", "document_insertToc", "document_insertRule",
                           "document_insertBreak", "format_paragraphs", "table_style"}) QVERIFY2(names().contains(name), name);
         QVERIFY(names().contains(QStringLiteral("text_insert")) && !names().contains(QStringLiteral("cells_set")));
         assistant.setDocumentKind(QStringLiteral("spreadsheet"));
+        QVERIFY(!names().contains("document_addChart"));
         QVERIFY(names().contains(QStringLiteral("cells_set")) && names().contains(QStringLiteral("sheet_read"))
                 && names().contains(QStringLiteral("cells_format")) && names().contains(QStringLiteral("edit_undo"))
                 && names().contains(QStringLiteral("document_save")));
@@ -1476,6 +1795,7 @@ private slots:
             QVERIFY2(names().contains(QLatin1String(name)), name);
         QVERIFY(!names().contains(QStringLiteral("text_insert")) && !names().contains(QStringLiteral("slide_add")));
         assistant.setDocumentKind(QStringLiteral("presentation"));
+        QVERIFY(!names().contains("document_addChart"));
         QVERIFY(names().contains(QStringLiteral("slide_add")) && names().contains(QStringLiteral("slides_read"))
                 && !names().contains(QStringLiteral("cells_set")) && !names().contains(QStringLiteral("table_setCell")));
         for (const QJsonValue& value : tools) {
@@ -1626,11 +1946,11 @@ private slots:
         const QList<PlannedEdit> look = defaultSheetStyle(books, blue);
         QCOMPARE(look.size(), 9);
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B8"));
-        QVERIFY(look[0].command.arguments.value(QStringLiteral("borders")).toBool());
+        QVERIFY(!look[0].command.arguments.value(QStringLiteral("borders")).toBool(true));
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("borderColor")).toString(), blue.palette.border);
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("fontSize")).toInt(), 10);
         // Tier A (2026-12-06): the pack's body font, rows with room, text centred top to bottom.
-        QCOMPARE(look[0].command.arguments.value(QStringLiteral("font")).toString(), blue.pack.bodyFont);
+        QCOMPARE(look[0].command.arguments.value(QStringLiteral("font")).toString(), QStringLiteral("Microsoft YaHei"));
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("rowHeight")).toInt(), 22);
         QCOMPARE(look[0].command.arguments.value(QStringLiteral("verticalAlign")).toString(), QStringLiteral("center"));
         QCOMPARE(look[1].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A1:B1"));
@@ -1656,11 +1976,10 @@ private slots:
         const DocumentStyle academicLook = documentStyle(*findStylePack(QStringLiteral("academic-three-line")));
         const QList<PlannedEdit> lines = defaultSheetStyle(books, academicLook);
         QCOMPARE(lines.size(), 8); // no banding
-        // A real three-line table: no lines but a thick one under the last row, a thick one
-        // above the header and a thin one under it, no fill.
+        // 旧三线风格也保留极细水平行分隔。
         QVERIFY(!lines[0].command.arguments.value(QStringLiteral("borders")).toBool() && lines[0].command.arguments.contains(QStringLiteral("borders")));
         QCOMPARE(lines[0].command.arguments.value(QStringLiteral("borderBottom")).toString(), QStringLiteral("medium"));
-        QVERIFY(!lines[0].command.arguments.contains(QStringLiteral("borderInsideV")) && !lines[0].command.arguments.contains(QStringLiteral("borderInsideH")));
+        QVERIFY(!lines[0].command.arguments.contains(QStringLiteral("borderInsideV")) && lines[0].command.arguments.value("borderInsideH") == "thin");
         QVERIFY(lines[1].command.arguments.value(QStringLiteral("bold")).toBool());
         QCOMPARE(lines[1].command.arguments.value(QStringLiteral("fill")).toString(), QStringLiteral("none"));
         QCOMPARE(lines[1].command.arguments.value(QStringLiteral("borderTop")).toString(), QStringLiteral("medium"));
@@ -1714,8 +2033,8 @@ private slots:
         QVERIFY(at(QStringLiteral("A1:G1")).value(QStringLiteral("merge")).toBool()); // across the table, placed as the pack's titles
         QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("align")).toString(), blue.pack.titleAlign);
         QCOMPARE(at(QStringLiteral("A1:G1")).value(QStringLiteral("rowHeight")).toInt(), 30);
-        QVERIFY(!at(QStringLiteral("A1:G1")).contains(QStringLiteral("fill")) && !at(QStringLiteral("A1:G1")).value(QStringLiteral("borders")).toBool());
-        QVERIFY(at(QStringLiteral("A2:G7")).value(QStringLiteral("borders")).toBool()); // lines from the header down
+        QVERIFY(at(QStringLiteral("A1:G1")).value("fill") == blue.palette.primary && !at(QStringLiteral("A1:G1")).value(QStringLiteral("borders")).toBool());
+        QVERIFY(!at(QStringLiteral("A2:G7")).value(QStringLiteral("borders")).toBool(true)); // lines from the header down
         QCOMPARE(at(QStringLiteral("A2:G2")).value(QStringLiteral("fill")).toString(), blue.palette.primary); // the real header
         QCOMPARE(at(QStringLiteral("A3:G6")).value(QStringLiteral("bandFill")).toString(), blue.palette.tint); // bands stop above the total
         QCOMPARE(at(QStringLiteral("F3:F7")).value(QStringLiteral("numberFormat")).toString(), QStringLiteral("yyyy-mm-dd"));
@@ -1727,7 +2046,7 @@ private slots:
         QVERIFY(at(QStringLiteral("A7:G7")).value(QStringLiteral("bold")).toBool()); // the total row
         QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("fill")).toString(), blue.palette.tintStrong);
         QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("rowHeight")).toInt(), 26);
-        QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("borderTop")).toString(), QStringLiteral("medium"));
+        QCOMPARE(at(QStringLiteral("A7:G7")).value(QStringLiteral("borderTop")).toString(), QStringLiteral("thin"));
         QCOMPARE(costLook[costLook.size() - 2].command.name, QStringLiteral("cells.fit"));
         QCOMPARE(costLook[costLook.size() - 2].command.arguments.value(QStringLiteral("range")).toString(), QStringLiteral("A2:G7")); // the title left out
         QCOMPARE(costLook.last().command.name, QStringLiteral("sheet.printFit"));
@@ -1913,6 +2232,7 @@ private slots:
         };
         const auto all = commands(assistant.tools());
         QVERIFY(all.contains("document.create") && all.contains("cells.set"));
+        QVERIFY(all.contains("sheet.freeze") && all.contains("cells.validate"));
         const auto sent = [&] { return commands(fake.chatRequests().last()["tools"].toArray()); };
         QVERIFY(assistant.ask("哪种原料的单价最高？", "采购表.xlsx"));
         QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
@@ -1923,12 +2243,25 @@ private slots:
         QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
         QCOMPARE(fake.chatRequests().size(), 2);
         QCOMPARE(sent(), all - QSet<QString>{"document.create"});
+        const auto prompt = fake.chatRequests().last()["messages"].toArray().first().toObject()["content"].toString();
+        for (const auto key : {"总览仪表盘", "明细台账", "sheet_freeze", "cells_validate", "cells_filter", "COUNTIFS", "SUMPRODUCT",
+                               "原始数值", "跨表二级", "未缓存", "J11*12", "######"})
+            QVERIFY2(prompt.contains(key), key);
 
         QVERIFY(assistant.ask("新建一份表格", "采购表.xlsx"));
         QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
         QCOMPARE(fake.chatRequests().size(), 3);
         QCOMPARE(sent(), all);
         QCOMPARE(commands(assistant.tools()), all);
+        assistant.setDocumentKind("text");
+        fake.chats.append(FakeOllama::chat({"收到。"}));
+        QVERIFY(assistant.ask("这张图表说明什么？", "测试记录.docx"));
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QVERIFY(sent().contains("document.outline") && !sent().contains("document.addChart") && !sent().contains("text.insert"));
+        fake.chats.append(FakeOllama::chat({"收到。"}));
+        QVERIFY(assistant.ask("用文档里的测试耗时插入横向条形图", "测试记录.docx"));
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QVERIFY(sent().contains("document.addChart"));
     }
 
     void conversationProposesCommandsAndHearsTheOutcome()
@@ -2265,10 +2598,10 @@ private slots:
         // A light header: rules above and below it, horizontal lines only.
         const DocumentStyle slate = documentStyle(*findStylePack(QStringLiteral("slate-minimal")));
         const QString light = markdownToHtml(totals, MarkdownTarget::Document, &slate);
-        // Filled cells have sides in their own colour, or a hairline seam shows between them.
-        QVERIFY(light.contains(QStringLiteral("background-color:%1;border-top:1.25pt solid %2;border-bottom:1pt solid %2;border-left:0.5pt solid %1;border-right:0.5pt solid %1")
+        // 着色单元格同样不绘制竖线。
+        QVERIFY(light.contains(QStringLiteral("background-color:%1;border-top:1.25pt solid %2;border-bottom:1pt solid %2;border-left:none;border-right:none")
                                    .arg(slate.palette.tintStrong, slate.palette.primary)));
-        QVERIFY(light.contains(QStringLiteral("border-left:0.5pt solid %1;border-right:0.5pt solid %1;border-top:1.25pt solid %2;border-bottom:1.25pt solid %2;font-weight:bold;background-color:%1")
+        QVERIFY(light.contains(QStringLiteral("border-left:none;border-right:none;border-top:0.75pt solid %2;border-bottom:1.5pt solid %2;font-weight:bold;background-color:%1")
                                    .arg(slate.palette.tint, slate.palette.primary)));
         QVERIFY(light.contains(QStringLiteral("border-left:none;border-right:none;border-top:none;border-bottom:0.5pt solid %1").arg(slate.palette.border)));
         QVERIFY(!light.contains(QStringLiteral("border=\"1\"")));
@@ -2307,6 +2640,89 @@ private slots:
     }
 
     // --- office tasks ---
+
+    void wordMagazineBlocks()
+    {
+        const QString source = "# 测试记录\n\n测试套件的实际运行时间\n\n> **来源**\n> ctest.log & <日志>\n"
+                               "## 测试\n### 核对\n姓名：【】";
+        const auto format = explicitBodyFormat("正文宋体小四，首行缩进2字符，1.5倍行距");
+        for (const auto* id : {"keynote-swiss", "linear-stripe", "exec-consulting", "oriental-paper"}) {
+            const auto style = documentStyle(*findStylePack(id));
+            const auto word = wordStyleFor(style);
+            const auto html = markdownToHtml(source, MarkdownTarget::Document, &style, format);
+            QVERIFY(html.startsWith("<table") && html.indexOf("</table>") < html.indexOf("<h1 "));
+            QCOMPARE(html.count("<table"), 2);
+            QCOMPARE(html.count("<td "), 3);
+            QVERIFY(html.contains(word.eyebrow) && html.contains(word.label));
+            QVERIFY(html.contains("background-color:" + word.palette.primary + ";color:#FFFFFF"));
+            QVERIFY(html.contains("background-color:" + word.palette.accent + ";color:#FFFFFF"));
+            QVERIFY(html.contains("background-color:" + word.palette.tint));
+            QVERIFY(html.contains("border-left:3pt solid " + word.palette.accent));
+            QVERIFY(html.contains("border-bottom:0.75pt solid") && html.contains("break-inside:avoid"));
+            QVERIFY(html.contains("来源</b>") && html.contains("ctest.log &amp; &lt;日志&gt;"));
+            QVERIFY(html.contains("姓名：【】") && !html.contains("<img"));
+            QVERIFY(html.contains("font-family:'宋体';font-size:12pt;text-indent:2em;line-height:1.5"));
+            QCOMPARE(word.pageBackground, QString(id) == "oriental-paper" ? QString("#FAF7F0") : QString());
+            QVERIFY(!markdownToHtml(source, MarkdownTarget::Bubble, &style).contains("<table"));
+            QVERIFY(!markdownToHtml("正文\n# 章节", MarkdownTarget::Document, &style).contains("<table"));
+        }
+        for (const auto* id : {"official-classic", "academic-three-line"}) {
+            const auto style = documentStyle(*findStylePack(id));
+            const auto html = markdownToHtml(source, MarkdownTarget::Document, &style, format);
+            QVERIFY(html.startsWith("<h1 style=\"text-align:center"));
+            QVERIFY(!html.contains("<table") && !html.contains("border-left:3pt"));
+            QVERIFY(html.contains("font-family:'宋体';font-size:12pt;text-indent:2em;line-height:1.5"));
+        }
+        const QString code = "```sh\n# 构建\n  ctest && echo '<>'\n```";
+        QCOMPARE(draftMarkdown(code), code);
+        QVERIFY(markdownTables("```\n|测试|核对|\n|---|---|\n|assistant|☐|\n```").isEmpty());
+        QCOMPARE(draftMarkdown("# 验证\n" + code), "# 验证\n" + code);
+        for (const auto* id : {"linear-stripe", "keynote-swiss", "tech-teal"}) {
+            const auto style = documentStyle(*findStylePack(id));
+            const auto html = markdownToHtml(code, MarkdownTarget::Document, &style);
+            QCOMPARE(html.count("<td "), 1);
+            QVERIFY(html.contains("#0F1420") && html.contains("#E2E8F0") && html.contains("Cascadia Mono"));
+            QVERIFY(html.contains("  ctest &amp;&amp; echo '&lt;&gt;'") && !html.contains("<img"));
+        }
+        QVERIFY(!markdownToHtml(code).contains("<table"));
+    }
+
+    void wordPanelBeforeDataTable()
+    {
+        const auto style = documentStyle(*findStylePack("linear-stripe"));
+        const QString table = "|状态|结论|\n|---|---|\n|已完成|达标|";
+        const QString spacer = "</table><p style=\"font-size:4pt;line-height:4pt;margin:0\">&nbsp;</p><table";
+        for (const QString& panel : {QString("> 提示"), QString("```\nctest\n```")}) {
+            const auto html = markdownToHtml(panel + "\n\n" + table, MarkdownTarget::Document, &style);
+            QVERIFY2(html.contains(spacer), qPrintable(html));
+            QVERIFY(!markdownToHtml(panel + "\n正文\n" + table, MarkdownTarget::Document, &style).contains("font-size:4pt"));
+        }
+        QVERIFY(!markdownToHtml(table + "\n\n" + table, MarkdownTarget::Document, &style).contains("font-size:4pt"));
+    }
+
+    void wordMagazineTables()
+    {
+        const QString table = "|测试|核对|秒|\n|---|---|---|\n|engine_contract|☐|0.06|\n|native_ui|☑|43.82|\n"
+                              "|assistant|[ ]|18.21|\n|合计||62.09|";
+        for (const auto* id : {"keynote-swiss", "linear-stripe", "exec-consulting", "oriental-paper", "slate-minimal", "academic-three-line"}) {
+            const auto style = documentStyle(*findStylePack(id));
+            const auto html = markdownToHtml(table, MarkdownTarget::Document, &style);
+            QVERIFY(html.contains("<thead><tr style=\"page-break-after:avoid;break-after:avoid"));
+            QVERIFY(html.contains("</thead><tbody>") && html.contains("</tbody></table>"));
+            QCOMPARE(html.count("border-left:none;border-right:none"), 15);
+            QCOMPARE(html.count("page-break-inside:avoid"), 4);
+            for (const auto* mark : {"☐", "☑", "[ ]"}) QVERIFY(html.contains(QString("text-align:center\">") + mark + "</td>"));
+            QVERIFY(html.contains("text-align:right\">43.82</td>"));
+            QVERIFY(html.contains("border-top:0.75pt solid") && html.contains("border-bottom:1.5pt solid"));
+            QVERIFY(!html.contains("border=\"1\""));
+        }
+        const auto style = documentStyle(*findStylePack("linear-stripe"));
+        const QString cards = "|01 / 编译|02 · 测试|03 / 验收|\n|---|---|---|\n|构建日志|测试日志|检查结果|";
+        const auto html = markdownToHtml(cards, MarkdownTarget::Document, &style);
+        QCOMPARE(html.count("padding:6pt 8pt"), 6);
+        QCOMPARE(html.count("border-top:1.5pt solid"), 3);
+        QVERIFY(!markdownToHtml(table, MarkdownTarget::Document, &style).contains("padding:6pt 8pt"));
+    }
 
     void markdownHeadingsStayWithFollowingParagraph()
     {
@@ -3397,6 +3813,51 @@ private slots:
         QCOMPARE(EngineClient::cloudRequestBody("model",messages,{})["messages"].toArray().first().toObject()["reasoning_content"].toString(),
                  QStringLiteral(" a\nb "));
         QVERIFY(!EngineClient::requestBody(messages,{})["messages"].toArray().first().toObject().contains("reasoning_content"));
+    }
+
+    void flagshipWritingRequests_data()
+    {
+        QTest::addColumn<QString>("request");
+        QTest::addColumn<QString>("packId");
+        QTest::newRow("W1") << QStringLiteral(
+            "帮我起草一份设计规范白皮书《企业级桌面端深色模式视觉标准》，使用苹果瑞士极简风格，全文 900 到 1200 字。"
+            "要求结构清晰，包含核心设计原则提示框、一张新旧方案对比三线表，以及三阶段落地计划，不要编造虚假百分比。")
+            << QStringLiteral("keynote-swiss");
+        QTest::newRow("W2") << QStringLiteral(
+            "帮我写一份技术方案评审文档（RFC-031）：《桌面应用增量热更新差分算法与安全验签方案》，Linear 现代产品风格。"
+            "要求包含负责团队/版本（未给的信息用【】留空）、架构步骤、一段 JSON 验签清单代码示例，以及一张 Windows 兼容性核对表。")
+            << QStringLiteral("linear-stripe");
+        QTest::newRow("W3") << QStringLiteral(
+            "请把下面信息整理成一份高管备忘录（TO 董事会 / FROM 供应链中心），投行咨询风格：今年 Q3 跨境海运运费环比上涨 18%，"
+            "导致欧洲仓履约成本超支 42 万元；华南工厂自动化改造提前完工，单件制造成本下降 7.5%。"
+            "请给出核心摘要提示框、问题拆解表，以及 Q4 申请 28 万元海外前置仓扩租的审批建议。不要杜撰未给的客户或门店名称。")
+            << QStringLiteral("exec-consulting");
+        QTest::newRow("W4") << QStringLiteral(
+            "我要办一场《秋日桂香古琴茶会》小型文化雅集，人数限 40 位，地点在杭州某书院（具体地址先留空）。"
+            "请帮我写一份现代东方暖纸出版物风格的执行方案，文字典雅克制，包含策展序言提示框、活动流程表、器物茶品清单表以及雨天备选预案。")
+            << QStringLiteral("oriental-paper");
+    }
+
+    void flagshipWritingRequests()
+    {
+        QFETCH(QString, request);
+        QFETCH(QString, packId);
+        QCOMPARE(classifyRequest(request, false), RequestKind::Write);
+        QVERIFY(findStylePack(packId));
+        QCOMPARE(namedStylePack(request), findStylePack(packId));
+    }
+
+    void writingAndStyleExclusions()
+    {
+        for (const auto* request : {"请整理一下这篇文档", "总结这篇", "排版这篇", "修改方案", "怎么写一份备忘录？"})
+            QVERIFY(classifyRequest(request, false) != RequestKind::Write);
+        QVERIFY(classifyRequest("请把下面信息整理成一份高管备忘录", true) != RequestKind::Write);
+        QVERIFY(!namedStylePack("不要换风格，只改错别字"));
+        QVERIFY(!namedStylePack("不要换风格，只改错别字，保留咨询风"));
+        QCOMPARE(namedStylePack("咨询风"), findStylePack("slate-minimal"));
+        QCOMPARE(namedStylePack("极简灰蓝"), findStylePack("slate-minimal"));
+        QCOMPARE(namedStylePack("投行咨询风格"), findStylePack("exec-consulting"));
+        QCOMPARE(namedStylePack("东方暖纸出版物风格，不要土气边框"), findStylePack("oriental-paper"));
     }
 
     void conversationalDraftPreservesRequestedBlanks()

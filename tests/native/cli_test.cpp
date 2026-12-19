@@ -35,10 +35,16 @@ private slots:
         }
         const auto add = invoke({"tool-help", "slide.add"});
         const auto fields = add["inputSchema"].toObject()["properties"].toObject();
-        QCOMPARE(fields["style"].toObject()["enum"].toArray().size(), 17);
+        QCOMPARE(fields["style"].toObject()["enum"].toArray().size(), 21);
         const auto layouts = fields["layout"].toObject()["enum"].toArray();
-        QCOMPARE(layouts.size(), 10);
-        for (auto layout : {"cover", "agenda", "section", "bullets", "compare", "metrics", "timeline", "table", "chart", "ending"})
+        QCOMPARE(layouts.size(), 13);
+        const auto cards = fields["cards"].toObject();
+        QCOMPARE(cards["maxItems"].toInt(), 4);
+        const auto card = cards["items"].toObject()["properties"].toObject();
+        QCOMPARE(card["title"].toObject()["maxLength"].toInt(), 16);
+        QCOMPARE(card["tag"].toObject()["maxLength"].toInt(), 8);
+        QCOMPARE(card["detail"].toObject()["maxLength"].toInt(), 48);
+        for (auto layout : {"cover", "agenda", "section", "bullets", "compare", "metrics", "timeline", "table", "chart", "ending", "bento", "diagram", "summary"})
             QVERIFY(layouts.contains(layout));
         QCOMPARE(fields["replaceBlank"].toObject()["type"].toString(), "boolean");
         for (auto field : {"steps", "headers", "rows", "categories", "series"})
@@ -94,7 +100,7 @@ private slots:
     {
         QSet<QString> names;
         for (const auto& tool : run({"tools"}, RUNTIME).toArray()) names.insert(tool.toObject()["name"].toString());
-        for (auto name : {"page.setup", "document.headerFooter", "document.insertBreak", "document.insertToc",
+        for (auto name : {"page.setup", "document.addChart", "document.headerFooter", "document.insertBreak", "document.insertToc",
                           "document.insertRule", "format.paragraphs", "table.style"}) QVERIFY2(names.contains(name), name);
         const auto help = invoke({"tool-help", "page.setup"});
         const auto props = help["inputSchema"].toObject()["properties"].toObject();
@@ -103,6 +109,17 @@ private slots:
         QCOMPARE(props["columnSpacingCm"].toObject()["minimum"].toDouble(), 0.2);
         QCOMPARE(help["example"].toObject()["columns"].toInt(), 2);
         QCOMPARE(status({"call", "page.setup", "--arg", "columns=4"}), 2);
+        const auto chart = invoke({"tool-help", "document.addChart"});
+        const auto schema = chart["inputSchema"].toObject();
+        QCOMPARE(schema["required"].toArray(), (QJsonArray{"type", "title", "categories", "series"}));
+        const auto fields = schema["properties"].toObject();
+        QCOMPARE(fields["categories"].toObject()["items"].toObject()["type"].toString(), "string");
+        QCOMPARE(fields["series"].toObject()["items"].toObject()["properties"].toObject()["values"].toObject()["items"].toObject()["type"].toString(), "number");
+        QVERIFY(!schema["examples"].toArray().isEmpty());
+        auto invalid = schema["examples"].toArray().first().toObject();
+        invalid["categories"] = "正文";
+        invalid["series"] = "正文";
+        QCOMPARE(status({"call", "document.addChart", "--args-json", QString::fromUtf8(QJsonDocument(invalid).toJson(QJsonDocument::Compact))}), 2);
     }
     void sheetTools()
     {
@@ -142,8 +159,13 @@ private slots:
             auto name=t.toObject()["name"].toString();
             auto help=invoke({"tool-help",name});
             QVERIFY(help["inputSchema"].isObject());
-            auto valid=validateCommand({name,help["example"].toObject(),CommandSource::External});
-            QVERIFY2(valid.ok,qPrintable(name+" "+valid.message));
+            // 具有必填嵌套数组的命令使用 JSON Schema 提供的完整示例。
+            auto examples=help["inputSchema"].toObject()["examples"].toArray();
+            if (examples.isEmpty()) examples.append(help["example"]);
+            for (const auto& example : examples) {
+                auto valid=validateCommand({name,example.toObject(),CommandSource::External});
+                QVERIFY2(valid.ok,qPrintable(name+" "+valid.message));
+            }
         }
     }
     void loopback()

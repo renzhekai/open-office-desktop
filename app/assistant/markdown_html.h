@@ -22,6 +22,8 @@ struct DocumentStyle; // document_style.h
 // as the title, coloured headings, body font, line height and indent, emphasis, tables in the
 // pack's way (filled, light or three-line; banded; numbers on the right), and a closing sender
 // and date on the right. Without one, the plain look (shaded header, default fonts).
+// 旗舰风格的刊头、引用框、代码和三栏卡均使用可编辑表格。首个元素的
+// data-oo-style 让原生适配器沿用当前稿件色板，正文显式排版参数最后应用。
 QString markdownToHtml(const QString& markdown, MarkdownTarget target = MarkdownTarget::Document,
                        const DocumentStyle* style = nullptr, const QJsonObject& bodyFormat = {});
 

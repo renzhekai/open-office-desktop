@@ -13,6 +13,13 @@
 namespace openoffice {
 namespace {
 
+const QMap<QString, int> cardLimits{{"value", 10}, {"label", 16}, {"title", 16}, {"tag", 8}, {"detail", 48}};
+constexpr int wordChartCategories = 64;
+constexpr int wordChartSeries = 8;
+constexpr int wordChartLabel = 64;
+const QMap<QString, QString> wordChartTypes{{"bar", "柱形图"}, {"barHorizontal", "横向条形图"},
+    {"line", "折线图"}, {"pie", "饼图"}, {"doughnut", "圆环图"}};
+
 CommandOutcome failure(const char* code, const QString& message)
 {
     return {false, QString::fromLatin1(code), message, {}};
@@ -123,6 +130,9 @@ QList<CommandSpec> buildCatalog()
     const CommandArgument paragraph{"paragraph", ArgumentType::Integer, false, 0, "插入位置前的段落编号，从 1 开始。", {}, 1, 2147483647};
     using A = CommandArgument;
     const auto packs = slideStyleIds();
+    QStringList wordPacks;
+    for (const auto& pack : builtinStylePacks()) wordPacks << pack.id;
+    const A pageBackground{"pageBackground", ArgumentType::Color, false, 0, "全文页面底色 #RRGGBB"};
     QStringList palettes{"businessBlue", "darkTech", "warmEditorial", "emeraldClean", "custom"};
     for (const auto& id : packs) palettes << slidePaletteId(id);
     QList<CommandSpec> catalog{
@@ -145,8 +155,17 @@ QList<CommandSpec> buildCatalog()
             QStringLiteral("plain（默认，纯文本）或 markdown（带格式）。"), {QStringLiteral("plain"), QStringLiteral("markdown")}},
           A{QStringLiteral("position"), ArgumentType::Choice, false, 0,
             QStringLiteral("cursor（默认，光标处）、after（当前段落之后）或 end（文档最后）。"),
-            {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end")}}},
+            {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end")}}, pageBackground},
          CommandTarget::Editor, true, true},
+        {"document.addChart", "插入 Word 图表", "根据用户提供的真实数字插入可编辑图表，可一步撤销。缺少数据时不要调用。",
+         {A{"type", ArgumentType::Choice, true, 0, "柱形、横条、折线、饼图或圆环图", wordChartTypes.keys()},
+          A{"title", ArgumentType::String, true, 200, "图表标题"},
+          A{"categories", ArgumentType::Lines, true, wordChartLabel, "非空分类名称数组", {}, 1, wordChartCategories},
+          A{"series", ArgumentType::Series, true, 0, "每项含 name 和与分类一一对应的数值数组 values，饼图仅一个系列"},
+          A{"style", ArgumentType::Choice, false, 0, "Word 风格包，默认沿用当前稿件", wordPacks},
+          A{"colors", ArgumentType::Lines, false, 7, "系列或扇区色，优先于风格包", {}, 1, wordChartCategories},
+          A{"position", ArgumentType::Choice, false, 0, "当前段落之后（默认）或文末", {"after", "end"}}},
+         CommandTarget::Editor, true, true, "text"},
         {QStringLiteral("selection.getText"), QStringLiteral("读取选中文字"),
          QStringLiteral("返回编辑器中当前选中的文字（最多 20000 个字符）和选中的段落数。"), {A{QStringLiteral("paragraph"), ArgumentType::Integer, false, 0, QStringLiteral("指定顶层段落编号，省略时使用选区。"), {}, 1, 100000}}, CommandTarget::Editor, true, false},
         {QStringLiteral("selection.replace"), QStringLiteral("替换选中文字"),
@@ -208,7 +227,7 @@ QList<CommandSpec> buildCatalog()
           {"marginRightCm", ArgumentType::Number, false, 0, "右边距（厘米）", {}, 0.5, 10},
           {"columns", ArgumentType::Integer, false, 0, "等宽栏数", {}, 1, 3},
           {"columnSpacingCm", ArgumentType::Number, false, 0, "栏间距（厘米），默认约 1.27", {}, 0.2, 5},
-          {"watermark", ArgumentType::String, false, 256, "斜向水印文字，none 清除水印。"}},
+          {"watermark", ArgumentType::String, false, 256, "斜向水印文字，none 清除水印。"}, pageBackground},
          CommandTarget::Editor, true, true},
         {"document.headerFooter", "设置页眉页脚", "设置页眉、页脚、自动页码及首页不同。空字符串清空对应文字。",
          {{"headerText", ArgumentType::String, false, 2000, "页眉文字"},
@@ -330,6 +349,7 @@ QList<CommandSpec> buildCatalog()
             {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}},
           A{QStringLiteral("numberFormat"), ArgumentType::String, false, 40,
             QStringLiteral("数字格式，例如 0.00（两位小数）、#,##0（千分位）、0%（百分比）、yyyy-mm-dd（日期）。")},
+          boolArgument("gridlines", "显示工作表默认网格线"),
           boolArgument(QStringLiteral("borders"), QStringLiteral("细边框（每一格四周）")),
           colorArgument(QStringLiteral("borderColor"), QStringLiteral("边框颜色（和 borders 一起用，默认黑色）"), false),
           boolArgument(QStringLiteral("wrap"), QStringLiteral("自动换行")),
@@ -374,10 +394,14 @@ QList<CommandSpec> buildCatalog()
           addressArgument(QStringLiteral("range"), false, QStringLiteral("要排序的范围，例如 A1:D9；不给就是已用范围。")),
           headerArgument(), sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
+        {"cells.validate", "设置下拉列表", "在指定范围添加原生数据验证列表，保留已有内容。列表总长含分隔符最多 255 字符。",
+         {addressArgument("range", true, "明细范围，例如 G4:G15"),
+          A{"list", ArgumentType::Lines, true, 255, "可选项的非空字符串数组，不能包含英文逗号、双引号或换行。", {}, 1, 128},
+          sheetArgument()}, CommandTarget::Editor, true, true, "spreadsheet"},
         {QStringLiteral("cells.filter"), QStringLiteral("筛选"),
-         QStringLiteral("只显示 column 这一列符合要求的行，其余的行隐藏（不删除）。values 是要显示的值；condition 是比较条件，"
+         QStringLiteral("只给 range 时启用表头筛选按钮。指定 column 时只显示这一列符合要求的行，其余的行隐藏（不删除）。values 是要显示的值；condition 是比较条件，"
                         "例如 >1000、<=60、<>完成；top / bottom 是最大 / 最小的几行。四种只给一种。已有筛选时会叠加在上面。可用撤销恢复。"),
-         {A{QStringLiteral("column"), ArgumentType::Column, true, 40, QStringLiteral("按哪一列筛选：列字母（例如 A）或表头上的名字（例如 区域）。")},
+         {A{QStringLiteral("column"), ArgumentType::Column, false, 40, QStringLiteral("按哪一列筛选：列字母（例如 A）或表头上的名字（例如 区域）。")},
           A{QStringLiteral("values"), ArgumentType::Lines, false, 100, QStringLiteral("要显示的值，例如 [\"华东\",\"华南\"]；最多 20 个。"), {}, 0, 20},
           A{QStringLiteral("condition"), ArgumentType::String, false, 60,
             QStringLiteral("比较条件：>、>=、<、<=、=、<> 后面跟数或文字，例如 >1000。")},
@@ -406,6 +430,7 @@ QList<CommandSpec> buildCatalog()
             {QStringLiteral("column"), QStringLiteral("bar"), QStringLiteral("line"), QStringLiteral("pie"), QStringLiteral("doughnut"),
              QStringLiteral("area"), QStringLiteral("scatter")}},
           A{"placement", ArgumentType::Choice, false, 0, "below 放在表格下方（默认），right 放在右侧。", {"below", "right"}},
+          A{"style", ArgumentType::Choice, false, 0, "沿用工作表风格，可指定风格包 ID，显式 colors 优先。", wordPacks},
           A{"colors", ArgumentType::Lines, false, 7, "系列颜色列表，每项为 #RRGGBB。", {}, 1, 32},
           A{QStringLiteral("title"), ArgumentType::String, false, 100, QStringLiteral("图表标题，最多 100 个字符。")}, sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
@@ -456,7 +481,7 @@ QList<CommandSpec> buildCatalog()
          QStringLiteral("加一页幻灯片：有 points 时用“标题和内容”版式，标题写 title、正文每个要点一行；只有 subtitle 时用标题页版式。"
                         "默认加在当前页后面，position 为 end 时加在最后。可用撤销恢复。"),
          {A{QStringLiteral("title"), ArgumentType::String, true, 200, QStringLiteral("这一页的标题，1 到 200 个字符。")},
-          A{"layout", ArgumentType::Choice, false, 0, "演示版式", {"cover", "agenda", "section", "bullets", "compare", "metrics", "timeline", "table", "chart", "ending"}},
+          A{"layout", ArgumentType::Choice, false, 0, "演示版式", {"cover", "agenda", "section", "bullets", "compare", "metrics", "bento", "diagram", "timeline", "table", "chart", "summary", "ending"}},
           A{"style", ArgumentType::Choice, false, 0, "风格包 ID", packs},
           boolArgument("replaceBlank", "仅替换唯一的空白默认首页"),
           A{"pageLabel", ArgumentType::String, false, 16, "页码与总页数"},
@@ -466,16 +491,16 @@ QList<CommandSpec> buildCatalog()
           A{"chartType", ArgumentType::Choice, false, 0, "图表类型", {"bar", "lineNormal", "pie"}},
           A{"categories", ArgumentType::Lines, false, 16, "图表分类标签", {}, 1, 12},
           A{"series", ArgumentType::Series, false, 0, "真实数据系列，含 name 与数值数组 values"},
-          A{"eyebrow", ArgumentType::String, false, 14, "眉标或编号"},
+          A{"eyebrow", ArgumentType::String, false, 48, "眉标或编号"},
           A{"footer", ArgumentType::String, false, 30, "页脚"},
-          A{"note", ArgumentType::String, false, 36, "元信息或来源"},
+          A{"note", ArgumentType::String, false, 64, "总结、元信息或来源"},
           A{"leftTitle", ArgumentType::String, false, 10, "左栏标题"},
           A{"rightTitle", ArgumentType::String, false, 10, "右栏标题"},
-          A{"leftPoints", ArgumentType::Lines, false, 18, "左栏要点", {}, 0, 4},
-          A{"rightPoints", ArgumentType::Lines, false, 18, "右栏要点", {}, 0, 4},
-          A{"cards", ArgumentType::Cards, false, 0, "最多三张指标卡，无数据留空"},
+          A{"leftPoints", ArgumentType::Lines, false, 48, "左栏要点", {}, 0, 4},
+          A{"rightPoints", ArgumentType::Lines, false, 48, "右栏要点", {}, 0, 4},
+          A{"cards", ArgumentType::Cards, false, 0, "最多四张有值的指标卡，或二至四张 bento 卡（title 或 label、tag、detail），无数据留空"},
           A{QStringLiteral("points"), ArgumentType::Lines, false, 300, QStringLiteral("正文的要点，每项一行，最多 12 行。"), {}, 0, 12},
-          A{QStringLiteral("subtitle"), ArgumentType::String, false, 300, QStringLiteral("副标题（标题页用），最多 300 个字符。")},
+          A{QStringLiteral("subtitle"), ArgumentType::String, false, 300, QStringLiteral("封面或正文页副标题，最多 300 个字符。")},
           A{QStringLiteral("position"), ArgumentType::Choice, false, 0, QStringLiteral("after（默认，当前页后面）或 end（最后）。"),
             {QStringLiteral("after"), QStringLiteral("end")}}},
          CommandTarget::Editor, true, true, QStringLiteral("presentation")},
@@ -488,12 +513,14 @@ QList<CommandSpec> buildCatalog()
           A{QStringLiteral("points"), ArgumentType::Lines, false, 300, QStringLiteral("新的各行文字，最多 12 行。"), {}, 0, 12}},
          CommandTarget::Editor, true, true, QStringLiteral("presentation")},
         {"sheet.view", "工作表网格线", "显示或隐藏工作表默认网格线。",
-         {A{"gridlines", ArgumentType::Boolean, true, 0, "true 显示网格线，false 隐藏网格线。"}, sheetArgument()},
+         {A{"gridlines", ArgumentType::Boolean, true, 0, "true 显示网格线，false 隐藏网格线。"},
+          A{"style", ArgumentType::Choice, false, 0, "当前工作表的图表风格包", wordPacks}, sheetArgument()},
          CommandTarget::Editor, true, true, "spreadsheet"},
         {QStringLiteral("sheet.freeze"), QStringLiteral("冻结窗格"),
-         QStringLiteral("冻结前若干行和列，unfreeze 为 true 时取消冻结。"),
+         QStringLiteral("冻结前 rows 行和 cols 列，默认均为 0。全为 0 或 unfreeze 为 true 时取消冻结。"),
          {{QStringLiteral("rows"), ArgumentType::Integer, false, 0, QStringLiteral("冻结前 N 行，0 表示不冻结行。"), {}, 0, 1048575},
-          {QStringLiteral("columns"), ArgumentType::Integer, false, 0, QStringLiteral("冻结前 N 列，0 表示不冻结列。"), {}, 0, 16383},
+          {"cols", ArgumentType::Integer, false, 0, "冻结前 N 列，默认 0。", {}, 0, 16383},
+          {QStringLiteral("columns"), ArgumentType::Integer, false, 0, QStringLiteral("兼容旧参数，同 cols。"), {}, 0, 16383},
           sheetArgument(), boolArgument(QStringLiteral("unfreeze"), QStringLiteral("取消冻结"))},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
     };
@@ -859,8 +886,11 @@ CommandOutcome validateCommand(const AssistantCommand& command)
         }
         if (argument.type == ArgumentType::Steps || argument.type == ArgumentType::Series) {
             const bool steps = argument.type == ArgumentType::Steps;
+            const bool wordChart = command.name == "document.addChart";
             const auto items = value.toArray();
-            if (items.size() < (steps ? 3 : 1) || items.size() > (steps ? 4 : 3))
+            if (wordChart && (items.isEmpty() || items.size() > wordChartSeries))
+                return failure("invalid_argument", QString("Word 图表需要 1 到 %1 个系列。").arg(wordChartSeries));
+            if (!wordChart && (items.size() < (steps ? 3 : 1) || items.size() > (steps ? 4 : 3)))
                 return failure("invalid_argument", "时间轴需要三到四个阶段，图表需要一到三个系列。");
             for (const auto& item : items) {
                 const auto obj = item.toObject();
@@ -868,8 +898,8 @@ CommandOutcome validateCommand(const AssistantCommand& command)
                     return failure("invalid_argument", "阶段或系列缺少名称。");
                 for (auto it = obj.begin(); it != obj.end(); ++it) {
                     if (!steps && it.key() == "values") continue;
-                    const int limit = steps ? (it.key() == "label" ? 12 : it.key() == "title" ? 16 : it.key() == "detail" ? 32 : 0)
-                                            : (it.key() == "name" ? 16 : 0);
+                    const int limit = steps ? (it.key() == "label" ? 12 : it.key() == "title" ? 16 : it.key() == "detail" ? 48 : 0)
+                                            : (it.key() == "name" ? (wordChart ? wordChartLabel : 16) : 0);
                     if (!limit || !it.value().isString() || it.value().toString().size() > limit)
                         return failure("invalid_argument", "阶段或系列字段无效。");
                 }
@@ -884,13 +914,20 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             continue;
         }
         if (argument.type == ArgumentType::Cards) {
-            if (!value.isArray() || value.toArray().size() > 3)
-                return failure("invalid_argument", "cards 必须是最多三张卡片的数组。");
+            const auto layout = command.arguments["layout"].toString();
+            const auto cards = value.toArray();
+            const bool fourMetrics = layout == "metrics" && cards.size() == 4
+                && std::all_of(cards.begin(), cards.end(), [](const QJsonValue& card) {
+                    return !card.toObject()["value"].toString().trimmed().isEmpty();
+                });
+            const int maximum = layout == "bento" || layout == "cover" || fourMetrics ? 4 : 3;
+            if (!value.isArray() || value.toArray().size() > maximum)
+                return failure("invalid_argument", "卡片数量超出版式限制。");
             for (const auto& item : value.toArray()) {
                 const auto card = item.toObject();
                 if (!item.isObject()) return failure("invalid_argument", "指标卡必须是对象。");
                 for (auto it = card.begin(); it != card.end(); ++it) {
-                    const int limit = it.key() == "value" ? 7 : it.key() == "label" ? 10 : it.key() == "detail" ? 18 : 0;
+                    const int limit = it.key() == "value" && layout != "metrics" ? 7 : cardLimits.value(it.key());
                     if (!limit || !it.value().isString() || it.value().toString().size() > limit)
                         return failure("invalid_argument", "指标卡字段或文字长度不符合要求。");
                 }
@@ -979,8 +1016,18 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             for (const auto& row : args["rows"].toArray())
                 if (row.toArray().size() != columns) return failure("invalid_argument", "数据行与表头列数不一致。");
         }
-        if (args["layout"] == "timeline" && !args.contains("steps"))
-            return failure("invalid_argument", "时间轴缺少阶段。");
+        if ((args["layout"] == "timeline" || args["layout"] == "diagram") && !args.contains("steps"))
+            return failure("invalid_argument", "时间轴或机理图缺少阶段。");
+        if (args["layout"] == "bento") {
+            const auto cards = args["cards"].toArray();
+            const auto count = cards.isEmpty() ? args["points"].toArray().size() : cards.size();
+            if (count < 2 || count > 4) return failure("invalid_argument", "网格需要二至四张卡片或要点。");
+            for (const auto& entry : cards) {
+                const auto card = entry.toObject();
+                if (card["title"].toString().trimmed().isEmpty() && card["label"].toString().trimmed().isEmpty())
+                    return failure("invalid_argument", "网格卡片缺少标题。");
+            }
+        }
     }
     if (command.name == "editor.runApi") {
         if (args["summary"].toString().trimmed().isEmpty()) return failure("invalid_argument", "请填写改动摘要。");
@@ -1014,7 +1061,46 @@ CommandOutcome validateCommand(const AssistantCommand& command)
         if (args.contains("headers") && args["headers"].toArray().size() != columns)
             return failure("invalid_argument", "表头列数须与数据一致。");
     }
-    if (command.name == "chart.add") {
+    if (command.name == "document.addChart") {
+        if (args["title"].toString().trimmed().isEmpty()) return failure("invalid_argument", "图表标题不能为空。");
+        for (const auto& label : args["categories"].toArray())
+            if (label.toString().trimmed().isEmpty()) return failure("invalid_argument", "分类必须是非空文字。");
+        const auto series = args["series"].toArray();
+        if (args["type"] == "pie" && series.size() != 1) return failure("invalid_argument", "饼图只接受一个系列。");
+        if (args["type"] == "pie" || args["type"] == "doughnut") {
+            for (const auto& item : series) {
+                bool positive = false;
+                for (const auto& v : item.toObject()["values"].toArray()) {
+                    if (v.toDouble() < 0) return failure("invalid_argument", "扇区数值不能为负。");
+                    positive |= v.toDouble() > 0;
+                }
+                if (!positive) return failure("invalid_argument", "每组扇区至少需要一个正数。");
+            }
+        }
+    }
+    if (command.name == "sheet.freeze" && args.contains("cols") && args.contains("columns")
+        && args["cols"].toVariant().toInt() != args["columns"].toVariant().toInt())
+        return failure("invalid_argument", "cols 和 columns 指定的列数不一致。");
+    if (command.name == "cells.validate") {
+        for (QString cell : args["range"].toString().toUpper().remove('$').split(':')) {
+            int column = 0, pos = 0;
+            while (pos < cell.size() && cell.at(pos).isLetter())
+                column = column * 26 + cell.at(pos++).unicode() - 'A' + 1;
+            const int row = cell.mid(pos).toInt();
+            if (column > 16384 || row < 1 || row > 1048576)
+                return failure("invalid_argument", "下拉区域超出工作表范围。");
+        }
+        static const QRegularExpression unsafe(R"re([,"\x00-\x1f]|^\s*=)re");
+        QStringList options;
+        for (const auto& item : args["list"].toArray()) {
+            const QString option = item.toString();
+            if (option.trimmed().isEmpty() || unsafe.match(option).hasMatch())
+                return failure("invalid_argument", "下拉选项须为非空文本，不能以等号开头或含英文逗号、双引号或控制字符。");
+            options << option;
+        }
+        if (options.join(',').size() > 255) return failure("argument_too_long", "下拉列表含分隔符最多 255 字符。");
+    }
+    if (command.name == "chart.add" || command.name == "document.addChart") {
         static const QRegularExpression rgb("^#[0-9A-Fa-f]{6}$");
         for (const auto& color : args["colors"].toArray())
             if (!rgb.match(color.toString()).hasMatch()) return failure("invalid_argument", "图表颜色须为 #RRGGBB。");
@@ -1062,7 +1148,7 @@ CommandOutcome validateCommand(const AssistantCommand& command)
     if (command.name.startsWith(QStringLiteral("format.")) && command.name != "format.paragraphs" && command.name != QStringLiteral("format.read")
         && std::none_of(formats.begin(), formats.end(), [&command](const QString& key) { return command.arguments.contains(key); }))
         return failure("missing_argument", QStringLiteral("请指定要调整的格式，例如字体、字号或对齐方式。"));
-    static const QStringList cellFormats{QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("fontSize"),
+    static const QStringList cellFormats{QStringLiteral("gridlines"), QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("fontSize"),
                                          QStringLiteral("color"), QStringLiteral("fill"), QStringLiteral("align"),
                                          QStringLiteral("numberFormat"), QStringLiteral("borders"), QStringLiteral("wrap"),
                                          QStringLiteral("bandFill"), QStringLiteral("font"), QStringLiteral("verticalAlign"),
@@ -1078,7 +1164,8 @@ CommandOutcome validateCommand(const AssistantCommand& command)
     if (command.name == QStringLiteral("cells.filter")) {
         const int ways = int(command.arguments.contains(QStringLiteral("values"))) + int(command.arguments.contains(QStringLiteral("condition")))
             + int(command.arguments.contains(QStringLiteral("top"))) + int(command.arguments.contains(QStringLiteral("bottom")));
-        if (ways != 1) return failure("invalid_argument", QStringLiteral("values、condition、top、bottom 要给出且只给出其中一种。"));
+        const bool buttons = !args.contains("column") && !ways && args.contains("range");
+        if (!buttons && (!args.contains("column") || ways != 1)) return failure("invalid_argument", "仅启用筛选请只给 range，否则请给 column 和一种筛选条件。");
         static const QRegularExpression comparison(QStringLiteral("^(>=|<=|<>|>|<|=)\\s*\\S.*$"));
         if (command.arguments.contains(QStringLiteral("condition"))
             && !comparison.match(command.arguments.value(QStringLiteral("condition")).toString().trimmed()).hasMatch())
@@ -1139,6 +1226,7 @@ QString formatWords(const QJsonObject& arguments)
     if (arguments.contains(QStringLiteral("style"))) words << styles.value(arguments.value(QStringLiteral("style")).toString());
     if (arguments.contains(QStringLiteral("numberFormat")))
         words << QStringLiteral("数字格式 ") + arguments.value(QStringLiteral("numberFormat")).toString();
+    flag("gridlines", "显示默认网格线", "隐藏默认网格线");
     flag("borders", QStringLiteral("加细边框"), QStringLiteral("去掉边框"));
     static const QList<QPair<QString, QString>> edges{
         {QStringLiteral("borderTop"), QStringLiteral("上边")}, {QStringLiteral("borderBottom"), QStringLiteral("下边")},
@@ -1194,7 +1282,7 @@ QString describeCommand(const AssistantCommand& command)
         if (unfreeze.toBool() || unfreeze.toString() == QStringLiteral("true"))
             return QStringLiteral("取消冻结窗格。");
         const int rows = a.value(QStringLiteral("rows")).toVariant().toInt();
-        const int columns = a.value(QStringLiteral("columns")).toVariant().toInt();
+        const int columns = a.value(a.contains("cols") ? "cols" : "columns").toVariant().toInt();
         if (!rows && !columns) return QStringLiteral("取消冻结窗格。");
         return QStringLiteral("冻结前 %1 行、前 %2 列。").arg(rows).arg(columns);
     }
@@ -1202,6 +1290,10 @@ QString describeCommand(const AssistantCommand& command)
 
     const QJsonObject& a = command.arguments;
     const auto number = [&a](const char* key) { return a.value(QLatin1String(key)).toVariant().toString(); };
+    if (command.name == "document.addChart")
+        return QString("在%1插入可编辑%2《%3》（%4 个分类，%5 个系列），可一步撤销。")
+            .arg(a["position"] == "end" ? "文末" : "当前段落后", wordChartTypes.value(number("type")), number("title"),
+                 QString::number(a["categories"].toArray().size()), QString::number(a["series"].toArray().size()));
     const auto span = [&a](const char* key, const QString& unit) {
         const QString value = a.value(QLatin1String(key)).toString();
         if (value.isEmpty() || value == QStringLiteral("all")) return QStringLiteral("所有") + unit;
@@ -1212,6 +1304,7 @@ QString describeCommand(const AssistantCommand& command)
     if (command.name == "page.setup") {
         QStringList changes;
         if (a.contains("paperSize")) changes << number("paperSize");
+        if (a.contains("pageBackground")) changes << "页面底色 " + number("pageBackground");
         if (a.contains("orientation")) changes << (a["orientation"] == "landscape" ? "横向" : "纵向");
         if (a.contains("columns")) changes << QString("分为 %1 栏").arg(number("columns"));
         if (a.contains("columnSpacingCm")) changes << "栏间距 " + number("columnSpacingCm") + " 厘米";
@@ -1278,6 +1371,8 @@ QString describeCommand(const AssistantCommand& command)
         const QString range = a.value(QStringLiteral("range")).toString().trimmed().toUpper();
         return range.isEmpty() ? QStringLiteral("整张表") : range + QLatin1Char(' ');
     };
+    if (command.name == "cells.validate")
+        return onSheet + whole() + "添加下拉选项 " + a["list"].toVariant().toStringList().join("、");
     if (command.name == "sheet.view")
         return onSheet + (a["gridlines"].toVariant().toBool() ? "显示默认网格线。" : "隐藏默认网格线。");
     if (command.name == "cells.conditionalFormat")
@@ -1296,6 +1391,7 @@ QString describeCommand(const AssistantCommand& command)
         return onSheet + QStringLiteral("%1按%2%3排序（表头不动）").arg(whole(), column("by"),
             a.value(QStringLiteral("order")).toString() == QStringLiteral("desc") ? QStringLiteral("从大到小") : QStringLiteral("从小到大"));
     if (command.name == QStringLiteral("cells.filter")) {
+        if (!a.contains("column")) return onSheet + whole() + "启用表头筛选按钮";
         QString which;
         if (a.contains(QStringLiteral("values"))) {
             QStringList values;
@@ -1369,7 +1465,7 @@ QString describeCommand(const AssistantCommand& command)
     if (command.name == QStringLiteral("cells.format"))
         return onSheet + QStringLiteral("%1：%2").arg(a.value(QStringLiteral("range")).toString().toUpper(), formats);
     if (command.name == QStringLiteral("slide.add")) {
-        static const QMap<QString, QString> layouts{{"cover", "封面"}, {"agenda", "汇报目录"}, {"timeline", "时间轴"}, {"table", "数据摘要表"}, {"chart", "图表与洞察"}, {"section", "章节过渡"}, {"bullets", "结论要点"}, {"compare", "两栏对比"}, {"metrics", "核心数据三卡"}, {"ending", "收尾页"}};
+        static const QMap<QString, QString> layouts{{"cover", "封面"}, {"agenda", "汇报目录"}, {"bento", "胶囊网格"}, {"diagram", "机理流程图"}, {"summary", "结论收尾"}, {"timeline", "时间轴"}, {"table", "数据摘要表"}, {"chart", "图表与洞察"}, {"section", "章节过渡"}, {"bullets", "结论要点"}, {"compare", "两栏对比"}, {"metrics", "核心数据三卡"}, {"ending", "收尾页"}};
         if (a.contains("layout") || a.contains("style"))
             return QStringLiteral("新增幻灯片（%1）：%2").arg(layouts.value(a.value("layout").toString("bullets")), a.value("title").toString());
         const int points = int(a.value(QStringLiteral("points")).toArray().size());
@@ -1420,23 +1516,24 @@ QJsonArray commandCatalogJson(bool external)
             if (argument.type == ArgumentType::Boolean) property.insert(QStringLiteral("type"), QStringLiteral("boolean"));
             if (argument.type == ArgumentType::Steps || argument.type == ArgumentType::Series) {
                 const bool steps = argument.type == ArgumentType::Steps;
+                const bool wordChart = spec.name == "document.addChart";
                 const auto line = [](int length) { return QJsonObject{{"type", "string"}, {"maxLength", length}}; };
-                const QJsonObject values{{"type", "array"}, {"minItems", 1}, {"maxItems", 12},
+                const QJsonObject values{{"type", "array"}, {"minItems", 1}, {"maxItems", wordChart ? wordChartCategories : 12},
                                          {"items", QJsonObject{{"type", "number"}}}};
-                const QJsonObject fields = steps ? QJsonObject{{"title", line(16)}, {"label", line(12)}, {"detail", line(32)}}
-                                                 : QJsonObject{{"name", line(16)}, {"values", values}};
+                const QJsonObject fields = steps ? QJsonObject{{"title", line(16)}, {"label", line(12)}, {"detail", line(48)}}
+                                                 : QJsonObject{{"name", line(wordChart ? wordChartLabel : 16)}, {"values", values}};
                 property["type"] = "array";
                 property["minItems"] = steps ? 3 : 1;
-                property["maxItems"] = steps ? 4 : 3;
+                property["maxItems"] = steps ? 4 : wordChart ? wordChartSeries : 3;
                 property["items"] = QJsonObject{{"type", "object"}, {"properties", fields}, {"additionalProperties", false},
                     {"required", steps ? QJsonArray{"title"} : QJsonArray{"name", "values"}}};
             }
             if (argument.type == ArgumentType::Cards) {
                 QJsonObject fields;
-                for (const auto& key : {"value", "label", "detail"})
-                    fields.insert(key, QJsonObject{{"type", "string"}, {"maxLength", QString(key) == "value" ? 7 : QString(key) == "label" ? 10 : 18}});
+                for (auto it = cardLimits.cbegin(); it != cardLimits.cend(); ++it)
+                    fields.insert(it.key(), QJsonObject{{"type", "string"}, {"maxLength", it.value()}});
                 property.insert("type", "array");
-                property.insert("maxItems", 3);
+                property.insert("maxItems", 4);
                 property.insert("items", QJsonObject{{"type", "object"}, {"properties", fields}, {"additionalProperties", false}});
             }
             if (argument.type == ArgumentType::Grid) {
@@ -1446,6 +1543,7 @@ QJsonArray commandCatalogJson(bool external)
                 property.insert(QStringLiteral("maxItems"), argument.maximum);
             }
             if (argument.type == ArgumentType::Lines) {
+                if (spec.name == "document.addChart" || spec.name == "cells.validate") property["minItems"] = 1;
                 property.insert(QStringLiteral("type"), QStringLiteral("array"));
                 property.insert(QStringLiteral("items"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
                                                                      {QStringLiteral("maxLength"), argument.maxLength}});
@@ -1475,14 +1573,31 @@ QJsonArray commandCatalogJson(bool external)
             }
             properties.insert(argument.name, property);
         }
+        QJsonObject schema{{"type", "object"}, {"properties", properties}, {"required", required}, {"additionalProperties", false}};
+        if (external && spec.name == "cells.validate")
+            schema["examples"] = QJsonArray{QJsonObject{{"range", "G4:G15"}, {"list", QJsonArray{"已上线", "开发中", "排期中"}}}};
+        if (external && spec.name == "cells.filter")
+            schema["examples"] = QJsonArray{QJsonObject{{"range", "A3:G15"}}};
+        if (external && spec.name == "document.addChart") {
+            // CLI 的通用 example 只能填标量。给外部调用者提供可以直接执行的结构化示例，
+            // 分类和计数取自当前内置风格包，不把业务数据样例注入模型上下文。
+            QMap<QString, int> headers;
+            for (const auto& pack : builtinStylePacks()) ++headers[pack.tableHeader];
+            QJsonArray categories, counts;
+            for (auto it = headers.cbegin(); it != headers.cend(); ++it) {
+                categories.append(it.key());
+                counts.append(it.value());
+            }
+            if (!categories.isEmpty())
+                schema["examples"] = QJsonArray{QJsonObject{
+                    {"type", "bar"}, {"title", "内置 Word 风格包的表头样式分布"}, {"categories", categories},
+                    {"series", QJsonArray{QJsonObject{{"name", "风格包数量"}, {"values", counts}}}}}};
+        }
         tools.append(QJsonObject{
             {QStringLiteral("name"), spec.name},
             {QStringLiteral("title"), spec.title},
             {QStringLiteral("description"), spec.description},
-            {QStringLiteral("inputSchema"), QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                                                        {QStringLiteral("properties"), properties},
-                                                        {QStringLiteral("required"), required},
-                                                        {QStringLiteral("additionalProperties"), false}}},
+            {QStringLiteral("inputSchema"), schema},
             {QStringLiteral("annotations"), QJsonObject{{QStringLiteral("readOnlyHint"), !spec.changesDocument}}},
         });
     }
