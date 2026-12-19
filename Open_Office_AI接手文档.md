@@ -1884,6 +1884,7 @@ python -B scripts/verify_full_source_docx_sample.py
 - **新版瘦身正式安装包与验证证据**：
   - `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-v25-final-r2`，产出 `dist/OpenOffice-Setup-0.1.0-dev-20261218-win64.exe`（`364,163,774` 字节 / `347.3 MiB`，SHA-256 `d3d9351180eb9267ed65b7112419003b53ea01fbdecf213875186f1f4223a82c`，编译耗时 `55.67s`）。
   - 隔离验证证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261218-win64-retest-1.json`（含原始构建记录 `OpenOffice-Setup-0.1.0-dev-20261218-win64.json`）：`test_ok: true`、`install_match: true`、`6,544/6,544` 载荷 SHA-256 全匹配、`engine_licenses_installed: true`、`cef_initialized: false`（首页零 CEF 懒加载不退化）、`crt_loaded_from_app: true`、卸载 `0` 文件残留、`prior_install_unchanged: true`。
+  - **GitHub 推送、Release 发布与旧包清理**：主提交 10c6905 已推送 origin/main；安装包已发布至 GitHub Releases（tag 0.1.0-dev-20261218，https://github.com/renzhekai/open-office-desktop/releases/tag/v0.1.0-dev-20261218，ll_uploaded_intact: true，记录 evidence/releases/v0.1.0-dev-20261218.json）；发布核验成功后已删除 dist/ 下 6 份旧版安装包（20261213～20261217-2），仅保留最新 OpenOffice-Setup-0.1.0-dev-20261218-win64.exe 及校验文件，所有 uild/full-source-run-* 目录完整保留，无残留后台进程。
 
 ## 附录 A：requirements.md 完整原文
 
