@@ -64,6 +64,8 @@ struct CommandSpec {
     bool changesDocument = false;
     // Editor commands work in one kind of document: text, spreadsheet, presentation, or any.
     QString documents = QStringLiteral("text");
+    bool readOnly = true;     // MCP readOnlyHint and write-operation gating
+    bool destructive = false; // MCP destructiveHint (discards unsaved changes, overwrites files, or arbitrary API)
 };
 
 // Whether a command can run in a document of this kind ("text", "spreadsheet",
@@ -89,6 +91,7 @@ QString sourceName(CommandSource source);
 
 // ok=true when the command names a catalog entry and its arguments match the
 // schema exactly (no unknown, missing or mistyped arguments, length limits).
+void normalizeFonts(QJsonObject& args);
 CommandOutcome validateCommand(const AssistantCommand& command);
 bool prepareRunApiScript(const QString& code, QString* instrumented, QString* error);
 const QStringList& runApiShadowNames();

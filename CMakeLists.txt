@@ -81,8 +81,10 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Network)
 add_library(office_assistant STATIC app/assistant/chinese_guard.cpp app/hardware_limits.cpp app/hardware_limits.h
+    app/assistant/system_fonts.h app/assistant/system_fonts.cpp
     app/assistant/assistant_commands.h app/assistant/assistant_commands.cpp
     app/assistant/ollama_client.h app/assistant/ollama_client.cpp
+    app/assistant/assistant_coordinator.h app/assistant/assistant_coordinator.cpp
     app/assistant/local_assistant.h app/assistant/local_assistant.cpp
     app/assistant/markdown_html.h app/assistant/markdown_html.cpp
     app/assistant/assistant_tasks.h app/assistant/assistant_tasks.cpp
@@ -99,7 +101,7 @@ qt_add_resources(office_assistant "style_packs" PREFIX "/" BASE "app/assistant" 
 target_include_directories(office_assistant PUBLIC app)
 target_link_libraries(office_assistant PUBLIC Qt6::Core Qt6::Network)
 if(WIN32)
-    target_link_libraries(office_assistant PRIVATE dxgi crypt32) # crypt32: API keys kept with DPAPI
+    target_link_libraries(office_assistant PRIVATE dxgi dwrite crypt32) # crypt32: API keys kept with DPAPI
 endif()
 
 if(OPEN_OFFICE_WITH_ONLYOFFICE)
@@ -152,7 +154,8 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(engine_contract_test tests/native/engine_contract_test.cpp)
-    target_link_libraries(engine_contract_test PRIVATE office_engine Qt6::Test)
+    target_link_libraries(engine_contract_test PRIVATE office_engine office_assistant Qt6::Test)
+    target_compile_definitions(engine_contract_test PRIVATE PROJECT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     add_test(NAME engine_contract COMMAND engine_contract_test -o engine-contract-results.txt,txt)
     add_executable(native_ui_test tests/native/native_ui_test.cpp)
     target_sources(native_ui_test PRIVATE tests/native/toolbox_checks.cpp)

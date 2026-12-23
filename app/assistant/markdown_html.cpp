@@ -1,6 +1,8 @@
 #include "markdown_html.h"
 
 #include "document_style.h"
+#include "assistant_commands.h"
+#include "system_fonts.h"
 
 #include <QSet>
 
@@ -386,10 +388,11 @@ QString masthead(const WordVisualStyle& word)
     return QStringLiteral(
         "<table cellpadding=\"6\" style=\"border-collapse:collapse;width:100%;border:none;break-inside:avoid\">"
         "<tr style=\"page-break-after:avoid;break-after:avoid\">"
-        "<td style=\"width:72%;border:none;background-color:%1;color:#FFFFFF;font-family:Consolas;font-size:9pt;font-weight:bold\">%2</td>"
-        "<td style=\"width:28%;border:none;background-color:%3;color:#FFFFFF;font-family:'Microsoft YaHei';font-size:9pt;"
+        "<td style=\"width:72%;border:none;background-color:%1;color:%5;font-family:Consolas;font-size:9pt;font-weight:bold\">%2</td>"
+        "<td style=\"width:28%;border:none;background-color:%3;color:%6;font-family:'Microsoft YaHei';font-size:9pt;"
         "font-weight:bold;text-align:right\">%4</td></tr></table>")
-        .arg(word.palette.primary, word.eyebrow.toHtmlEscaped(), word.palette.accent, word.label.toHtmlEscaped());
+        .arg(word.palette.primary, word.eyebrow.toHtmlEscaped(), word.palette.accent, word.label.toHtmlEscaped(),
+             readableInk("#FFFFFF", word.palette.primary), readableInk("#FFFFFF", word.palette.accent));
 }
 
 QString panel(const QString& content, const QString& fill, const QString& accent)
@@ -482,6 +485,101 @@ QList<int> columnPercents(const QList<QStringList>& rows, int columns)
 
 } // namespace
 
+// 只处理渲染器生成的起始标签。正文已经转义，不能注入标签或样式。
+static QString applyOverrides(const QString& html, const QJsonObject& format)
+{
+    QStringList rules;
+    const auto fontRule = [](const QString& name) -> QString {
+        if (name.isEmpty()) return {};
+        auto family = resolveSystemFont(name).canonicalFamily;
+        if (family.isEmpty()) return {};
+        family.replace("\\", "\\\\").replace("'", "\\'");
+        return "font-family:'" + family.toHtmlEscaped() + "'";
+    };
+    const auto body = fontRule(format["font"].toString());
+    const auto heading = format.contains("headingFont") ? fontRule(format["headingFont"].toString()) : body;
+    const auto add = [&](const QString& key, const QString& css, const QString& unit = {}) {
+        if (format[key].isDouble()) rules << css + ':' + QString::number(format[key].toDouble()) + unit;
+    };
+    add("fontSize", "font-size", "pt");
+    add("firstLineIndentChars", "text-indent", "em");
+    if (format["lineSpacingPt"].isDouble()) {
+        rules << QStringLiteral("line-height:%1pt").arg(format["lineSpacingPt"].toDouble());
+        rules << QStringLiteral("mso-line-height-rule:exactly");
+    } else {
+        add("lineHeight", "line-height");
+    }
+    add("spaceBefore", "margin-top", "pt");
+    add("spaceAfter", "margin-bottom", "pt");
+    if (rules.isEmpty() && body.isEmpty() && heading.isEmpty()) return html;
+    static const QRegularExpression tag(R"tag(<(h[1-6]|p|li|blockquote|th|td|span)(?: style="([^"]*)")?>)tag");
+    QString result;
+    qsizetype pos = 0;
+    qsizetype headingEnd = -1;
+    auto matches = tag.globalMatch(html);
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        result += QStringView(html).mid(pos, match.capturedStart() - pos);
+        auto css = match.captured(2).split(';', Qt::SkipEmptyParts);
+        if (match.captured(1).startsWith('h') || match.captured(1) == "th")
+            headingEnd = html.indexOf("</" + match.captured(1) + ">", match.capturedEnd());
+        const auto& family = match.capturedStart() < headingEnd ? heading : body;
+        if (!family.isEmpty()) {
+            css.removeIf([](const QString& part) { return part.trimmed().startsWith("font-family:"); });
+            css << family;
+        }
+        for (const auto& rule : rules) {
+            const auto prefix = rule.left(rule.indexOf(':') + 1);
+            if (match.capturedView(1) == u"span" && prefix != "font-family:" && prefix != "font-size:") continue;
+            css.removeIf([&](const QString& part) { return part.trimmed().startsWith(prefix); });
+            css << rule;
+        }
+        result += "<" + match.captured(1) + " style=\"" + css.join(';') + "\">";
+        pos = match.capturedEnd();
+    }
+    return result + QStringView(html).mid(pos).toString();
+}
+
+// 确认卡与写入使用完全相同的 HTML，不读取上次起草的风格。
+QString insertionHtml(const AssistantCommand& command, QJsonObject layout)
+{
+    const auto& args = command.arguments;
+    for (const auto* field : {"font", "fontSize", "lineHeight", "lineSpacingPt", "firstLineIndentChars", "headingFont", "primaryColor", "accentColor",
+                              "tintColor", "textColor", "masthead", "mastheadLabel", "calloutColor", "tableStyle", "pageBackground"}) {
+        const QLatin1String key(field);
+        if (args.contains(key)) layout[key] = args[key];
+    }
+    const auto text = args["text"].toString();
+    const auto format = args["format"].toString();
+    const auto* pack = findStylePack(args["style"].toString());
+    const bool markdown = format == "markdown" || (format.isEmpty() && command.source == CommandSource::Assistant && looksLikeMarkdown(text));
+    if (!markdown && !pack && layout.isEmpty() && args["position"] != "replaceDocument") return {};
+    const auto style = pack ? documentStyle(*pack) : DocumentStyle{};
+    if (!markdown) return plainTextToHtml(text, layout, pack ? &style : nullptr);
+    return markdownToHtml(text, MarkdownTarget::Document, pack ? &style : nullptr, layout);
+}
+
+QString plainTextToHtml(QString text, const QJsonObject& format, const DocumentStyle* style)
+{
+    text.replace("\r\n", "\n").replace('\r', '\n');
+    QString html;
+    for (const auto& line : text.split('\n'))
+        html += "<p style=\"white-space:pre-wrap\">" + (line.isEmpty() ? QString("<br>") : line.toHtmlEscaped()) + "</p>";
+    if (!style && !hasWordDesign(format)) return applyOverrides(html, format);
+    const auto design = wordBase(style, format);
+    const auto word = wordDesign(design, format);
+    const auto& pack = design.pack;
+    html.replace("white-space:pre-wrap", "white-space:pre-wrap;color:" + word.palette.text);
+    if (format["masthead"].toBool()) html.prepend(masthead(word));
+    QJsonObject defaults{{"font", pack.bodyFont}, {"fontSize", pack.bodySize}, {"lineHeight", pack.lineHeight},
+                         {"firstLineIndentChars", pack.firstLineIndent ? 2 : 0}, {"spaceAfter", pack.spaceAfter}};
+    for (auto it = format.begin(); it != format.end(); ++it) defaults[it.key()] = it.value();
+    if (defaults.contains("lineSpacingPt")) defaults.remove("lineHeight");
+    html = applyOverrides(html, defaults);
+    if (!pack.id.isEmpty()) html.insert(html.indexOf('>'), " data-oo-style=\"" + pack.id.toHtmlEscaped() + "\"");
+    return html;
+}
+
 QString markdownToHtml(const QString& markdown, MarkdownTarget target, const DocumentStyle* style, const QJsonObject& bodyFormat)
 {
     QString source = stripThinking(markdown);
@@ -493,10 +591,14 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
     static const QRegularExpression numbered(QStringLiteral("^\\s*\\d{1,3}[.)．、]\\s*(.+)$"));
     static const QRegularExpression quote(QStringLiteral("^>\\s?(.*)$"));
     const bool document = target == MarkdownTarget::Document;
+    const auto design = wordBase(style, bodyFormat);
+    const bool custom = document && hasWordDesign(bodyFormat);
+    if (custom) style = &design;
     const StylePack* pack = style ? &style->pack : nullptr;
-    const WordVisualStyle word = document && style ? wordStyleFor(*style) : WordVisualStyle{};
+    const WordVisualStyle word = document && style ? wordDesign(*style, bodyFormat) : WordVisualStyle{};
     const StylePalette* colors = !style ? nullptr : document ? &word.palette : &style->palette;
-    const bool modernCode = document && pack && (pack->id == "linear-stripe" || pack->id == "keynote-swiss" || pack->id == "tech-teal");
+    const auto page = word.pageBackground.isEmpty() ? QString("#FFFFFF") : word.pageBackground;
+    const bool modernCode = document && pack && (custom || pack->id == "linear-stripe" || pack->id == "keynote-swiss" || pack->id == "tech-teal");
 
     // With a style: the parts of the look, as inline styles the editor's paste keeps
     // (measured: colours, fonts, sizes, alignment, line height, indent, rules, cell fills).
@@ -531,7 +633,7 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
         itemCss = body + QStringLiteral("margin-top:0pt;margin-bottom:%1;text-indent:0").arg(points(std::min(pack->spaceAfter, 3.0)));
         listEndGap = points(std::max(pack->spaceAfter, 6.0));
         itemGap = points(std::min(pack->spaceAfter, 3.0));
-        if (pack->emphasis == QStringLiteral("accent")) strongOpen = QStringLiteral("<b style=\"color:%1\">").arg(colors->accent);
+        if (pack->emphasis == QStringLiteral("accent")) strongOpen = QStringLiteral("<b style=\"color:%1\">").arg(readableInk(colors->accent, page));
     }
     const auto inlineStyled = [&](const QString& text) {
         QString html = inlineHtml(text);
@@ -561,6 +663,9 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
     }
 
     QString html;
+    if (document && word.magazine() && firstLine >= 0
+        && (bodyFormat["masthead"].toBool() || lines[firstLine].trimmed().startsWith("# ")))
+        html = masthead(word);
     QString openList;
     qsizetype lastItem = -1; // where the open list's last item starts in html
     const auto closeList = [&] {
@@ -608,7 +713,7 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
             }
             continue;
         }
-        if (document && pack && pack->id != "official-classic" && pack->id != "academic-three-line" && trimmed.startsWith("> ")) {
+        if (document && pack && (custom || (pack->id != "official-classic" && pack->id != "academic-three-line")) && trimmed.startsWith("> ")) {
             closeList();
             QString content;
             do {
@@ -617,7 +722,11 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                 ++i;
             } while (i < lines.size() && lines[i].trimmed().startsWith("> "));
             --i;
-            html += panel(content, colors->tint, colors->accent);
+            if (custom) {
+                content.replace("color:" + colors->text, "color:" + readableInk(colors->text, colors->tint));
+                content.replace(strongOpen, "<b>");
+            }
+            html += panel(content, colors->tint, bodyFormat["calloutColor"].toString(colors->accent));
             panelEnd = html.size();
             continue;
         }
@@ -632,10 +741,9 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
             if (document && pack) {
                 // A "# " first line is the title; then sections (# and ##) and sub-sections.
                 const bool title = i == firstLine && level == 1;
-                const int tag = title ? 1 : level <= 2 ? 2 : 3;
+                const int tag = custom ? level : title ? 1 : level <= 2 ? 2 : 3;
                 QString css = title ? titleCss : level <= 2 ? headingCss : subheadingCss;
                 if (title && word.magazine()) {
-                    html += masthead(word);
                     css += ";margin-top:12pt;page-break-after:avoid;break-after:avoid";
                     int next = i + 1;
                     while (next < lines.size() && lines[next].trimmed().isEmpty()) ++next;
@@ -672,7 +780,7 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
             // editor squeezes every column to its narrowest (measured in the real editor).
             closeList();
             const int columns = int(rows.first().size());
-            const bool cards = word.magazine() && principleCards(rows);
+            const bool cards = word.magazine() && !bodyFormat.contains("tableStyle") && principleCards(rows);
             QList<bool> numeric(columns, rows.size() > 1);
             QList<bool> checks(columns, document && pack);
             for (int c = 0; c < columns; ++c) {
@@ -695,9 +803,11 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
             const bool lineTable = pack && pack->tableHeader == QStringLiteral("line");
             const bool tintTable = pack && pack->tableHeader == QStringLiteral("tint");
             const bool solidTable = pack && pack->tableHeader == QStringLiteral("solid");
-            const bool horizontal = document && (word.magazine() || lineTable || tintTable);
+            const bool clean = pack && pack->tableHeader == "clean";
+            const bool horizontal = document && (clean || word.magazine() || lineTable || tintTable);
             const QString fill = solidTable ? colors->primary : tintTable ? colors->tintStrong : QString();
-            const QString headText = !pack ? QString() : solidTable ? QStringLiteral("#FFFFFF") : colors->ink;
+            const QString headText = !pack ? QString() : solidTable ? readableInk("#FFFFFF", fill)
+                : tintTable ? readableInk(colors->ink, fill) : colors->ink;
             const QString cellSize = pack ? points(std::min(pack->bodySize, 11.0)) : QString();
             const QString cellFont = pack ? QStringLiteral("font-family:'%1';font-size:%2;").arg(pack->bodyFont, cellSize) : QString();
             const QString headFont = pack ? QStringLiteral("font-family:'%1';font-size:%2;").arg(pack->headingFont, cellSize) : QString();
@@ -723,11 +833,11 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                 const bool total = r > 0 && totalRow(rows[r]);
                 if (r > 0 && !total) ++banding;
                 for (int c = 0; c < columns; ++c) {
-                    const QString cell = inlineStyled(rows[r].value(c));
+                    const QString cell = custom ? inlineHtml(rows[r].value(c)) : inlineStyled(rows[r].value(c));
                     const QString align = checks[c] ? QStringLiteral("center") : numeric[c] ? QStringLiteral("right") : QStringLiteral("left");
                     if (cards) {
                         const QString tag = r ? "td" : "th";
-                        const QString ink = r ? colors->text : c == 1 ? colors->ink : colors->accent;
+                        const QString ink = readableInk(r ? colors->text : c == 1 ? colors->ink : colors->accent, colors->tint);
                         QString css = (r ? cellFont : headFont) + QStringLiteral(
                             "width:%1%;color:%2;background-color:%3;padding:6pt 8pt;text-align:left;vertical-align:top;"
                             "border-left:none;border-right:none;").arg(widths[c]).arg(ink, colors->tint);
@@ -740,7 +850,8 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                         QString css;
                         if (document && pack) {
                             css = QStringLiteral("font-weight:bold;width:%1%;color:%2;").arg(widths[c]).arg(headText) + headFont;
-                            if (lineTable)
+                            if (clean) css += "border:none";
+                            else if (lineTable)
                                 css += QStringLiteral("border-top:1.5pt solid %1;border-bottom:0.75pt solid %1;border-left:none;border-right:none").arg(colors->text);
                             else if (horizontal)
                                 css += QStringLiteral("background-color:%1;border-top:1.25pt solid %2;border-bottom:1pt solid %2;"
@@ -761,11 +872,16 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
                     const bool band = pack && pack->banded && !total && banding % 2 == 0;
                     if (document && pack) {
                         css = cellFont + QStringLiteral("width:%1%;color:%2;").arg(widths[c]).arg(total ? colors->ink : colors->text);
-                        const QString background = total ? (lineTable ? QString() : pack->banded ? colors->tintStrong : colors->tint)
+                        const QString background = total ? ((lineTable || clean) ? QString() : pack->banded ? colors->tintStrong : colors->tint)
                                                  : band  ? colors->tint
                                                          : QString();
+                        if (custom && !background.isEmpty()) {
+                            const auto ink = total ? colors->ink : colors->text;
+                            css.replace("color:" + ink, "color:" + readableInk(ink, background));
+                        }
                         if (horizontal) css += "border-left:none;border-right:none;";
-                        if (lineTable) {
+                        if (clean) css += "border:none";
+                        else if (lineTable) {
                             css += QStringLiteral("border:none")
                                 + (total ? QStringLiteral(";border-top:0.75pt solid %1;border-bottom:1.5pt solid %1").arg(colors->text)
                                    : last ? QStringLiteral(";border-bottom:1.5pt solid %1").arg(colors->text)
@@ -806,26 +922,133 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
         closeList();
         const QString text = quote.match(trimmed).hasMatch() ? quote.match(trimmed).captured(1) : trimmed;
         QString css = !(document && pack) ? QString() : closing.contains(i) ? closingCss : paragraphCss;
-        if (i == lead)
-            css += ";color:" + (word.pageBackground.isEmpty() ? QString("#637188") : colors->accent)
+        if (i == lead && !custom)
+            css += ";color:" + readableInk(word.pageBackground.isEmpty() ? QString("#637188") : colors->accent, page)
                 + ";border-bottom:0.75pt solid " + colors->rule + ";padding-bottom:6pt;margin-bottom:12pt";
-        if (!bodyFormat.isEmpty()) {
-            const auto add = [&](const QString& key, const QString& property, const QString& unit) {
-                if (bodyFormat.contains(key)) css += QLatin1Char(';') + property + QLatin1Char(':') + QString::number(bodyFormat.value(key).toDouble()) + unit;
-            };
-            if (bodyFormat.contains(QStringLiteral("font"))) css += QStringLiteral(";font-family:'%1'").arg(bodyFormat.value(QStringLiteral("font")).toString().toHtmlEscaped());
-            add(QStringLiteral("fontSize"), QStringLiteral("font-size"), QStringLiteral("pt"));
-            add(QStringLiteral("firstLineIndentChars"), QStringLiteral("text-indent"), QStringLiteral("em"));
-            add(QStringLiteral("lineHeight"), QStringLiteral("line-height"), {});
-            add(QStringLiteral("spaceBefore"), QStringLiteral("margin-top"), QStringLiteral("pt"));
-            add(QStringLiteral("spaceAfter"), QStringLiteral("margin-bottom"), QStringLiteral("pt"));
-        }
-        html += styled(QStringLiteral("p"), css) + inlineStyled(text) + QStringLiteral("</p>");
+        const QString tag = !pack && quote.match(trimmed).hasMatch() ? "blockquote" : "p";
+        html += styled(tag, css) + inlineStyled(text) + "</" + tag + ">";
     }
     closeList();
-    if (document && pack && !html.isEmpty())
+    html = applyOverrides(html, bodyFormat);
+    if (document && pack && !pack->id.isEmpty() && !html.isEmpty())
         html.insert(html.indexOf('>'), QStringLiteral(" data-oo-style=\"%1\"").arg(pack->id.toHtmlEscaped()));
     return html;
+}
+
+QString sanitizeInsertedText(const QString& text)
+{
+    QString result = stripThinking(text);
+    result.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    static const QRegularExpression toolBlocks(
+        QStringLiteral("<(tool_response|tool_call)>[\\s\\S]*?</\\1>"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression strayTags(
+        QStringLiteral("</?(?:tool_response|tool_call|think)>|<\\|(?:im_end|im_start|endoftext)\\|>"),
+        QRegularExpression::CaseInsensitiveOption);
+    result.remove(toolBlocks);
+    result.remove(strayTags);
+    // Strip leaked JSON tool-argument tail like `"}}` or `"}` when not inside a code block.
+    if (!result.trimmed().endsWith(QStringLiteral("```"))) {
+        static const QRegularExpression strayJsonTail(QStringLiteral("(?:\\s*\"\\s*\\}{1,3}\\s*)+$"));
+        if (strayJsonTail.match(result).hasMatch() && !result.trimmed().startsWith(QLatin1Char('{')))
+            result.remove(strayJsonTail);
+    }
+    result = result.trimmed();
+    static const QRegularExpression end(R"([。！？：!?:\n])");
+    static const QRegularExpression ack(QStringLiteral("^(?:好的|好呀|好啦|好哒|当然(?:可以)?|没问题|行|收到|明白)[。！!：:]?$"));
+    static const QRegularExpression affirmOpener(QStringLiteral("^(?:好的|好呀|好啦|好哒|当然|没问题|行|收到|明白)[，,！!]\\s*"));
+    static const QRegularExpression affirmTail(QStringLiteral(
+        "(?:我来|我为您|我为你|我给您|我给你|这是|这里|下面|以下|接下来|为您|为你|给您|给你|帮您|帮你|"
+        "给.{1,10}(?:讲|编|写|做|起草|准备|创作|整理)|帮.{1,10}(?:讲|编|写|做|起草|准备|创作|整理|克服))"));
+    static const QRegularExpression selfActionOpener(QStringLiteral(
+        "^我来(?:给|帮|为|替|向|带|写|讲|编|起草|拟定|草拟|撰写|准备|创作|整理|提供|润色|改写|生成)"));
+    static const QRegularExpression directDeliveryOpener(QStringLiteral(
+        "^(?:这是为[您你]|这里[是为]|为您|为你|给您|给你|草稿如下|正文如下|内容如下|修改后的内容如下|润色后的内容如下)"));
+    static const QRegularExpression leadInOpener(QStringLiteral("^(?:以下|下面|接下来)"));
+    static const QRegularExpression leadInDelivery(QStringLiteral(
+        "(?:为您|为你|给您|给你|如下|正文|草稿|版本|内容|修改后|润色后|起草|撰写|整理|您要的|你要的|发言稿|通知|请假条|故事|报告|讲个|讲一个)"));
+    static const QRegularExpression quoteOrHeading(QStringLiteral("^[“「『\"'#]"));
+    static const QRegularExpression keepStub(QStringLiteral("^(?:#|[-*+]\\s|\\d+[.、)）]|尊敬的|各位|亲爱的|[“「『\"'])"));
+    static const QRegularExpression leadingRule(QStringLiteral("^[-*_]{3,}\\s*\\n+"));
+
+    bool strippedOpener = false;
+    for (int i = 0; i < 3; ++i) {
+        if (quoteOrHeading.match(result).hasMatch()) break;
+        const auto at = result.indexOf(end);
+        if (at < 0 || at >= 65) break;
+        const QChar sep = result.at(at);
+        const auto first = result.left(at + 1).trimmed();
+        bool isFiller = ack.match(first).hasMatch();
+        if (!isFiller) {
+            if (const auto am = affirmOpener.match(first); am.hasMatch()) {
+                const QString tail = first.mid(am.capturedEnd());
+                isFiller = affirmTail.match(tail).hasMatch();
+            } else if (selfActionOpener.match(first).hasMatch() || directDeliveryOpener.match(first).hasMatch()) {
+                isFiller = true;
+            } else if (const auto lm = leadInOpener.match(first); lm.hasMatch()) {
+                const QString tail = first.mid(lm.capturedEnd());
+                isFiller = (first.endsWith(QChar(0xFF1A)) || first.endsWith(QLatin1Char(':')))
+                    && leadInDelivery.match(tail).hasMatch();
+            }
+        }
+        if (!isFiller) break;
+        QString rest = result.mid(at + 1);
+        const QString restTrimmed = rest.trimmed();
+        if (restTrimmed.isEmpty()) break;
+        strippedOpener = true;
+        // If the filler sentence was followed on the SAME paragraph by a short framing sentence
+        // and then a blank line before the real body (e.g. 4B Q09), drop the remaining framing stub too.
+        if (sep != QLatin1Char('\n')) {
+            const auto paraBreak = rest.indexOf(QStringLiteral("\n\n"));
+            if (paraBreak > 0) {
+                const QString stub = rest.left(paraBreak).trimmed();
+                const QString afterStub = rest.mid(paraBreak + 2).trimmed();
+                if (!stub.isEmpty() && stub.size() <= 65 && !keepStub.match(stub).hasMatch() && !afterStub.isEmpty()) {
+                    result = afterStub;
+                    continue;
+                }
+            }
+        }
+        result = restTrimmed;
+    }
+    if (strippedOpener) {
+        while (leadingRule.match(result).hasMatch()) {
+            const QString afterRule = QString(result).remove(leadingRule).trimmed();
+            if (afterRule.isEmpty()) break;
+            result = afterRule;
+        }
+    }
+
+    // Strip trailing assistant meta-notes (e.g. duration/tips after `---`, offers to edit, story sign-offs)
+    // while keeping genuine official document clauses like "注：本通知自发布之日起施行。".
+    static const QRegularExpression ruleLine(QStringLiteral("^[-*_]{3,}$"));
+    static const QRegularExpression explicitMetaNote(QStringLiteral(
+        "^(?:[（(]\\s*)?(?:\\*\\*)?(?:发言时长|演讲时长|预计时长|朗读时长|字数统计|总字数|全文约|特别提醒|温馨提示|写作说明|修改说明|改写说明|使用建议)(?:\\*\\*)?\\s*[：:]"));
+    static const QRegularExpression genericNoteHead(QStringLiteral(
+        "^(?:[（(]\\s*)?(?:\\*\\*)?(?:注|备注|说明|提示)(?:\\*\\*)?\\s*[：:]"));
+    static const QRegularExpression userAddressed(QStringLiteral(
+        "(?:您|你|以上|本稿|如需|告诉我|告知|帮您|帮你|可自行|可根据|可按需|请根据|供参考|可稍作调整)"));
+    static const QRegularExpression closingOffer(QStringLiteral(
+        "(?:如需|如果您需要|如果你需要|您可以补充|你可以补充|如有需要|如果有需要|如果还想|若需).{0,55}(?:告诉我|告知|帮您|帮你|调整|修改|补充|优化)"));
+    static const QRegularExpression storySignOff(QStringLiteral(
+        "^(?:这个故事讲完了|故事讲完了|希望小朋友们?喜欢|祝小朋友).{0,45}$"));
+
+    QStringList paras = result.split(QRegularExpression(QStringLiteral("\\n\\s*\\n")), Qt::SkipEmptyParts);
+    while (paras.size() > 1) {
+        const QString tail = paras.last().trimmed();
+        const bool afterRule = paras.size() >= 3 && ruleLine.match(paras.at(paras.size() - 2).trimmed()).hasMatch();
+        bool drop = explicitMetaNote.match(tail).hasMatch()
+            || (genericNoteHead.match(tail).hasMatch() && (afterRule || userAddressed.match(tail).hasMatch()))
+            || (tail.size() <= 120 && closingOffer.match(tail).hasMatch())
+            || storySignOff.match(tail).hasMatch();
+        if (drop) {
+            paras.removeLast();
+            while (paras.size() > 1 && ruleLine.match(paras.last().trimmed()).hasMatch())
+                paras.removeLast();
+            continue;
+        }
+        break;
+    }
+    return paras.join(QStringLiteral("\n\n")).trimmed();
 }
 
 QString cleanRewrite(const QString& text)

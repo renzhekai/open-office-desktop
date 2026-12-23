@@ -53,12 +53,10 @@ void setActiveModelKey(const QString& key)
 const QList<CatalogModel>& supportedModels()
 {
     static const QList<CatalogModel> models{
-        {QStringLiteral("openoffice-qwen3-1.7b"), QStringLiteral("Open Office 专精 1.7B"), QStringLiteral(""),
-         QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf"), 1.7, QStringLiteral("办公专精微调版：校对、排版与工具调用大幅强化，轻快省显存")},
         {QStringLiteral("openoffice-qwen3-4b"), QStringLiteral("Open Office 专精 4B"), QStringLiteral(""),
-         QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf"), 2.3, QStringLiteral("办公专精微调版：长文写作、表格公式与演示规划全面均衡")},
+         QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf"), 2.3, QStringLiteral("办公专精主力版：长文写作、表格公式、排版与演示规划全面均衡")},
         {QStringLiteral("openoffice-qwen3-8b"), QStringLiteral("Open Office 专精 8B"), QStringLiteral(""),
-         QStringLiteral("OpenOffice-Qwen3-8B-Q4_K_M.gguf"), 4.7, QStringLiteral("办公专精微调版：复杂排版脚本、多轮审阅与深度创作旗舰")},
+         QStringLiteral("OpenOffice-Qwen3-8B-Q4_K_M.gguf"), 4.7, QStringLiteral("办公专精旗舰版：复杂排版脚本、多轮审阅与深度创作旗舰")},
     };
     return models;
 }
@@ -68,9 +66,13 @@ QString canonicalBuiltinModelId(const QString& id)
     const bool prefixed = id.startsWith(QStringLiteral("builtin:"));
     const QString bare = prefixed ? id.mid(8) : id;
     QString canonical = bare;
-    if (bare == QStringLiteral("qwen3-1.7b")) canonical = QStringLiteral("openoffice-qwen3-1.7b");
-    else if (bare == QStringLiteral("qwen3-4b")) canonical = QStringLiteral("openoffice-qwen3-4b");
-    else if (bare == QStringLiteral("qwen3-8b")) canonical = QStringLiteral("openoffice-qwen3-8b");
+    // 已下线 1.7B 内置档，旧版用户配置自动平滑迁移至 4B 主力版。
+    if (bare == QStringLiteral("qwen3-1.7b") || bare == QStringLiteral("openoffice-qwen3-1.7b")
+        || bare == QStringLiteral("qwen3-4b")) {
+        canonical = QStringLiteral("openoffice-qwen3-4b");
+    } else if (bare == QStringLiteral("qwen3-8b")) {
+        canonical = QStringLiteral("openoffice-qwen3-8b");
+    }
     return prefixed ? QStringLiteral("builtin:") + canonical : canonical;
 }
 
@@ -85,11 +87,11 @@ const CatalogModel* findCatalogModel(const QString& id)
 
 const CatalogModel& recommendedCatalogModel(qint64 memoryBytes, qint64 videoBytes)
 {
-    // Keep the existing hardware decision. The built-in catalog uses tuned IDs.
+    // Keep the existing hardware decision. The built-in catalog uses tuned IDs (4B default, 8B flagship).
     const QString id = canonicalBuiltinModelId(
         recommendDownload(memoryBytes, videoBytes).name.replace(QLatin1Char(':'), QLatin1Char('-')));
     const CatalogModel* model = findCatalogModel(id);
-    return model ? *model : supportedModels().at(1);
+    return model ? *model : supportedModels().first();
 }
 
 LocalModel asLocalModel(const CatalogModel& model)

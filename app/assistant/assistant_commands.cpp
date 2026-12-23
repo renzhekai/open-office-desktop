@@ -1,5 +1,7 @@
+#include <cmath>
 #include "assistant_commands.h"
 #include "document_style.h"
+#include "system_fonts.h"
 
 #include <QHash>
 #include <QFileInfo>
@@ -45,12 +47,24 @@ CommandArgument rangeArgument(const QString& name, const QString& what)
 
 CommandArgument boolArgument(const QString& name, const QString& what)
 {
-    return {name, ArgumentType::Boolean, false, 0, QStringLiteral("true 设为%1，false 取消%1。").arg(what)};
+    const QString desc = what.startsWith(QStringLiteral("取消"))
+        ? QStringLiteral("true %1，false 保持当前状态。").arg(what)
+        : what.startsWith(QStringLiteral("是否"))
+            ? what
+            : QStringLiteral("true 设为%1，false 取消%1。").arg(what);
+    return {name, ArgumentType::Boolean, false, 0, desc};
 }
 
 CommandArgument fontSizeArgument()
 {
-    return {QStringLiteral("fontSize"), ArgumentType::Integer, false, 0, QStringLiteral("字号（磅），6 到 72。"), {}, 6, 72};
+    return {QStringLiteral("fontSize"), ArgumentType::Number, false, 0,
+            QStringLiteral("字号（磅），6 到 72，按 0.5 磅递增（如五号 10.5）。"), {}, 6, 72};
+}
+
+CommandArgument lineSpacingPtArgument()
+{
+    return {QStringLiteral("lineSpacingPt"), ArgumentType::Number, false, 0,
+            QStringLiteral("固定行距（磅），6 到 240，如 28 磅；与倍数行距 lineHeight 二选一。"), {}, 6, 240};
 }
 
 CommandArgument colorArgument(const QString& name, const QString& what, bool allowNone)
@@ -132,6 +146,8 @@ QList<CommandSpec> buildCatalog()
     const auto packs = slideStyleIds();
     QStringList wordPacks;
     for (const auto& pack : builtinStylePacks()) wordPacks << pack.id;
+    const A font{"font", ArgumentType::String, false, 80, "本机安装的字体，支持中文或英文名称。"};
+    const A headingFont{"headingFont", ArgumentType::String, false, 80, "本机标题字体，支持中文或英文名称。"};
     const A pageBackground{"pageBackground", ArgumentType::Color, false, 0, "全文页面底色 #RRGGBB"};
     QStringList palettes{"businessBlue", "darkTech", "warmEditorial", "emeraldClean", "custom"};
     for (const auto& id : packs) palettes << slidePaletteId(id);
@@ -147,15 +163,26 @@ QList<CommandSpec> buildCatalog()
          CommandTarget::Host, false, false},
         {QStringLiteral("document.save"), QStringLiteral("保存"),
          QStringLiteral("保存当前文档；新文档第一次保存时由用户选择位置。"), {}, CommandTarget::Host, true, false},
+        {"document.applyStyle", "套用文档风格", "按要求统一现有标题、正文和表格样式，保留文字，可一步撤销。",
+         {A{"style", ArgumentType::Choice, true, 0, "内置风格包 ID", wordPacks}, font}, CommandTarget::Host, true, true, "text"},
         {QStringLiteral("text.insert"), QStringLiteral("插入文字"),
          QStringLiteral("把文字插入文档；换行会成为新段落。format 为 markdown 时，# 标题、列表、表格、加粗会变成真正的格式。"
                         "position 为 after 时插在光标所在段落（或选中内容）之后的新段落里，光标在空段落时就插在这里。可用撤销恢复。"),
          {A{QStringLiteral("text"), ArgumentType::String, true, 20000, QStringLiteral("要插入的文字，1 到 20000 个字符。")},
           A{QStringLiteral("format"), ArgumentType::Choice, false, 0,
             QStringLiteral("plain（默认，纯文本）或 markdown（带格式）。"), {QStringLiteral("plain"), QStringLiteral("markdown")}},
-          A{QStringLiteral("position"), ArgumentType::Choice, false, 0,
-            QStringLiteral("cursor（默认，光标处）、after（当前段落之后）或 end（文档最后）。"),
-            {QStringLiteral("cursor"), QStringLiteral("after"), QStringLiteral("end")}}, pageBackground},
+          headingFont, colorArgument("primaryColor", "主色", false), colorArgument("accentColor", "强调色", false),
+          colorArgument("tintColor", "浅底色", false), colorArgument("textColor", "正文色", false),
+          boolArgument("masthead", "是否显示刊头，显式设置优先于风格包。"),
+          A{"mastheadLabel", ArgumentType::String, false, 48, "仅开启刊头时使用的右侧标签。"},
+          colorArgument("calloutColor", "引用框左侧竖线颜色", false),
+          A{"tableStyle", ArgumentType::Choice, false, 0, "表格样式", {"solid", "tint", "line", "clean"}},
+          font, fontSizeArgument(),
+          A{"lineHeight", ArgumentType::Number, false, 0, "行距倍数", {}, 1, 10}, lineSpacingPtArgument(),
+          A{"firstLineIndentChars", ArgumentType::Number, false, 0, "首行缩进字符数", {}, 0, 10},
+          A{"style", ArgumentType::Choice, false, 0, "默认 none，不套风格。指定字体优先。", QStringList{"none"} + wordPacks},
+          A{"position", ArgumentType::Choice, false, 0, "默认 cursor 光标处，after 段后，end 文末，replaceDocument 替换全文。",
+            {"cursor", "after", "end", "replaceDocument"}}, pageBackground},
          CommandTarget::Editor, true, true},
         {"document.addChart", "插入 Word 图表", "根据用户提供的真实数字插入可编辑图表，可一步撤销。缺少数据时不要调用。",
          {A{"type", ArgumentType::Choice, true, 0, "柱形、横条、折线、饼图或圆环图", wordChartTypes.keys()},
@@ -203,7 +230,7 @@ QList<CommandSpec> buildCatalog()
                         "rows、columns 写成 1、2-4、1,3 或 all（默认 all）。只给出要改的那几项格式。可用撤销恢复。"),
          {tableArgument(), rangeArgument(QStringLiteral("rows"), QStringLiteral("行")),
           rangeArgument(QStringLiteral("columns"), QStringLiteral("列")), boolArgument(QStringLiteral("bold"), QStringLiteral("加粗")),
-          boolArgument(QStringLiteral("italic"), QStringLiteral("斜体")), fontSizeArgument(),
+          boolArgument(QStringLiteral("italic"), QStringLiteral("斜体")), font, fontSizeArgument(),
           colorArgument(QStringLiteral("color"), QStringLiteral("文字颜色"), false),
           colorArgument(QStringLiteral("fill"), QStringLiteral("单元格底色"), true), alignArgument()},
          CommandTarget::Editor, true, true},
@@ -227,7 +254,7 @@ QList<CommandSpec> buildCatalog()
           {"marginRightCm", ArgumentType::Number, false, 0, "右边距（厘米）", {}, 0.5, 10},
           {"columns", ArgumentType::Integer, false, 0, "等宽栏数", {}, 1, 3},
           {"columnSpacingCm", ArgumentType::Number, false, 0, "栏间距（厘米），默认约 1.27", {}, 0.2, 5},
-          {"watermark", ArgumentType::String, false, 256, "斜向水印文字，none 清除水印。"}, pageBackground},
+          {"watermark", ArgumentType::String, false, 256, "斜向水印文字，none 清除水印。"}, colorArgument("pageBackground", "页面底色，none 清除底色", true)},
          CommandTarget::Editor, true, true},
         {"document.headerFooter", "设置页眉页脚", "设置页眉、页脚、自动页码及首页不同。空字符串清空对应文字。",
          {{"headerText", ArgumentType::String, false, 2000, "页眉文字"},
@@ -257,11 +284,13 @@ QList<CommandSpec> buildCatalog()
         {QStringLiteral("format.paragraphs"), QStringLiteral("设置段落格式"),
          QStringLiteral("给 paragraphs 指定的段落（按 document.outline 的 P 编号，写成 3、2-5 或 1,4）设置格式：加粗、斜体、字号、"
                         "文字颜色、对齐、底纹、边框、缩进、字间距、列表或标题/正文样式。只给出要改的那几项。可用撤销恢复。"),
-         {A{QStringLiteral("paragraphs"), ArgumentType::String, true, 40, QStringLiteral("段落编号：3、2-5 或 1,4。")},
+         {A{QStringLiteral("paragraphs"), ArgumentType::String, true, 40, QStringLiteral("段落编号：all（全文含表格）、3、2-5 或 1,4。")},
+          boolArgument("includeTables", "是否同时处理全部表格，all 默认是，指定段落默认否。"),
           boolArgument(QStringLiteral("bold"), QStringLiteral("加粗")), boolArgument(QStringLiteral("italic"), QStringLiteral("斜体")),
-          fontSizeArgument(), A{QStringLiteral("font"), ArgumentType::String, false, 80, QStringLiteral("字体名称，如宋体或 Times New Roman。")},
+          fontSizeArgument(), font,
           A{QStringLiteral("firstLineIndentChars"), ArgumentType::Number, false, 0, QStringLiteral("首行缩进字符数"), {}, 0, 20},
           A{QStringLiteral("lineHeight"), ArgumentType::Number, false, 0, QStringLiteral("行距倍数"), {}, 1, 10},
+          lineSpacingPtArgument(),
           A{QStringLiteral("spaceBefore"), ArgumentType::Number, false, 0, QStringLiteral("段前间距（磅）"), {}, 0, 720},
           A{QStringLiteral("spaceAfter"), ArgumentType::Number, false, 0, QStringLiteral("段后间距（磅）"), {}, 0, 720}, colorArgument(QStringLiteral("color"), QStringLiteral("文字颜色"), false), alignArgument(),
           colorArgument("shading", "段落底纹", true), colorArgument("borderColor", "段落边框颜色", false),
@@ -281,7 +310,7 @@ QList<CommandSpec> buildCatalog()
          QStringLiteral("找到文档里所有与 find 完全相同的文字（最多 100 处），设置加粗、斜体、下划线、字号、颜色或突出显示。可用撤销恢复。"),
          {A{QStringLiteral("find"), ArgumentType::String, true, 200, QStringLiteral("要设置格式的文字，1 到 200 个字符。")},
           boolArgument(QStringLiteral("bold"), QStringLiteral("加粗")), boolArgument(QStringLiteral("italic"), QStringLiteral("斜体")),
-          boolArgument(QStringLiteral("underline"), QStringLiteral("下划线")), fontSizeArgument(),
+          boolArgument(QStringLiteral("underline"), QStringLiteral("下划线")), font, fontSizeArgument(),
           colorArgument(QStringLiteral("color"), QStringLiteral("文字颜色"), false),
           A{QStringLiteral("highlight"), ArgumentType::Choice, false, 0, QStringLiteral("突出显示的颜色，none 为去掉。"),
             {QStringLiteral("yellow"), QStringLiteral("green"), QStringLiteral("cyan"), QStringLiteral("magenta"),
@@ -290,9 +319,10 @@ QList<CommandSpec> buildCatalog()
         {QStringLiteral("format.selection"), QStringLiteral("设置选中内容的格式"),
          QStringLiteral("给用户选中的文字设置加粗、斜体、下划线、字号、颜色或突出显示；对齐和样式（标题/正文）用于选中内容所在的段落。可用撤销恢复。"),
          {boolArgument(QStringLiteral("bold"), QStringLiteral("加粗")), boolArgument(QStringLiteral("italic"), QStringLiteral("斜体")),
-          boolArgument(QStringLiteral("underline"), QStringLiteral("下划线")), fontSizeArgument(), A{QStringLiteral("font"), ArgumentType::String, false, 80, QStringLiteral("字体名称，如宋体或 Times New Roman。")},
+          boolArgument(QStringLiteral("underline"), QStringLiteral("下划线")), fontSizeArgument(), font,
           A{QStringLiteral("firstLineIndentChars"), ArgumentType::Number, false, 0, QStringLiteral("首行缩进字符数"), {}, 0, 20},
           A{QStringLiteral("lineHeight"), ArgumentType::Number, false, 0, QStringLiteral("行距倍数"), {}, 1, 10},
+          lineSpacingPtArgument(),
           A{QStringLiteral("spaceBefore"), ArgumentType::Number, false, 0, QStringLiteral("段前间距（磅）"), {}, 0, 720},
           A{QStringLiteral("spaceAfter"), ArgumentType::Number, false, 0, QStringLiteral("段后间距（磅）"), {}, 0, 720},
           colorArgument(QStringLiteral("color"), QStringLiteral("文字颜色"), false), alignArgument(),
@@ -343,7 +373,7 @@ QList<CommandSpec> buildCatalog()
                         "borderTop 等单独画某一边，和 borders:false 一起给就是先去掉再画，例如只留横线。可用撤销恢复。"),
          {addressArgument(QStringLiteral("range"), true, QStringLiteral("要设置的单元格，例如 A1:D1 或 B2。")),
           boolArgument(QStringLiteral("bold"), QStringLiteral("加粗")), boolArgument(QStringLiteral("italic"), QStringLiteral("斜体")),
-          A{"fontSize", ArgumentType::Number, false, 0, "字号（磅），6 到 72。", {}, 6, 72}, colorArgument(QStringLiteral("color"), QStringLiteral("文字颜色"), false),
+          fontSizeArgument(), colorArgument(QStringLiteral("color"), QStringLiteral("文字颜色"), false),
           colorArgument(QStringLiteral("fill"), QStringLiteral("单元格底色"), true),
           A{QStringLiteral("align"), ArgumentType::Choice, false, 0, QStringLiteral("水平对齐：left、center 或 right。"),
             {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}},
@@ -354,7 +384,7 @@ QList<CommandSpec> buildCatalog()
           colorArgument(QStringLiteral("borderColor"), QStringLiteral("边框颜色（和 borders 一起用，默认黑色）"), false),
           boolArgument(QStringLiteral("wrap"), QStringLiteral("自动换行")),
           colorArgument(QStringLiteral("bandFill"), QStringLiteral("隔行底色（范围里第 2、4、6…行填这个颜色）"), false),
-          A{QStringLiteral("font"), ArgumentType::String, false, 60, QStringLiteral("字体名称，例如 Microsoft YaHei、SimSun、DengXian。")},
+          font,
           A{QStringLiteral("verticalAlign"), ArgumentType::Choice, false, 0, QStringLiteral("垂直对齐：top、center 或 bottom。"),
             {QStringLiteral("top"), QStringLiteral("center"), QStringLiteral("bottom")}},
           A{QStringLiteral("rowHeight"), ArgumentType::Integer, false, 0, QStringLiteral("范围里每一行的行高（磅），6 到 400。"), {}, 6, 400},
@@ -431,7 +461,7 @@ QList<CommandSpec> buildCatalog()
              QStringLiteral("area"), QStringLiteral("scatter")}},
           A{"placement", ArgumentType::Choice, false, 0, "below 放在表格下方（默认），right 放在右侧。", {"below", "right"}},
           A{"style", ArgumentType::Choice, false, 0, "沿用工作表风格，可指定风格包 ID，显式 colors 优先。", wordPacks},
-          A{"colors", ArgumentType::Lines, false, 7, "系列颜色列表，每项为 #RRGGBB。", {}, 1, 32},
+          A{"colors", ArgumentType::Lines, false, 7, "系列或扇区颜色，最多 12 项 #RRGGBB。", {}, 1, 12},
           A{QStringLiteral("title"), ArgumentType::String, false, 100, QStringLiteral("图表标题，最多 100 个字符。")}, sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
         {QStringLiteral("sheet.add"), QStringLiteral("新建工作表"),
@@ -483,6 +513,10 @@ QList<CommandSpec> buildCatalog()
          {A{QStringLiteral("title"), ArgumentType::String, true, 200, QStringLiteral("这一页的标题，1 到 200 个字符。")},
           A{"layout", ArgumentType::Choice, false, 0, "演示版式", {"cover", "agenda", "section", "bullets", "compare", "metrics", "bento", "diagram", "timeline", "table", "chart", "summary", "ending"}},
           A{"style", ArgumentType::Choice, false, 0, "风格包 ID", packs},
+          headingFont, A{"bodyFont", ArgumentType::String, false, 80, "本机正文字体。"},
+          colorArgument("backgroundColor", "页面背景色", false), colorArgument("primaryColor", "主色", false),
+          colorArgument("accentColor", "强调色", false), colorArgument("surfaceColor", "卡片底色", false),
+          colorArgument("textColor", "文字颜色", false),
           boolArgument("replaceBlank", "仅替换唯一的空白默认首页"),
           A{"pageLabel", ArgumentType::String, false, 16, "页码与总页数"},
           A{"steps", ArgumentType::Steps, false, 0, "三至四个阶段，含 label、title、detail"},
@@ -532,6 +566,16 @@ QList<CommandSpec> buildCatalog()
     catalog.append({"document.insertImage", "插入本地图片", "按真实宽高比插入本地图片，一步撤销", {imagePath,width,alignArgument()},CommandTarget::Editor,true,true,"text"});
     catalog.append({"slide.insertImage", "幻灯片插入本地图片", "在指定幻灯片插入本地图片，一步撤销", {imagePath,width,{"slide",ArgumentType::Integer,false,0,"幻灯片编号默认 1",{},1,10000},{"xCm",ArgumentType::Number,false,0,"横坐标厘米",{},0,100},{"yCm",ArgumentType::Number,false,0,"纵坐标厘米",{},0,100},{"heightCm",ArgumentType::Number,false,0,"高度厘米，默认保持宽高比",{},0.1,100}},CommandTarget::Editor,true,true,"presentation"});
     catalog.append({"sheet.pivotSummary", "透视与分组汇总", "只按真实分类生成动态公式或透视表，一步撤销", {{"groupBy",ArgumentType::String,true,200,"分组列名"},{"valueColumn",ArgumentType::String,true,200,"数值列名"},{"agg",ArgumentType::Choice,false,0,"汇总方式默认 sum",{"sum","average","count"}},{"mode",ArgumentType::Choice,false,0,"默认 formula",{"formula","pivot"}},sheetArgument(),{"targetSheet",ArgumentType::String,false,31,"输出工作表名"}},CommandTarget::Editor,true,true,"spreadsheet"});
+    for (auto& spec : catalog) {
+        spec.readOnly = !spec.changesDocument;
+        spec.destructive = false;
+        if (spec.name == QStringLiteral("document.create") || spec.name == QStringLiteral("editor.runApi")) {
+            spec.readOnly = false;
+            spec.destructive = true;
+        } else if (spec.name == QStringLiteral("document.save")) {
+            spec.readOnly = false;
+        }
+    }
     return catalog;
 }
 
@@ -615,10 +659,16 @@ static const QList<CommandSpec>& externalCatalog()
         auto all = commandCatalog();
         const CommandArgument path{"path",ArgumentType::String,true,32767,"本机文件的完整路径"};
         const CommandArgument discard{"discardChanges",ArgumentType::Boolean,false,0,"允许放弃未保存修改，默认 false"};
-        all.append({"document.open","打开文档","打开本机文件并等待编辑器就绪",{path,discard},CommandTarget::Host,false,false,"any"});
+        for (auto& spec : all) {
+            if (spec.name == "document.create") {
+                spec.arguments.append(discard);
+                spec.description = "新建文档。当前文档未保存时请先保存，或明确指定 discardChanges 放弃修改。";
+            }
+        }
+        all.append({"document.open","打开文档","打开本机文件并等待编辑器就绪",{path,discard},CommandTarget::Host,false,false,"any",false,true});
         all.append({"document.exportPdf","导出 PDF","将当前文档导出到本机 PDF 文件",
-                    {path,{"overwrite",ArgumentType::Boolean,false,0,"允许覆盖，默认 false"}},CommandTarget::Host,true,false,"any"});
-        all.append({"document.close","关闭文档","关闭当前文档，返回首页",{discard},CommandTarget::Host,true,false,"any"});
+                    {path,{"overwrite",ArgumentType::Boolean,false,0,"允许覆盖，默认 false"}},CommandTarget::Host,true,false,"any",false,true});
+        all.append({"document.close","关闭文档","关闭当前文档，返回首页",{discard},CommandTarget::Host,true,false,"any",false,true});
         return all;
     }();
     return catalog;
@@ -664,7 +714,7 @@ bool integerArgument(const QJsonValue& value, double minimum, int maximum)
 
 bool commandFitsDocument(const CommandSpec& spec, const QString& kind)
 {
-    if (spec.target == CommandTarget::Host || spec.documents == QStringLiteral("any")) return true;
+    if ((spec.target == CommandTarget::Host && spec.name != "document.applyStyle") || spec.documents == QStringLiteral("any")) return true;
     return spec.documents == (kind.isEmpty() ? QStringLiteral("text") : kind);
 }
 
@@ -852,6 +902,21 @@ bool prepareRunApiScript(const QString& code, QString* instrumented, QString* er
     return true;
 }
 
+static bool strictColor(const QString& command, const QString& field)
+{
+    return command == "slide.add" || (command == "text.insert" && field != "pageBackground");
+}
+
+void normalizeFonts(QJsonObject& args)
+{
+    for (const auto* field : {"font", "fontFamily", "headingFont", "bodyFont"}) {
+        const QLatin1String key(field);
+        if (!args.contains(key)) continue;
+        const auto font = resolveSystemFont(args.value(key).toString());
+        if (font.installed) args[key] = font.canonicalFamily;
+    }
+}
+
 CommandOutcome validateCommand(const AssistantCommand& command)
 {
     const CommandSpec* spec = command.source == CommandSource::External ? externalCommand(command.name) : findCommand(command.name);
@@ -869,8 +934,13 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             continue;
         }
         if (argument.type == ArgumentType::Number) {
-            if (!value.isDouble() || !(value.toDouble() >= argument.minimum && value.toDouble() <= argument.maximum))
-                return failure("invalid_argument", QStringLiteral("%1需要填写 %2 到 %3 之间的数值。").arg(argument.description).arg(argument.minimum).arg(argument.maximum));
+            const double v = value.toDouble();
+            if (argument.name == "fontSize" && (!value.isDouble() || !qIsFinite(v) || v < 6 || v > 72
+                || std::abs(v * 2.0 - std::round(v * 2.0)) >= 1e-6))
+                return failure("invalid_argument", "参数 fontSize 需为 6 到 72 之间的数字，按 0.5 磅递增。");
+            if (!value.isDouble() || !qIsFinite(value.toDouble())
+                || !(value.toDouble() >= argument.minimum && value.toDouble() <= argument.maximum))
+                return failure("invalid_argument", QStringLiteral("参数 %1 需为 %2 到 %3 之间的数字。").arg(argument.name).arg(argument.minimum).arg(argument.maximum));
             continue;
         }
         if (argument.type == ArgumentType::Integer) {
@@ -927,7 +997,7 @@ CommandOutcome validateCommand(const AssistantCommand& command)
                 const auto card = item.toObject();
                 if (!item.isObject()) return failure("invalid_argument", "指标卡必须是对象。");
                 for (auto it = card.begin(); it != card.end(); ++it) {
-                    const int limit = it.key() == "value" && layout != "metrics" ? 7 : cardLimits.value(it.key());
+                    const int limit = cardLimits.value(it.key());
                     if (!limit || !it.value().isString() || it.value().toString().size() > limit)
                         return failure("invalid_argument", "指标卡字段或文字长度不符合要求。");
                 }
@@ -975,7 +1045,8 @@ CommandOutcome validateCommand(const AssistantCommand& command)
         const QString text = value.toString();
         if (argument.type == ArgumentType::Color) {
             static const QRegularExpression hex(QStringLiteral("^#?[0-9A-Fa-f]{6}$"));
-            if (!hex.match(text).hasMatch() && !(argument.allowNone && text == QStringLiteral("none")))
+            if ((strictColor(command.name, argument.name) && !text.startsWith('#') && text != "none")
+                || (!hex.match(text).hasMatch() && !(argument.allowNone && text == QStringLiteral("none"))))
                 return failure("invalid_argument", QStringLiteral("参数 %1 要写成 #RRGGBB 形式的颜色%2。")
                                                       .arg(argument.name, argument.allowNone ? QStringLiteral("或 none") : QString()));
             continue;
@@ -1000,6 +1071,18 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             return failure("invalid_argument", QStringLiteral("参数 %1 只能是 %2。").arg(argument.name, argument.choices.join(QStringLiteral("、"))));
     }
     const auto& args = command.arguments;
+    for (const auto* key : {"font", "fontFamily", "headingFont", "bodyFont"}) {
+        const auto name = args.value(QLatin1String(key)).toString();
+        if (!args.contains(QLatin1String(key))) continue;
+        const auto resolved = resolveSystemFont(name);
+        if (!resolved.installed) {
+            QString message = QString("本机未安装字体“%1”，无法应用。").arg(name);
+            if (!resolved.suggestions.isEmpty()) message += "可选相近字体：" + resolved.suggestions.join("、");
+            return failure("font_not_installed", message);
+        }
+    }
+    if (command.name == "text.insert" && args.contains("masthead") && !args["masthead"].isBool())
+        return failure("invalid_argument", "masthead 必须是布尔值。");
     if (command.name == "slide.add") {
         if (args.contains("replaceBlank") && !args["replaceBlank"].isBool())
             return failure("invalid_argument", "replaceBlank 必须是布尔值。");
@@ -1136,14 +1219,18 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             || !QStringList{"png","jpg","jpeg","bmp","webp"}.contains(QFileInfo(path).suffix().toLower()))
             return failure("invalid_image_path","请提供本机图片完整路径，拒绝 URL 和网络共享。");
     }
+    if ((command.name == "format.paragraphs" || command.name == "format.selection" || command.name == "text.insert")
+        && args.contains("lineHeight") && args.contains("lineSpacingPt"))
+        return failure("invalid_argument", "倍数行距（lineHeight）与固定行距（lineSpacingPt）不能同时指定，请二选一。");
     if (command.name == "format.paragraphs" && args.contains("firstLineIndentChars") && args.contains("hangingIndentChars"))
         return failure("invalid_argument", "首行缩进与悬挂缩进不能同时指定。");
     // A format command must say which format; selection.select which place (one of them).
     static const QStringList formats{QStringLiteral("bold"), QStringLiteral("italic"), QStringLiteral("underline"),
                                      QStringLiteral("fontSize"), QStringLiteral("color"), QStringLiteral("fill"),
-                                     QStringLiteral("font"), QStringLiteral("firstLineIndentChars"), QStringLiteral("lineHeight"), QStringLiteral("spaceBefore"), QStringLiteral("spaceAfter"),
+                                     QStringLiteral("font"), QStringLiteral("firstLineIndentChars"), QStringLiteral("lineHeight"),
+                                     QStringLiteral("lineSpacingPt"), QStringLiteral("spaceBefore"), QStringLiteral("spaceAfter"),
                                      QStringLiteral("align"), QStringLiteral("highlight"), QStringLiteral("style")};
-    if (command.name == "format.paragraphs" && args.size() == 1)
+    if (command.name == "format.paragraphs" && args.size() == 1 + args.contains("includeTables"))
         return failure("missing_argument", "请指定要调整的段落格式。");
     if (command.name.startsWith(QStringLiteral("format.")) && command.name != "format.paragraphs" && command.name != QStringLiteral("format.read")
         && std::none_of(formats.begin(), formats.end(), [&command](const QString& key) { return command.arguments.contains(key); }))
@@ -1205,6 +1292,7 @@ QString formatWords(const QJsonObject& arguments)
     if (arguments.contains(QStringLiteral("font"))) words << QStringLiteral("字体 ") + arguments.value(QStringLiteral("font")).toString().trimmed();
     if (arguments.contains(QStringLiteral("firstLineIndentChars"))) words << QStringLiteral("首行缩进 %1 字符").arg(arguments.value(QStringLiteral("firstLineIndentChars")).toDouble());
     if (arguments.contains(QStringLiteral("lineHeight"))) words << QStringLiteral("%1 倍行距").arg(arguments.value(QStringLiteral("lineHeight")).toDouble());
+    if (arguments.contains(QStringLiteral("lineSpacingPt"))) words << QStringLiteral("固定行距 %1 磅").arg(arguments.value(QStringLiteral("lineSpacingPt")).toDouble());
     if (arguments.contains(QStringLiteral("spaceBefore"))) words << QStringLiteral("段前 %1 磅").arg(arguments.value(QStringLiteral("spaceBefore")).toDouble());
     if (arguments.contains(QStringLiteral("spaceAfter"))) words << QStringLiteral("段后 %1 磅").arg(arguments.value(QStringLiteral("spaceAfter")).toDouble());
     if (arguments.contains(QStringLiteral("fontSize")))
@@ -1272,6 +1360,11 @@ QString formatWords(const QJsonObject& arguments)
 
 QString describeCommand(const AssistantCommand& command)
 {
+    if (command.name == "document.applyStyle") {
+        const auto* pack = findStylePack(command.arguments["style"].toString());
+        return QString("统一全文标题、正文和表格风格为“%1”").arg(pack ? pack->name : command.arguments["style"].toString())
+            + (command.arguments.contains("font") ? "，字体 " + command.arguments["font"].toString() : QString());
+    }
     if (command.name == "document.replaceText")
         return QStringLiteral("将“%1”改为“%2”").arg(command.arguments["find"].toString(), command.arguments["replace"].toString());
     if (command.name == "editor.runApi")
@@ -1358,8 +1451,11 @@ QString describeCommand(const AssistantCommand& command)
     }
     if (command.name == QStringLiteral("format.cells"))
         return QStringLiteral("第 %1 张表格%2、%3：%4").arg(number("table"), span("rows", QStringLiteral("行")), span("columns", QStringLiteral("列")), formats);
-    if (command.name == QStringLiteral("format.paragraphs"))
-        return QStringLiteral("%1：%2").arg(span("paragraphs", QStringLiteral("段")), formats);
+    if (command.name == QStringLiteral("format.paragraphs")) {
+        const bool tables = a.contains("includeTables") ? a["includeTables"].toVariant().toBool()
+            : a["paragraphs"].toString().trimmed() == "all";
+        return QStringLiteral("%1%2：%3").arg(span("paragraphs", QStringLiteral("段")), tables ? "及全部表格" : a.contains("includeTables") ? "（不含表格）" : "", formats);
+    }
     if (command.name == QStringLiteral("format.text"))
         return QStringLiteral("文中所有“%1”：%2").arg(a.value(QStringLiteral("find")).toString(), formats);
     if (command.name == QStringLiteral("format.selection")) return QStringLiteral("选中的文字：") + formats;
@@ -1375,8 +1471,26 @@ QString describeCommand(const AssistantCommand& command)
         return onSheet + whole() + "添加下拉选项 " + a["list"].toVariant().toStringList().join("、");
     if (command.name == "sheet.view")
         return onSheet + (a["gridlines"].toVariant().toBool() ? "显示默认网格线。" : "隐藏默认网格线。");
-    if (command.name == "cells.conditionalFormat")
-        return onSheet + QStringLiteral("给 %1 添加条件格式 %2").arg(a["range"].toString(), a["rule"].toString());
+    if (command.name == "cells.conditionalFormat") {
+        static const QHash<QString, QString> ruleNames{
+            {"greaterThan", "大于"}, {"lessThan", "小于"}, {"between", "介于"}, {"equal", "等于"},
+            {"notEqual", "不等于"}, {"greaterOrEqual", "大于等于"}, {"lessOrEqual", "小于等于"},
+            {"textContains", "包含文本"}, {"top10", "前 10 项"}, {"colorScale", "色阶"}, {"dataBar", "数据条"}};
+        const QString rule = a["rule"].toString();
+        const QString ruleLabel = ruleNames.value(rule, rule);
+        QString condition = ruleLabel;
+        if (rule == "between")
+            condition = QStringLiteral("介于 %1 与 %2 之间").arg(a["value"].toString(), a["value2"].toString());
+        else if (rule != "top10" && rule != "colorScale" && rule != "dataBar" && !a["value"].toString().isEmpty())
+            condition = QStringLiteral("%1 %2").arg(ruleLabel, a["value"].toString());
+        QStringList styleParts;
+        if (a.contains("fillColor")) styleParts << QStringLiteral("底色 ") + a["fillColor"].toString();
+        if (a.contains("textColor")) styleParts << QStringLiteral("文字色 ") + a["textColor"].toString();
+        if (a.value("bold").toBool() || a.value("bold").toString() == QStringLiteral("true")) styleParts << QStringLiteral("加粗");
+        return onSheet + QStringLiteral("给 %1 添加条件格式：%2%3")
+            .arg(a["range"].toString().toUpper(), condition,
+                 styleParts.isEmpty() ? QString() : QStringLiteral("（%1）").arg(styleParts.join(QStringLiteral("、"))));
+    }
     if (command.name == "cells.sort" && a.contains("keys")) {
         const auto v = a.value("keys");
         const QStringList keys = v.isString() ? v.toString().split(',') : v.toVariant().toStringList();
@@ -1476,10 +1590,54 @@ QString describeCommand(const AssistantCommand& command)
     }
     if (command.name == "slides.theme") {
         static const QMap<QString, QString> names{{"businessBlue", "商务蓝"}, {"darkTech", "深色科技风"}, {"warmEditorial", "暖米杂志风"}, {"emeraldClean", "翡翠极简风"}, {"custom", "自定义"}};
-        return QString("将%1主题改为%2，可撤销。参数 %3").arg(a.contains("slides") ? "第 " + a["slides"].toString() + " 页" : "整套演示文稿", names.value(a["palette"].toString("businessBlue"), slideStyleName(a["palette"].toString())), QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
+        const QString rawRange = a["slides"].toString().trimmed();
+        QString scope = QStringLiteral("全部幻灯片");
+        if (!rawRange.isEmpty() && rawRange != QStringLiteral("all")) {
+            QString shown = rawRange;
+            shown.replace(QLatin1Char(','), QStringLiteral("、")).replace(QLatin1Char('-'), QStringLiteral("–"));
+            scope = QStringLiteral("第 %1 页").arg(shown);
+        }
+        QStringList details;
+        if (a.contains("palette")) {
+            const QString pal = a["palette"].toString();
+            const QString label = names.value(pal, slideStyleName(pal));
+            details << QStringLiteral("风格 %1").arg(label.isEmpty() ? pal : label);
+        }
+        if (a.contains("backgroundColor")) details << QStringLiteral("背景色 ") + a["backgroundColor"].toString();
+        if (a.contains("titleColor")) details << QStringLiteral("标题色 ") + a["titleColor"].toString();
+        if (a.contains("bodyColor")) details << QStringLiteral("正文色 ") + a["bodyColor"].toString();
+        if (a.contains("accentColor")) details << QStringLiteral("强调色 ") + a["accentColor"].toString();
+        if (a.contains("fontFamily")) details << QStringLiteral("字体 ") + a["fontFamily"].toString();
+        if (details.isEmpty()) details << QStringLiteral("风格 商务蓝");
+        return QStringLiteral("将%1主题改为%2（可撤销）").arg(scope, details.join(QStringLiteral("、")));
     }
-    if (command.name == "slide.insertTable" || command.name == "slide.insertShape" || command.name == "slide.styleElement")
-        return QString("第 %1 页%2，可撤销。参数 %3").arg(a["slide"].toInt(1)).arg(findCommand(command.name)->title, QString::fromUtf8(QJsonDocument(a).toJson(QJsonDocument::Compact)));
+    if (command.name == "slide.insertTable") {
+        const int rows = a["rows"].toArray().size() + (a["headers"].toArray().isEmpty() ? 0 : 1);
+        return QStringLiteral("在第 %1 页插入 %2 行表格（可撤销）").arg(a["slide"].toInt(1)).arg(rows);
+    }
+    if (command.name == "slide.insertShape") {
+        static const QHash<QString, QString> shapes{{"rect", "矩形"}, {"roundRect", "圆角矩形"}, {"ellipse", "椭圆"}, {"arrowRight", "右箭头"}, {"line", "线条"}};
+        const QString label = shapes.value(a["shapeType"].toString(), a["shapeType"].toString());
+        const QString text = a["text"].toString().trimmed();
+        return QStringLiteral("在第 %1 页插入%2%3（可撤销）")
+            .arg(a["slide"].toInt(1))
+            .arg(label, text.isEmpty() ? QString() : QStringLiteral("“%1”").arg(text.left(24)));
+    }
+    if (command.name == "slide.styleElement") {
+        static const QHash<QString, QString> targets{{"title", "标题"}, {"body", "正文"}, {"all", "全部元素"}};
+        static const QHash<QString, QString> aligns{{"left", "左对齐"}, {"center", "居中"}, {"right", "右对齐"}};
+        QStringList details;
+        if (a.contains("fontFamily")) details << QStringLiteral("字体 ") + a["fontFamily"].toString();
+        if (a.contains("fontSizePt")) details << QStringLiteral("字号 %1 磅").arg(a["fontSizePt"].toDouble());
+        if (a.contains("textColor")) details << QStringLiteral("文字色 ") + a["textColor"].toString();
+        if (a.contains("fillColor")) details << QStringLiteral("填充色 ") + a["fillColor"].toString();
+        if (a.contains("bold")) details << (a["bold"].toVariant().toBool() ? QStringLiteral("加粗") : QStringLiteral("取消加粗"));
+        if (a.contains("alignment")) details << aligns.value(a["alignment"].toString());
+        return QStringLiteral("调整第 %1 页%2样式：%3（可撤销）")
+            .arg(a["slide"].toInt(1))
+            .arg(targets.value(a["target"].toString("all"), QStringLiteral("全部元素")),
+                 details.join(QStringLiteral("、")));
+    }
     if (command.name == QStringLiteral("slide.setText")) {
         static const QHash<QString, QString> parts{{QStringLiteral("title"), QStringLiteral("标题")},
                                                    {QStringLiteral("subtitle"), QStringLiteral("副标题")},
@@ -1495,6 +1653,13 @@ QString describeCommand(const AssistantCommand& command)
     }
     if (command.name == QStringLiteral("edit.undo")) return QStringLiteral("撤销上一步修改。");
     if (command.name == QStringLiteral("edit.redo")) return QStringLiteral("重做刚才撤销的修改。");
+    if (command.name == QStringLiteral("document.create")) {
+        const QString kind = a.value(QStringLiteral("kind")).toString();
+        const QString label = kind == QStringLiteral("spreadsheet") ? QStringLiteral("电子表格")
+            : kind == QStringLiteral("presentation") ? QStringLiteral("演示文稿")
+            : QStringLiteral("文字文档");
+        return QStringLiteral("新建文档（空白%1）。").arg(label);
+    }
     if (command.name == QStringLiteral("document.save")) return QStringLiteral("保存当前文档。");
     return {};
 }
@@ -1511,6 +1676,7 @@ QJsonArray commandCatalogJson(bool external)
             if (argument.type == ArgumentType::Integer || argument.type == ArgumentType::Number) {
                 property.insert(QStringLiteral("type"), argument.type == ArgumentType::Number ? QStringLiteral("number") : QStringLiteral("integer"));
                 property.insert(QStringLiteral("minimum"), argument.minimum);
+                if (argument.name == "fontSize") property["multipleOf"] = 0.5;
                 if (argument.maximum > 0) property.insert(QStringLiteral("maximum"), argument.maximum);
             }
             if (argument.type == ArgumentType::Boolean) property.insert(QStringLiteral("type"), QStringLiteral("boolean"));
@@ -1559,7 +1725,7 @@ QJsonArray commandCatalogJson(bool external)
             }
             if (argument.type == ArgumentType::Areas) property.insert(QStringLiteral("pattern"), areasPattern().pattern());
             if (argument.type == ArgumentType::Color)
-                property.insert(QStringLiteral("pattern"), argument.allowNone ? QStringLiteral("^(#?[0-9A-Fa-f]{6}|none)$")
+                property.insert(QStringLiteral("pattern"), strictColor(spec.name, argument.name) ? QStringLiteral("^#[0-9A-Fa-f]{6}$") : argument.allowNone ? QStringLiteral("^(#?[0-9A-Fa-f]{6}|none)$")
                                                                               : QStringLiteral("^#?[0-9A-Fa-f]{6}$"));
             if (argument.type == ArgumentType::DocumentKind)
                 property.insert(QStringLiteral("enum"), QJsonArray::fromStringList(documentKinds()));
@@ -1598,7 +1764,10 @@ QJsonArray commandCatalogJson(bool external)
             {QStringLiteral("title"), spec.title},
             {QStringLiteral("description"), spec.description},
             {QStringLiteral("inputSchema"), schema},
-            {QStringLiteral("annotations"), QJsonObject{{QStringLiteral("readOnlyHint"), !spec.changesDocument}}},
+            {QStringLiteral("annotations"), QJsonObject{
+                {QStringLiteral("readOnlyHint"), spec.readOnly},
+                {QStringLiteral("destructiveHint"), spec.destructive},
+            }},
         });
     }
     return tools;

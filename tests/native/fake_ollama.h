@@ -51,6 +51,16 @@ public:
                 {QStringLiteral("capabilities"), QJsonArray::fromStringList(capabilities)}};
     }
 
+    static QByteArray batch(const QList<QPair<QString, QJsonObject>>& tools)
+    {
+        QJsonArray calls;
+        for (const auto& tool : tools)
+            calls.append(QJsonObject{{"id", QString("call_%1").arg(calls.size() + 1)},
+                                     {"function", QJsonObject{{"name", tool.first}, {"arguments", tool.second}}}});
+        const QJsonObject message{{"role", "assistant"}, {"tool_calls", calls}};
+        return QJsonDocument(QJsonObject{{"message", message}, {"done", true}}).toJson(QJsonDocument::Compact) + '\n';
+    }
+
     // One streamed chat reply: content pieces, then optionally one tool call.
     static QByteArray chat(const QStringList& pieces, const QString& tool = QString(), const QJsonObject& arguments = {})
     {

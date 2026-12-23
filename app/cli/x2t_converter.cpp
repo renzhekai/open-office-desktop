@@ -7,12 +7,15 @@
 #include <QThreadPool>
 #include <QXmlStreamWriter>
 #include <vector>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace openoffice::cli {
 namespace {
 const QMap<QString,int> formats{{"docx",65},{"odt",67},{"rtf",68},{"txt",69},{"pptx",129},
                                 {"odp",131},{"xlsx",257},{"ods",259},{"csv",260},{"pdf",513}};
-void execute(const QString& program, const QStringList& args)
+int execute(const QString& program, const QStringList& args)
 {
     QProcess p;
     p.setWorkingDirectory(QFileInfo(program).absolutePath());
@@ -25,8 +28,22 @@ void execute(const QString& program, const QStringList& args)
         p.waitForFinished();
         throw Error{3,"转换超时"};
     }
-    if (p.exitStatus()!=QProcess::NormalExit || p.exitCode()!=0)
-        throw Error{3,QFileInfo(program).fileName()+" 失败，返回码 "+QString::number(p.exitCode())};
+    if (p.exitStatus()!=QProcess::NormalExit) throw Error{3,QFileInfo(program).fileName()+" 异常退出"};
+    return p.exitCode();
+}
+
+bool hasWriter(const QString& path)
+{
+#ifdef Q_OS_WIN
+    // 不请求写权限。禁止共享写的只读探测可识别现有的写入句柄。
+    const auto handle = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION;
+    CloseHandle(handle);
+#else
+    Q_UNUSED(path);
+#endif
+    return false;
 }
 void one(const Options& o, const QString& from, const QString& to, const QString& format)
 {
@@ -44,24 +61,44 @@ void one(const Options& o, const QString& from, const QString& to, const QString
         if (!QFileInfo::exists(fonts) || !QFileInfo::exists(QFileInfo(fonts).absolutePath()+"/font_selection.bin")) {
             fonts = temp.filePath("AllFonts.js");
             const bool system = QDir(qEnvironmentVariable("WINDIR")+"/Fonts").exists();
-            execute(converter+"allfontsgen.exe",{system ? "--use-system=1" : "--use-system=0",
+            const int code = execute(converter+"allfontsgen.exe",{system ? "--use-system=1" : "--use-system=0",
                 "--input="+o.root+"/fonts","--allfonts="+fonts,"--selection="+temp.filePath("font_selection.bin")});
+            if (code) throw Error{3,"allfontsgen.exe 失败，返回码 "+QString::number(code)};
         }
         if (!QFileInfo::exists(fonts)) throw Error{3,"字体清单生成失败"};
-        QFile params(temp.filePath("params.xml"));
-        if (!params.open(QIODevice::WriteOnly)) throw Error{3,params.errorString()};
-        QXmlStreamWriter xml(&params);
-        xml.writeStartElement("TaskQueueDataConvert");
-        xml.writeTextElement("m_sFileFrom",QDir::toNativeSeparators(from));
-        xml.writeTextElement("m_sFileTo",QDir::toNativeSeparators(result));
-        xml.writeTextElement("m_nFormatTo",QString::number(formats.value(format)));
-        xml.writeTextElement("m_sFontDir",QDir::toNativeSeparators(QFileInfo(fonts).absolutePath()));
-        xml.writeTextElement("m_sAllFontsPath",QDir::toNativeSeparators(fonts));
-        xml.writeTextElement("m_nCsvTxtEncoding","46");
-        xml.writeTextElement("m_nCsvDelimiter","4");
-        xml.writeEndElement();
-        params.close();
-        execute(converter+"x2t.exe",{params.fileName()});
+        const auto convertFile = [&](const QString& input) {
+            QFile params(temp.filePath("params.xml"));
+            if (!params.open(QIODevice::WriteOnly)) throw Error{3,params.errorString()};
+            QXmlStreamWriter xml(&params);
+            xml.writeStartElement("TaskQueueDataConvert");
+            xml.writeTextElement("m_sFileFrom",QDir::toNativeSeparators(input));
+            xml.writeTextElement("m_sFileTo",QDir::toNativeSeparators(result));
+            xml.writeTextElement("m_nFormatTo",QString::number(formats.value(format)));
+            xml.writeTextElement("m_sFontDir",QDir::toNativeSeparators(QFileInfo(fonts).absolutePath()));
+            xml.writeTextElement("m_sAllFontsPath",QDir::toNativeSeparators(fonts));
+            xml.writeTextElement("m_nCsvTxtEncoding","46");
+            xml.writeTextElement("m_nCsvDelimiter","4");
+            xml.writeEndElement();
+            params.close();
+            return execute(converter+"x2t.exe",{params.fileName()});
+        };
+        const bool occupied = hasWriter(from);
+        int code = occupied ? 0 : convertFile(from);
+        if (occupied || code) {
+            const auto snapshot = temp.filePath("input."+QFileInfo(from).suffix());
+            const auto busyMessage = [](int exitCode) {
+                return QString("文件可能正被编辑器打开或占用，请先保存并关闭后再转换")
+                    + (exitCode ? QString("（x2t 返回码 %1）。").arg(exitCode) : QString("。"));
+            };
+            if (!QFile::copy(from,snapshot)) {
+                if (occupied || code == 88 || hasWriter(from)) throw Error{3,busyMessage(code)};
+                throw Error{3,QString("无法复制输入文件，x2t 返回码 %1。").arg(code)};
+            }
+            result = temp.filePath("retry."+format);
+            code = convertFile(snapshot);
+            if (code == 88) throw Error{3,busyMessage(code)};
+            if (code) throw Error{3,"x2t.exe 失败，返回码 "+QString::number(code)};
+        }
         if (!QFileInfo(result).isFile() || (!QFileInfo(result).size() && format!="txt" && format!="csv"))
             throw Error{3,"转换未生成文件"};
     }

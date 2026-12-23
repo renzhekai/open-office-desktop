@@ -6,10 +6,13 @@
 #include <QSignalBlocker>
 
 #include "assistant/local_assistant.h"
+#include "assistant/assistant_coordinator.h"
 
 #include <algorithm>
 #include <memory>
 #include "assistant/markdown_html.h"
+#include "assistant/system_fonts.h"
+#include "assistant/model_catalog.h"
 #include "assistant/style_profile.h"
 #include "engine/office_engine.h"
 #include "ui/ai_settings_dialog.h"
@@ -377,6 +380,26 @@ QPushButton* actionButton(QAction* action, const char* name, QWidget* parent)
         button->setToolTip(action->toolTip());
     });
     return button;
+}
+
+const QString draftWarningPrefix = QStringLiteral("\n\n> 提示：以上草稿包含原文未提供的新数字（");
+
+QString draftWarning(const QString& draft, const QString& material)
+{
+    const auto numbers = unverifiedDraftNumbers(draft, material);
+    return numbers.isEmpty() ? QString() : draftWarningPrefix + numbers.join("、") + "），插入前请核对。";
+}
+
+QString usableDraft(const QString& text)
+{
+    const auto draft = sanitizeInsertedText(text.section(draftWarningPrefix, 0, 0));
+    static const QRegularExpression notice("^(?:实际未修改|已取消|没有改动|请先|本轮尝试执行操作未成功|好的，已取消|操作失败|无法执行)");
+    static const QRegularExpression heading(R"((?:^|\n)#{1,6}\s+\S)");
+    if (draft.isEmpty() || draft.size() > 20000 || isClarifyingReply(text) || isClarifyingReply(draft)
+        || notice.match(draft).hasMatch() || draft.contains("【执行核对】")) return {};
+    if (heading.match(draft).hasMatch()) return draft;
+    if (draft.endsWith("？") || draft.endsWith("?")) return {};
+    return draft.size() >= 80 || (draft.size() >= 40 && draft.contains('\n')) ? draft : QString();
 }
 
 } // namespace
@@ -1107,14 +1130,13 @@ void MainWindow::buildInterface()
 
     // The local AI is detected lazily: only when the person opens the ball.
     m_localAi = new LocalAssistant(this);
-    connect(m_assistantBall, &AssistantBall::freeTextSubmitted, this, &MainWindow::askLocalAi);
+    connectAssistant();
     connect(m_assistantBall, &AssistantBall::setupRequested, this, [this] { openAiSettings(); });
     connect(m_assistantBall, &AssistantBall::opened, this, [this] {
         if (m_localAi->state() == LocalAiState::Unknown) m_localAi->refresh();
         else m_localAi->warmUp(); // the first answer should not wait for the model to load
         refreshQuickActions();
     });
-    connect(m_assistantBall, &AssistantBall::quickActionTriggered, this, &MainWindow::runQuickAction);
     connect(m_assistantBall, &AssistantBall::draftSubmitted, this, [this](const QString& id, const QString& text) {
         const TaskSpec* spec = findTask(id);
         if (!spec) return;
@@ -1124,8 +1146,15 @@ void MainWindow::buildInterface()
     connect(m_assistantBall, &AssistantBall::correctionRequested, this, [this](int index) {
         applyCorrection(index, [this, index](bool ok) { m_assistantBall->markCorrection(index, ok); });
     });
-    connect(m_assistantBall, &AssistantBall::allCorrectionsRequested, this, [this] { applyRemainingCorrections(0); });
-    connect(m_assistantBall, &AssistantBall::stopRequested, this, [this] { m_localAi->cancel(); });
+    connect(m_assistantBall, &AssistantBall::allCorrectionsRequested, this, [this] {
+        if (m_applyingAllCorrections) return;
+        m_applyingAllCorrections = true;
+        applyRemainingCorrections(0);
+    });
+    connect(m_assistantBall, &AssistantBall::stopRequested, this, [this] {
+        m_localAi->cancel();
+        saveConversation();
+    });
     showQuickActionsFor(QString());
     // Conversations: what the ball shows is kept; a new one begins with each start and each other document.
     m_conversation = ConversationStore::create(QString(), QString());
@@ -1177,6 +1206,7 @@ void MainWindow::buildInterface()
         }
     });
     connect(m_localAi, &LocalAssistant::replyStarted, this, [this] {
+        updateAssistantWorking();
         m_assistantBall->setWaitHint(waitHint());
         m_assistantBall->beginReply(m_localAi->replyName(), true);
     });
@@ -1186,23 +1216,42 @@ void MainWindow::buildInterface()
     });
     connect(m_localAi, &LocalAssistant::replyFinished, this, [this](const QString& text, bool ok) {
         QList<AssistantBall::ReplyAction> actions;
-        if (ok && m_documentOpened && m_openedKind == DocumentKind::Text && text.size() >= 300
-            && m_localAi->state() == LocalAiState::Ready && text.size() <= 20000) {
-            const auto key = documentKey();
-            actions.append({QStringLiteral("插入文档"), [this, key, text] { placeDraft(key, text, false); }});
-            actions.append({QStringLiteral("替换全文"), [this, key, text] { placeDraft(key, text, true); }});
+        QString display = text;
+        if (ok && (!m_documentOpened || m_openedKind == DocumentKind::Text) && text.size() <= 20000
+            && m_localAi->state() == LocalAiState::Ready) {
+            const auto draft = usableDraft(text);
+            if (!draft.isEmpty()) {
+                QString material = m_coordinator->groundMaterial();
+                if (!m_documentOpened) {
+                    QStringList userTexts;
+                    for (const auto& message : m_conversation.messages)
+                        if (message.role == QStringLiteral("user")) userTexts << message.text;
+                    material = userTexts.join(QLatin1Char('\n')) + QLatin1Char('\n') + material;
+                }
+                display += draftWarning(draft, material);
+                if (m_documentOpened) {
+                    const auto key = documentKey();
+                    actions.append({QStringLiteral("插入文档"), [this, key, draft] { placeDraft(key, draft, false); }});
+                    actions.append({QStringLiteral("替换全文"), [this, key, draft] { placeDraft(key, draft, true); }});
+                } else {
+                    actions.append({QStringLiteral("新建文档并写入"), [this, draft, material] {
+                        m_pendingPlaceDraft = draft;
+                        m_pendingPlaceMaterial = material;
+                        createDocument(DocumentKind::Text);
+                        if (!m_pendingRequestId) {
+                            m_pendingPlaceDraft.clear();
+                            m_pendingPlaceMaterial.clear();
+                            m_assistantBall->showCard(QStringLiteral("新建文档并写入"),
+                                QStringLiteral("无法新建文字文档，请检查编辑引擎状态。"), {}, false);
+                        }
+                    }});
+                }
+            }
         }
-        m_assistantBall->endReply(text, ok, actions);
-        if (m_designing && m_localAi->state() != LocalAiState::Thinking) {
-            m_designing = false;
-            if (ok && !m_styleTargets.isEmpty())
-                showPlan(QStringLiteral("修改格式"), {}, m_styleTargets, QStringLiteral("已按大纲定位，请确认修改。"));
-            m_styleTargets.clear();
-        }
+        m_assistantBall->endReply(display, ok, actions);
         updateAssistantWorking();
         adviseIfSlow();
     });
-    connect(m_localAi, &LocalAssistant::commandProposed, this, &MainWindow::handleProposedCommand);
     connect(m_localAi, &LocalAssistant::taskStarted, this, [this](const QString& id) {
         const TaskSpec* spec = findTask(id);
         m_assistantBall->setWaitHint(waitHint());
@@ -1439,7 +1488,7 @@ bool MainWindow::attachEditorView()
     return true;
 }
 
-void MainWindow::createDocument(DocumentKind kind)
+void MainWindow::createDocument(DocumentKind kind, bool discardChanges)
 {
     if (m_pendingRequestId || m_waitingForSavedState) return;
     const auto capabilities = m_engine ? m_engine->capabilities() : EngineCapabilities{};
@@ -1449,8 +1498,7 @@ void MainWindow::createDocument(DocumentKind kind)
             : QStringLiteral("ONLYOFFICE 引擎尚未接入，无法创建文档。"), true);
         return;
     }
-    bool discardChanges = false;
-    if (!prepareReplacement([this, kind] { createDocument(kind); }, discardChanges)) return;
+    if (!discardChanges && !prepareReplacement([this, kind] { createDocument(kind); }, discardChanges)) return;
     if (!attachEditorView()) return;
     m_pendingTitle = untitledStem(kind) + QString::number(m_untitledCounts.value(static_cast<int>(kind)) + 1)
         + QLatin1Char('.') + extensionFor(kind);
@@ -2062,8 +2110,17 @@ void MainWindow::readForAssistant(const QString& name, CommandDone done, const Q
     runAssistantCommand({name, arguments, CommandSource::Assistant}, std::move(done), true);
 }
 
-void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDone done, bool quiet, const QJsonObject& bodyFormat, bool replaceAll)
+void MainWindow::runAssistantCommand(const AssistantCommand& input, CommandDone done, bool quiet, const QJsonObject& bodyFormat, bool replaceAll)
 {
+    auto command = input;
+    if (command.name == "text.insert") {
+        if (replaceAll) command.arguments["position"] = "replaceDocument";
+        replaceAll = command.arguments.value("position") == "replaceDocument";
+        for (const auto* field : {"font", "fontSize", "lineHeight", "lineSpacingPt", "firstLineIndentChars", "style"}) {
+            const QLatin1String key(field);
+            if (bodyFormat.contains(key) && !command.arguments.contains(key)) command.arguments[key] = bodyFormat[key];
+        }
+    }
     const auto finishNow = [this, &command, &done, quiet](const CommandOutcome& outcome) {
         finishAssistantCommand(command, outcome, done, quiet);
     };
@@ -2071,7 +2128,16 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
         // Reads made for the AI take a moment; they and whatever meets them
         // wait their turn. Two of the person's own commands still never overlap.
         if (quiet || (m_assistantEditorRequest && m_assistantQuiet)) {
-            m_assistantQueue.append([this, command, done, quiet, bodyFormat, replaceAll] { runAssistantCommand(command, done, quiet, bodyFormat, replaceAll); });
+            const bool pending = command.source == CommandSource::Assistant && m_localAi->awaitingTools();
+            m_assistantQueue.append([this, command, done, quiet, bodyFormat, replaceAll, pending,
+                                     key = documentKey(), chat = m_conversation.id, batch = m_localAi->batchId()] {
+                if (command.source == CommandSource::Assistant && (key != documentKey() || chat != m_conversation.id
+                    || (pending && (batch != m_localAi->batchId() || !m_localAi->awaitingTools())))) {
+                    finishAssistantCommand(command, {false, "cancelled", "文档、会话或操作已变更。", {}}, done, true);
+                    return;
+                }
+                runAssistantCommand(command, done, quiet, bodyFormat, replaceAll);
+            });
             return;
         }
         finishNow({false, QStringLiteral("assistant_busy"), QStringLiteral("上一条命令还在执行。"), {}});
@@ -2088,7 +2154,11 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
         finishNow({false, QStringLiteral("no_document"), QStringLiteral("请先打开或新建文档。"), {}});
         return;
     }
-    if (spec->target == CommandTarget::Editor) {
+    normalizeFonts(command.arguments);
+    const bool applyStyle = command.name == "document.applyStyle";
+    if (applyStyle && m_openedKind != DocumentKind::Text)
+        return finishNow({false, "wrong_document", "文档风格仅适用于文字文档。", {}});
+    if (spec->target == CommandTarget::Editor || applyStyle) {
         if (m_pendingRequestId || m_waitingForSavedState) {
             finishNow({false, QStringLiteral("engine_busy"), QStringLiteral("文档操作进行中，请稍后再试。"), {}});
             return;
@@ -2115,6 +2185,7 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
         if (command.name == "editor.runApi") {
             const auto key = documentKey();
             const auto conversation = m_conversation.id;
+            const auto batch = m_localAi->batchId();
             const QDeadlineTimer deadline(command.source == CommandSource::External ? 120000 : -1);
             const auto decline = [this, command, done, quiet](const QString& reason) {
                 finishAssistantCommand(command, {false, "declined", reason, {}}, done, quiet);
@@ -2122,7 +2193,8 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
             m_assistantAction->setChecked(true);
             updateAssistantVisibility();
             m_assistantBall->showCard(spec->title, (m_localAi->apiCorrections() && command.source == CommandSource::Assistant ? QString("已自动修正 API 写法，请确认执行\n") : QString()) + describeCommand(command), {
-                {"确认执行", [this, command, key, conversation, deadline, submit, decline] {
+                {"确认执行", [this, command, key, conversation, deadline, submit, decline, batch] {
+                    if (command.source == CommandSource::Assistant && batch != m_localAi->batchId()) return;
                     if (!m_documentOpened || key != documentKey() || conversation != m_conversation.id
                         || deadline.hasExpired() || m_pendingRequestId || m_waitingForSavedState || m_pdfTemp
                         || m_assistantEditorRequest || m_assistantHostRequest || !m_engine
@@ -2139,26 +2211,25 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
             return;
         }
         QJsonObject engineArguments = command.arguments;
-        // Markdown becomes real formatting: the editor pastes the converted HTML.
-        // A model that wrote Markdown without saying so gets formatting too, not "###" in the text.
-        const QString insertText = command.arguments.value(QStringLiteral("text")).toString();
-        const QString format = command.arguments.value(QStringLiteral("format")).toString();
-        if (command.name == QStringLiteral("text.insert")
-            && (format == QStringLiteral("markdown")
-                || (format.isEmpty() && command.source == CommandSource::Assistant && looksLikeMarkdown(insertText))))
-            engineArguments.insert(QStringLiteral("html"), markdownToHtml(insertText, MarkdownTarget::Document, currentDocumentStyle(), bodyFormat));
-        // 仅由用户点击“替换全文”进入。公开命令和模型参数中不提供该位置。
-        if (replaceAll) engineArguments.insert("position", "replaceDocument");
-        for (auto it = bodyFormat.begin(); it != bodyFormat.end(); ++it) engineArguments.insert(it.key(), it.value());
+        if (command.name == "text.insert") {
+            for (const auto* field : {"spaceBefore", "spaceAfter"}) {
+                const QLatin1String key(field);
+                if (bodyFormat.contains(key)) engineArguments[key] = bodyFormat[key];
+            }
+            const auto html = insertionHtml(command, bodyFormat);
+            if (!html.isEmpty()) engineArguments["html"] = html;
+            else if (replaceAll) return finishNow({false, "empty_content", "替换内容为空，未改动文档。", {}});
+            engineArguments.remove("style"); // 风格已经转换为 HTML
+        }
         submit(engineArguments);
         return;
     }
+    const auto flag = [&](const QString& key) {
+        const auto v = command.arguments.value(key);
+        return v.toBool() || v.toString()=="true";
+    };
     if (command.name == "document.open" || command.name == "document.close" || command.name == "document.exportPdf") {
         if (!m_engine || documentBusy()) return finishNow({false,"busy","文档正忙",{}});
-        const auto flag = [&](const QString& key) {
-            const auto v = command.arguments.value(key);
-            return v.toBool() || v.toString()=="true";
-        };
         const QString path = command.arguments.value("path").toString();
         if (command.name != "document.close" && !QFileInfo(path).isAbsolute())
             return finishNow({false,"invalid_path","请使用完整路径",{}});
@@ -2217,6 +2288,11 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
         }
         finishNow({true, QStringLiteral("status"), message, value});
     } else if (command.name == QStringLiteral("document.create")) {
+        const bool automated = command.source == CommandSource::External || quiet
+            || QCoreApplication::arguments().contains("--background-window");
+        const bool discard = command.source == CommandSource::External && flag("discardChanges");
+        if (automated && !discard && m_documentOpened && (m_documentModified || (m_engine && m_engine->documentModified())))
+            return finishNow({false, "unsaved_changes", "当前文档有未保存的修改，请先保存，或传入 discardChanges: true 放弃修改后再新建。", {}});
         const QString word = command.arguments.value(QStringLiteral("kind")).toString();
         const DocumentKind kind = word == QStringLiteral("spreadsheet") ? DocumentKind::Spreadsheet
             : word == QStringLiteral("presentation") ? DocumentKind::Presentation : DocumentKind::Text;
@@ -2224,7 +2300,12 @@ void MainWindow::runAssistantCommand(const AssistantCommand& command, CommandDon
             finishNow({false, QStringLiteral("create_unsupported"), QStringLiteral("这个版本不能新建这类文档。"), {}});
             return;
         }
-        startHostCommand(command, EngineOperation::Create, [this, kind] { createDocument(kind); }, std::move(done), quiet);
+        const bool homeDraft = !m_documentOpened && kind == DocumentKind::Text
+            && command.source == CommandSource::Assistant && m_localAi->awaitingTools();
+        const auto request = homeDraft ? m_localAi->lastRequest() : QString();
+        startHostCommand(command, EngineOperation::Create, [this, kind, discard] { createDocument(kind, discard); }, std::move(done), quiet);
+        if (m_assistantHostRequest && request.contains(QRegularExpression("写|起草|拟定|草拟|撰|生成|编制|做一份")))
+            m_pendingDraftAfterCreate = request;
     } else if (command.name == QStringLiteral("document.save")) {
         startHostCommand(command, EngineOperation::Save, [this] { saveDocument(); }, std::move(done), quiet);
     }
@@ -2236,6 +2317,7 @@ void MainWindow::startHostCommand(const AssistantCommand& command, EngineOperati
     // Host commands go through the same UI paths as the toolbar, so prompts,
     // dialogs and dirty-state protection stay with the person.
     const quint64 before = m_nextRequestId;
+    const auto previousFeedback = m_feedbackLabel->text();
     action();
     if (m_pendingRequestId > before && m_pendingOperation == expected) {
         m_assistantHostRequest = m_pendingRequestId;
@@ -2252,7 +2334,8 @@ void MainWindow::startHostCommand(const AssistantCommand& command, EngineOperati
         return;
     }
     finishAssistantCommand(command, {false, QStringLiteral("not_started"),
-        QStringLiteral("没有开始：") + m_feedbackLabel->text(), {}}, done, quiet);
+        previousFeedback == m_feedbackLabel->text() ? QStringLiteral("操作未启动，当前文档没有切换。")
+            : QStringLiteral("没有开始：") + m_feedbackLabel->text(), {}}, done, quiet);
 }
 
 void MainWindow::handleEditorCommandFinished(quint64 requestId, const EngineResult& result, const QJsonObject& value)
@@ -2293,6 +2376,8 @@ void MainWindow::handleEditorCommandFinished(quint64 requestId, const EngineResu
         });
         return;
     }
+    if (outcome.ok && command.name == "document.applyStyle")
+        m_documentStyles.insert(documentKey(), command.arguments["style"].toString());
     if (outcome.ok) rememberEdit(command, replaced, outcome.value);
     finishAssistantCommand(command, outcome, done, quiet);
 }
@@ -2354,8 +2439,6 @@ void MainWindow::finishAssistantCommand(const AssistantCommand& command, const C
     }
     if (!quiet) m_assistantBall->showOutcome(command, outcome);
     if (done) done(outcome);
-    // A command the local AI asked for: its outcome goes back to the model.
-    else if (command.source == CommandSource::Assistant) m_localAi->commandFinished(command, outcome);
     if (!m_assistantQueue.isEmpty() && !m_assistantEditorRequest && !m_assistantHostRequest)
         QTimer::singleShot(0, this, m_assistantQueue.takeFirst());
 }
@@ -2402,7 +2485,7 @@ bool MainWindow::assistantBusy() const
 void MainWindow::updateAssistantWorking()
 {
     const bool thinking = m_localAi && m_localAi->state() == LocalAiState::Thinking;
-    m_assistantBall->setWorking(m_assistantEditorRequest || m_assistantHostRequest || thinking);
+    m_assistantBall->setWorking(m_assistantEditorRequest || m_assistantHostRequest || (thinking && !m_localAi->awaitingTools()));
     m_assistantBall->setStoppable(thinking);
 }
 
@@ -2421,23 +2504,6 @@ QString MainWindow::currentDocumentName() const
     if (!m_documentOpened) return {};
     return !m_openedPath.isEmpty() ? QFileInfo(m_openedPath).fileName()
         : !m_untitledTitle.isEmpty() ? m_untitledTitle : QStringLiteral("未命名.") + extensionFor(m_openedKind);
-}
-
-QString MainWindow::assistantContext(const QString& documentText, const QString& selection) const
-{
-    constexpr int kDocumentLimit = 8000;
-    QString context = QStringLiteral("当前文档：") + documentContext();
-    if (!documentText.trimmed().isEmpty()) {
-        context += QStringLiteral("\n文档内容（共 ") + QString::number(documentText.size()) + QStringLiteral(" 字")
-            + (documentText.size() > kDocumentLimit ? QStringLiteral("，这里只给出前 8000 字") : QString())
-            + QStringLiteral("）：\n<<<\n") + documentText.left(kDocumentLimit) + QStringLiteral("\n>>>");
-    } else if (m_documentOpened) {
-        context += QStringLiteral("\n文档目前是空的。");
-    }
-    context += selection.trimmed().isEmpty()
-        ? QStringLiteral("\n用户没有选中文字。")
-        : QStringLiteral("\n用户选中的文字：\n<<<\n") + selection.left(4000) + QStringLiteral("\n>>>");
-    return context;
 }
 
 void MainWindow::whenLocalAiReady(std::function<void()> action, bool allowRules)
@@ -2517,7 +2583,7 @@ void MainWindow::offerDiagnosis(const QString& request, const QString& text, con
     const auto submit = [this, key](const QString& prompt) {
         if (key != documentKey()) return;
         m_assistantBall->addRequest(prompt);
-        askLocalAi(prompt);
+        m_coordinator->askLocalAi(prompt);
     };
     actions.append({truncated || text.size() > 8000 ? "审阅已读部分" : "全文深度审阅", [submit] {
         submit("请深度审阅文档，逐条引用原文短句，给出问题和可直接替换的改法，只给建议。");
@@ -2546,435 +2612,26 @@ void MainWindow::offerDiagnosis(const QString& request, const QString& text, con
     updateAssistantWorking();
 }
 
-void MainWindow::askLocalAi(const QString& text)
+void MainWindow::changeDraftStyle(const QString& text)
 {
-    // The model answers about the real document: its text and the selection go along.
-    if (!m_documentOpened) {
-        whenLocalAiReady([this, text] {
-            if (!m_localAi->ask(text, assistantContext(QString(), QString()))) showLocalAiCard();
-            updateAssistantWorking();
-        });
-        return;
+    const auto& focus = m_localAi->focus();
+    m_draftText = focus.lastDraftText;
+    m_draftInput = {{}, text, currentDocumentName()};
+    m_draftTask = "write";
+    m_draftScenes = detectScenes("write", text);
+    const auto profile = loadStyleProfile();
+    m_draftScores = scoreStylePacks(builtinStylePacks(), m_draftScenes, stylePreferences(profile, m_draftScenes), [] { return 0.0; });
+    m_draftScores.removeIf([&](const auto& item) { return profile.manual.value(item.pack->id) < 0; });
+    m_draftShown = {focus.lastStyleId};
+    const StylePack* next = nullptr;
+    for (const auto& item : m_draftScores) {
+        if (item.pack->id == focus.lastStyleId) continue;
+        if (!next || item.pack->id == "steady-blue" || (item.pack->id == "slate-minimal" && next->id != "steady-blue"))
+            next = item.pack;
     }
-    if (m_localAi->state() == LocalAiState::Thinking) {
-        m_assistantBall->showCard(QStringLiteral("请稍等"), QStringLiteral("助手还在处理上一个请求。"), {}, false);
-        return;
-    }
-    // 明确的身份与写作偏好只需确认，不让模型把自我介绍扩写成未经用户提供的背景材料。
-    static const QRegularExpression introduction(
-        "^(?:我是|我的身份是)[^，。！？,;；\\n]{1,32}[，,；;](?:文风|语气|写作风格)[^，。！？,;；\\n]{1,25}[。]?$");
-    if (introduction.match(text.trimmed()).hasMatch() && m_localAi->focus().pendingDraft.isEmpty()
-        && !text.contains(QRegularExpression("帮我|写一|起草|生成|修改|请写|怎么|如何"))) {
-        const QString reply = "已记住你在本次对话中的身份和写作偏好。";
-        m_localAi->recordExchange(text, reply);
-        m_assistantBall->beginReply("会话偏好");
-        m_assistantBall->endReply(reply, true);
-        updateAssistantWorking();
-        return;
-    }
-    if (m_openedKind == DocumentKind::Presentation) {
-        const auto key = documentKey();
-        const auto prompt = m_slidePromptKey == key ? m_slidePrompt : QString();
-        m_slidePrompt.clear();
-        const bool edit = !isQuestion(text) && !text.contains(QRegularExpression("别|不要|如何|怎么|取消|不用|第.+页|当前页"))
-            && (text.contains(QRegularExpression("美化|好看点|太丑|统一.*风格|统一.*样式"))
-                || (text.contains(QRegularExpression("换成|改成|套用|应用")) && !namedSlideStyle(text).isEmpty()));
-        if (edit && !m_localAi->wantsSlideDeck(text)) {
-            readForAssistant("slides.read", [this, key, text](const CommandOutcome& read) {
-                if (key == documentKey() && m_documentOpened) offerPresentationStyle(read.ok ? read.value : QJsonObject(), text);
-            });
-            return;
-        }
-        const bool followup = !prompt.isEmpty() && !isQuestion(text)
-            && !text.contains(QRegularExpression("取消|不要|加一页|第.+页|怎么|如何"));
-        if (m_localAi->wantsSlideDeck(text) || followup) {
-            const auto request = followup ? prompt + (prompt == "生成演示" ? QString() : QString("\n")) + text : text;
-            readForAssistant("slides.read", [this, request, key](const CommandOutcome& read) {
-                if (key != documentKey() || !m_documentOpened) return;
-                if (!read.ok) {
-                    m_assistantBall->showCard("生成演示", "未能读取演示文稿，请稍后重试。", {}, false);
-                    updateAssistantWorking();
-                    return;
-                }
-                const bool blank = blankPresentation(read.value);
-                static const QRegularExpression broad(R"(^(?:请|帮我|给我|做|写|生成|一份|一个|个|份|一套|起草|制作|整|准备|\s)*(?:工作汇报|工作总结|汇报|报告|演示文稿|演示|PPT|幻灯片)(?:PPT|演示文稿)?[。！!]?$)", QRegularExpression::CaseInsensitiveOption);
-                if (blank && broad.match(QString(request).remove(QRegularExpression("^生成演示(?=工作|汇报|报告)")).trimmed()).hasMatch()) {
-                    m_slidePromptKey = key;
-                    m_slidePrompt = request;
-                    m_assistantBall->showCard("生成演示", "这次汇报给谁看，最想说明哪项工作成果？", {
-                        {"按专业框架直接生成（缺项用【】留空）", [this, key, request] {
-                            if (key != documentKey() || !m_documentOpened) return;
-                            m_slidePrompt.clear();
-                            const QString outline = R"({"slides":[
-                                {"layout":"cover","title":"工作汇报","subtitle":"【待填：汇报主题】"},
-                                {"layout":"agenda","title":"汇报目录","points":["目标与进展","成果与差距","下一步行动"]},
-                                {"layout":"bullets","title":"目标与进展","points":["【待填：工作目标】","【待填：当前进展】","【待填：核心指标】"]},
-                                {"layout":"compare","title":"成果与差距","leftTitle":"成果","leftPoints":["【待填：工作成果】"],"rightTitle":"差距","rightPoints":["【待填：问题与原因】"]},
-                                {"layout":"timeline","title":"下一步行动","steps":[{"title":"【待填：近期行动】"},{"title":"【待填：关键节点】"},{"title":"【待填：验收安排】"}]},
-                                {"layout":"ending","title":"谢谢聆听","subtitle":"【待填：需要支持的事项】"}]})";
-                            previewPresentation(parseSlideDeckPlan(outline, "fluent-light", request, true), "fluent-light");
-                        }}
-                    });
-                    updateAssistantWorking();
-                    return;
-                }
-                TaskInput input{blank ? QString() : slidesContext(read.value), request, currentDocumentName()};
-                input.replaceBlank = blank;
-                whenLocalAiReady([this, input, key] {
-                    if (key == documentKey()) startTask(*findTask("slideDeck"), input);
-                });
-            });
-            return;
-        }
-    }
-    // A spreadsheet or presentation is read with its own command, and everything typed is a
-    // conversation with the commands written for it ("写一页…" adds a slide, not a draft).
-    if (m_openedKind != DocumentKind::Text) {
-        const bool sheet = m_openedKind == DocumentKind::Spreadsheet;
-        if (!sheet) {
-            if (auto direct = directSlideCommand(text)) {
-                if (direct->name == "slide.add" && m_documentStyles.contains(documentKey()))
-                    direct->arguments["style"] = m_documentStyles.value(documentKey());
-                const auto check = validateCommand(*direct);
-                if (!check.ok) m_assistantBall->showCard("演示文稿参数", describeCommand(*direct) + " " + check.message,
-                    {{"不要", [this] { m_assistantBall->showCard("已取消", "演示文稿未改动。", {}); }}}, true);
-                else {
-                    const auto key = documentKey();
-                    m_assistantBall->showCard(findCommand(direct->name)->title, describeCommand(*direct), {
-                        {"执行", [this, key, command = *direct] {
-                            if (key != documentKey() || !m_documentOpened) {
-                                m_assistantBall->showCard("演示文稿提示", "文档已切换，请重新确认。", {}, false); return;
-                            }
-                            runAssistantCommand(command);
-                        }},
-                        {"不要", [this] { m_assistantBall->showCard("已取消", "演示文稿未改动。", {}); }}
-                    }, true);
-                }
-                updateAssistantWorking();
-                return;
-            }
-        }
-        if (sheet) {
-            const bool composite = text.contains(QRegularExpression("美化|排版|风格|网格线|表头|图表|状图|形图|折线图|饼图|合计|汇总|平均|，|；|再在|并且"));
-            if (const auto direct = directSheetCommand(text); direct && !composite) {
-                const auto check = validateCommand(*direct);
-                if (!check.ok) m_assistantBall->showCard("表格参数", check.message, {}, false);
-                else {
-                    const auto key = documentKey();
-                    m_assistantBall->showCard(findCommand(direct->name)->title, describeCommand(*direct), {
-                        {"执行", [this, key, command = *direct] {
-                            if (key != documentKey() || !m_documentOpened) {
-                                m_assistantBall->showCard("表格提示", "文档已切换，请重新确认。", {}, false); return;
-                            }
-                            runAssistantCommand(command);
-                        }},
-                        {"不要", [this] { m_assistantBall->showCard("已取消", "表格未改动。", {}); }}
-                    }, true);
-                }
-                updateAssistantWorking();
-                return;
-            }
-        }
-        readForAssistant(sheet ? QStringLiteral("sheet.read") : QStringLiteral("slides.read"), [this, text, sheet](const CommandOutcome& read) {
-            const QString content = read.ok ? (sheet ? sheetContext(read.value) : slidesContext(read.value)) : QString();
-            const auto ask = [this, text](const QString& context) {
-                whenLocalAiReady([this, text, context] {
-                    if (!m_localAi->ask(text, assistantContext(context, QString()))) showLocalAiCard();
-                    updateAssistantWorking();
-                });
-            };
-            m_slideMaterial = sheet ? QString() : content;
-            m_sheetRead = sheet && read.ok ? read.value : QJsonObject();
-            if (sheet && read.ok && sheetsNamedIn(text, read.value).isEmpty() && offerSheetStyle(read.value, text)) return;
-            if (sheet && !read.ok && (text.contains(QRegularExpression("美化|一键汇总|生成图表")) || planBlankSheetWish(text))) {
-                m_assistantBall->showCard("表格提示", "未能读取工作表，请稍后重试。", {}, false);
-                updateAssistantWorking();
-                return;
-            }
-            // Another worksheet named in the request ("名单工作表里…") is read too and goes along.
-            const QStringList others = sheet && read.ok ? sheetsNamedIn(text, read.value) : QStringList();
-            if (others.isEmpty()) {
-                ask(content);
-                return;
-            }
-            readForAssistant(QStringLiteral("sheet.read"), [ask, content](const CommandOutcome& other) {
-                ask(other.ok ? content + QStringLiteral("\n\n") + sheetContext(other.value) : content);
-            }, {{QStringLiteral("sheet"), others.first()}});
-        });
-        return;
-    }
-    if (classifyRequest(text, false) == RequestKind::UsePrevious) {
-        const auto draft = previousDraft();
-        if (draft.isEmpty()) {
-            m_assistantBall->showCard(QStringLiteral("使用上文"), QStringLiteral("当前对话还没有可用的成稿，请先起草。"), {}, false);
-        } else {
-            const auto key = documentKey();
-            const bool replace = text.contains("替换") || text.contains("覆盖");
-            m_assistantBall->showRichReply(QStringLiteral("使用上文"),
-                markdownToHtml(draft, MarkdownTarget::Bubble),
-                {{replace ? QStringLiteral("替换全文") : QStringLiteral("插入文档"),
-                  [this, key, draft, replace] { placeDraft(key, draft, replace); }}});
-        }
-        updateAssistantWorking();
-        return;
-    }
-    if (!isQuestion(text) && unsupportedDocumentLayout(text) && classifyRequest(text, false) != RequestKind::Write) {
-        m_assistantBall->showCard(QStringLiteral("排版提示"), layoutGuidance(text), {});
-        updateAssistantWorking();
-        return;
-    }
-    const bool layout = !isQuestion(text) && classifyRequest(text, false) != RequestKind::Write;
-    if (layout) {
-        if (const auto direct = directWordLayoutCommand(text)) {
-            const auto check = validateCommand(*direct);
-            if (!check.ok) {
-                m_assistantBall->showCard("排版参数", check.message, {}, false);
-            } else {
-                const auto key = documentKey();
-                auto preview = describeCommand(*direct);
-                if (direct->name == "document.headerFooter" && text.contains("页眉") && !direct->arguments.contains("headerText"))
-                    preview += "。未提供页眉文字，保留现有页眉。";
-                m_assistantBall->showCard(findCommand(direct->name)->title, preview, {
-                    {"执行", [this, key, command = *direct] {
-                        if (key != documentKey() || !m_documentOpened) {
-                            m_assistantBall->showCard("排版提示", "文档已切换，请重新确认。", {}, false);
-                            return;
-                        }
-                        runAssistantCommand(command);
-                    }},
-                    {"不要", [this] { m_assistantBall->showCard("已取消", "文档未改动。", {}); }}
-                }, true);
-            }
-            updateAssistantWorking();
-            return;
-        }
-        if (text.contains("分栏") && text.contains("页边距") && !text.contains(QRegularExpression("[0-9一二两三双]"))) {
-            m_assistantBall->showCard("页面设置", "请指定栏数和页边距（厘米）。", {});
-            updateAssistantWorking();
-            return;
-        }
-    }
-    // The document is read first: what the program can do itself (formats, the default
-    // style) needs no model at all, so it works before any model is downloaded.
-    {
-        readForAssistant(QStringLiteral("document.getText"), [this, text, key = documentKey()](const CommandOutcome& document) {
-            const QString documentText = document.ok ? document.value.value(QStringLiteral("text")).toString() : QString();
-            if (compoundWordWish(text)) {
-                if (key != documentKey() || !document.ok || documentText.trimmed().isEmpty()) {
-                    if (key == documentKey())
-                        m_assistantBall->showCard("文档修改计划", document.ok ? "文档还是空的，先写点内容吧。" : "未能读取正文，请稍后重试。", {}, false);
-                    updateAssistantWorking();
-                    return;
-                }
-                readForAssistant("document.outline", [this, key, text, documentText, truncated = document.value["truncated"].toBool()](const CommandOutcome& outline) {
-                    if (key != documentKey() || !m_documentOpened) {
-                        updateAssistantWorking();
-                        return;
-                    }
-                    const auto plan = outline.ok ? planWordWish(text, documentText, outline.value, truncated) : std::nullopt;
-                    if (!plan) {
-                        m_assistantBall->showCard("文档修改计划", "未能核对文档结构，请稍后重试。", {}, false);
-                        updateAssistantWorking();
-                        return;
-                    }
-                    const auto notes = plan->notes.join("。");
-                    showPlan("文档修改计划", notes, plan->edits,
-                             QString("共 %1 项，确认后可按顺序全部改正。").arg(plan->edits.size()) + notes);
-                });
-                return;
-            }
-            if (!document.ok && (vagueEdit(text) || !draftGenre(text).isEmpty())) {
-                m_assistantBall->showCard("读取文档", "未能读取正文，请稍后重试。", {}, false);
-                updateAssistantWorking();
-                return;
-            }
-            if (document.ok && documentText.trimmed().isEmpty()) {
-                const auto genre = draftGenre(text);
-                if (!genre.isEmpty()) {
-                    confirmDraft(text, genre);
-                    return;
-                }
-                auto& focus = m_localAi->focus();
-                if (!focus.pendingDraft.isEmpty() && focus.documentKey == documentKey()) {
-                    const auto request = focus.pendingDraft;
-                    focus.pendingDraft.clear();
-                    if (!isQuestion(text) && !vagueEdit(text) && classifyRequest(text, false) == RequestKind::Chat
-                        && !text.contains("取消")) {
-                        whenLocalAiReady([this, request, text] {
-                            startTask(*findTask("write"), {{}, request + "\n用户补充：" + text, currentDocumentName()});
-                        });
-                        return;
-                    }
-                }
-            }
-            if (!documentText.trimmed().isEmpty() && (text=="全文校对" || text=="校对全文" || text=="帮我校对全文")) {
-                whenLocalAiReady([this,documentText] {
-                    startTask(*findTask("proofread"), {documentText,{},currentDocumentName()});
-                },true);
-                return;
-            }
-            readForAssistant(QStringLiteral("selection.getText"), [this, text, documentText, document](const CommandOutcome& read) {
-                const QString selection = read.ok ? read.value.value(QStringLiteral("text")).toString() : QString();
-                if (wordLayoutRequest(text) && classifyRequest(text, false) == RequestKind::DocumentLayout) {
-                    whenLocalAiReady([this, text, documentText, selection] {
-                        if (!m_localAi->ask(text, assistantContext(documentText, selection))) showLocalAiCard();
-                        updateAssistantWorking();
-                    });
-                    return;
-                }
-                // A request about a table is planned on the table itself (it needs the
-                // document's structure: is the cursor in a table, how many are there).
-                readForAssistant(QStringLiteral("document.outline"), [this, text, documentText, selection, document, hasSelectionRead = read.ok](const CommandOutcome& outline) {
-                    const QJsonObject cursor = outline.value.value(QStringLiteral("cursor")).toObject();
-                    const int tables = outline.value.value(QStringLiteral("tables")).toInt();
-                    const bool inTable = cursor.contains(QStringLiteral("table"));
-                    const bool multiCell = selection.contains(QLatin1Char('\t'));
-                    const bool writing = classifyRequest(text, false) == RequestKind::Write;
-                    const auto& focus = m_localAi->focus();
-                    const bool same = focus.documentKey == documentKey();
-                    const bool resume = same && hasSelectionRead && selection.trimmed().isEmpty() && followupRewrite(text);
-                    const bool resumeParagraph = resume && focus.lastParagraph > 0
-                        && (focus.lastActionKind == "paragraph" || focus.lastActionKind == "edit.undo");
-                    if (resume && !focus.lastDraftText.isEmpty()
-                        && (focus.lastActionKind == "draft" || focus.lastActionKind == "insert" || focus.lastActionKind == "replaceDocument")) {
-                        TaskInput input{focus.lastDraftText, text, currentDocumentName()};
-                        input.draftRevision = true;
-                        whenLocalAiReady([this, input] { startTask(*findTask("rework"), input); });
-                        return;
-                    }
-                    if (!resumeParagraph && !documentText.trimmed().isEmpty() && vagueEdit(text)
-                        && (selection.trimmed().isEmpty() || text.contains("全文") || text.contains("把把关") || text.contains("问题"))) {
-                        offerDiagnosis(text, documentText, outline.ok ? outline.value : QJsonObject(), document.value["truncated"].toBool());
-                        return;
-                    }
-                    const auto* namedPack = namedStylePack(text);
-                    if (same && !namedPack && !focus.lastStyleId.isEmpty() && followupStyle(text)) {
-                        if (focus.lastActionKind == "draft" && !focus.lastDraftText.isEmpty()) {
-                            m_draftText = focus.lastDraftText;
-                            m_draftInput = {{}, text, currentDocumentName()};
-                            m_draftTask = "write";
-                            m_draftScenes = detectScenes("write", text);
-                            const auto profile = loadStyleProfile();
-                            m_draftScores = scoreStylePacks(builtinStylePacks(), m_draftScenes, stylePreferences(profile, m_draftScenes), [] { return 0.0; });
-                            m_draftScores.removeIf([&](const auto& item) { return profile.manual.value(item.pack->id) < 0; });
-                            m_draftShown = {focus.lastStyleId};
-                            const StylePack* next = nullptr;
-                            for (const auto& item : m_draftScores) {
-                                if (item.pack->id == focus.lastStyleId) continue;
-                                if (!next || item.pack->id == "steady-blue" || (item.pack->id == "slate-minimal" && next->id != "steady-blue"))
-                                    next = item.pack;
-                            }
-                            if (next) showDraftStyle(next, {});
-                            else m_assistantBall->showCard("更换风格", "没有其他已启用的风格。", {});
-                            updateAssistantWorking();
-                            return;
-                        }
-                        if (outline.ok) {
-                            offerDocumentStyle(outline.value, text);
-                            return;
-                        }
-                    }
-                    const bool generic = wholeDocumentStyleRequest(text);
-                    if (outline.ok && !writing && (namedPack || (generic && !m_localAi->cloud()))) {
-                        offerDocumentStyle(outline.value, text);
-                        return;
-                    }
-                    const bool scoped = documentFormatTarget(text);
-                    const bool selected = !selection.trimmed().isEmpty() && !scoped;
-                    bool understood = false;
-                    const auto formats = requestedDocumentFormats(text, outlineParagraphs(outline.value["blocks"].toArray()),
-                                                                 selected, &understood);
-                    const bool specific = scoped && namesAFormat(text)
-                        && !text.contains(QStringLiteral("表格")) && !text.contains(QStringLiteral("表头"))
-                        && !text.contains(QStringLiteral("单元格"));
-                    if (!writing && !isQuestion(text) && (generic || customStyleRequest(text)
-                        || (specific && (m_localAi->state() == LocalAiState::Ready || !understood)))) {
-                        QString context = assistantContext(documentText, scoped || generic ? QString() : selection);
-                        context += QStringLiteral("\n根据文档内容自由设计排版和配色。只调整用户要求的样式，保留文字。"
-                            "用 document_outline 读取层级，再依次调用 format_paragraphs、format_text 或 format_cells。"
-                            "每次调用一个工具，收到结果后继续直至完成。文档级要求忽略残留选区。");
-                        const auto targets = understood && specific && !customStyleRequest(text) ? formats : QList<PlannedEdit>{};
-                        for (const auto& item : targets)
-                            context += QStringLiteral("\n大纲已定位，直接调用 %1，参数 %2")
-                                .arg(QString(item.command.name).replace('.', '_'),
-                                     QString::fromUtf8(QJsonDocument(item.command.arguments).toJson(QJsonDocument::Compact)));
-                        whenLocalAiReady([this, text, context, targets] {
-                            m_styleTargets = targets;
-                            m_designing = true;
-                            if (!m_localAi->ask(text, context)) showLocalAiCard();
-                            updateAssistantWorking();
-                        });
-                        return;
-                    }
-                    if (outline.ok && vagueStyleRequest(text) && !namesAFormat(text) && !isQuestion(text) && !writing) {
-                        const int number = tableNumberIn(text);
-                        offerDefaultStyle(outline.value, number ? number : inTable ? cursor.value("table").toInt() : 0,
-                                          !number && !inTable);
-                        return;
-                    }
-                    // 全文表格操作不能缩小为光标所在的单张表。
-                    static const QRegularExpression allTables("(?:所有|全部|每一?)(?:张|个)?表格|每一?张表");
-                    if (outline.ok && tables > 1 && m_localAi->cloud() && !writing && !isQuestion(text)
-                        && text.contains(allTables) && tableRequest(text, inTable)) {
-                        whenLocalAiReady([this, text, documentText, selection] {
-                            if (!m_localAi->ask(text, assistantContext(documentText, selection))) showLocalAiCard();
-                            updateAssistantWorking();
-                        });
-                        return;
-                    }
-                    // Naming a column ("总分有没有算错") points at its table too.
-                    const int named = tableMentionedIn(text, outline.value.value(QStringLiteral("blocks")).toArray());
-                    if (outline.ok && tables > 0 && tableRequest(text, inTable || named)
-                        && (!selected || inTable || multiCell) && !writing) {
-                        int table = tableNumberIn(text);
-                        if (!table) table = inTable ? cursor.value(QStringLiteral("table")).toInt() : named ? named : tables == 1 ? 1 : 0;
-                        if (table < 1 || table > tables) {
-                            m_assistantBall->showCard(QStringLiteral("修改表格"),
-                                QStringLiteral("文档里有 %1 张表格。请先把光标点进要改的那张表格再说一次，或者说“第 2 张表格……”。").arg(tables),
-                                {}, true);
-                            updateAssistantWorking();
-                            return;
-                        }
-                        whenLocalAiReady([this, text, table] { planTableChanges(text, table); }, checkRequest(text));
-                        return;
-                    }
-                    // A format request the program can read itself ("把标题加粗居中", "文中所有“截止日期”
-                    // 标红", or "加粗" with text selected) needs no model: the changes are listed at once.
-                    if (outline.ok && !isQuestion(text) && !writing) {
-                        if (understood) {
-                            showPlan(QStringLiteral("修改格式"), QStringLiteral("这些地方已经是这个格式了，不用改。"), formats,
-                                     QStringLiteral("要改 %1 处。可以逐条改，也可以全部改正；改完都能撤销。").arg(formats.size()));
-                            return;
-                        }
-                    }
-                    if (!selected && outline.ok && classifyRequest(text, false) != RequestKind::Write) {
-                        const int number = resumeParagraph ? focus.lastParagraph : rewriteParagraph(text, outlineParagraphs(outline.value.value("blocks").toArray()));
-                        if (number < 0 || (number && outline.value.value("truncated").toBool())) {
-                            m_assistantBall->showCard(QStringLiteral("改写段落"), QStringLiteral("无法确定目标段落，请选中原文后再试。"), {});
-                            updateAssistantWorking();
-                            return;
-                        }
-                        if (number > 0) {
-                            readForAssistant(QStringLiteral("selection.getText"), [this, text, number](const CommandOutcome& result) {
-                                const QString original = result.value.value("text").toString();
-                                if (!result.ok || original.trimmed().isEmpty() || original.size() > kTaskTextLimit || result.value.value("truncated").toBool()) {
-                                    m_assistantBall->showCard(QStringLiteral("改写段落"), QStringLiteral("无法读取完整段落，请选中较短的原文再试。"), {}, false);
-                                    updateAssistantWorking();
-                                    return;
-                                }
-                                TaskInput input{original, text, currentDocumentName()};
-                                input.paragraph = number;
-                                whenLocalAiReady([this, input] { startTask(*findTask(QStringLiteral("rework")), input); });
-                            }, {{"paragraph", number}});
-                            return;
-                        }
-                    }
-                    const auto excerpt = writing ? draftContext(documentText + document.value["tail"].toString(), outline.value) : QString();
-                    whenLocalAiReady([this, text, documentText, selection, excerpt] { routeTypedRequest(text, documentText, selection, excerpt); });
-                });
-            });
-        });
-    }
+    if (next) showDraftStyle(next, {});
+    else m_assistantBall->showCard("更换风格", "没有其他已启用的风格。", {});
+    updateAssistantWorking();
 }
 
 QString MainWindow::previousDraft() const
@@ -2984,58 +2641,35 @@ QString MainWindow::previousDraft() const
     for (auto it = m_conversation.messages.crbegin(); it != m_conversation.messages.crend(); ++it) {
         if (it->role != "assistant" || !it->ok || !it->markdown) continue;
         const auto text = it->text.trimmed();
-        if (text.size() >= 300 || (text.startsWith("# ") && text.contains('\n'))) return text;
+        if (const auto draft = usableDraft(text); !draft.isEmpty()) return draft;
     }
     return {};
 }
 
-void MainWindow::placeDraft(const QString& key, const QString& text, bool replace, const QJsonObject& layout)
+void MainWindow::placeDraft(const QString& key, const QString& text, bool replace, const QJsonObject& layout, const QString& extraMaterial)
 {
     if (!m_documentOpened || m_openedKind != DocumentKind::Text || key != documentKey()) {
         m_assistantBall->showCard(QStringLiteral("使用成稿"), QStringLiteral("当前文档已切换，请重新确认要写入的文档。"), {}, false);
         return;
     }
-    runAssistantCommand({"text.insert", {{"text", text}, {"format", "markdown"}, {"position", "after"}},
-                         CommandSource::Assistant}, {}, false, layout, replace);
-}
-
-void MainWindow::routeTypedRequest(const QString& text, const QString& documentText, const QString& selection, const QString& excerpt)
-{
-    // Instructions for the selection and requests to write something are one-step
-    // tasks whose result is shown first; everything else is a conversation.
-    switch (classifyRequest(text, !selection.trimmed().isEmpty())) {
-    case RequestKind::UsePrevious: // 已在读取选区之前处理
-        return;
-    case RequestKind::DocumentLayout:
-        m_assistantBall->showCard(QStringLiteral("修改格式"), unsupportedDocumentLayout(text)
-            ? layoutGuidance(text)
-            : QStringLiteral("没有定位到要修改的段落。请重新选中文字后再试。"), {}, false);
-        updateAssistantWorking();
-        return;
-    case RequestKind::ReworkSelection:
-        startTask(*findTask(QStringLiteral("rework")), {selection, text, currentDocumentName()});
-        return;
-    case RequestKind::Write: {
-        QString source;
-        if (expandsDraft(text)) {
-            source = previousDraft();
-            if (source.isEmpty()) source = documentText;
-            if (source.trimmed().isEmpty()) {
-                m_assistantBall->showCard(QStringLiteral("扩写"), QStringLiteral("请先提供原稿或想写的主题。"), {});
-                updateAssistantWorking();
-                return;
-            }
-        }
-        TaskInput input{source, text, currentDocumentName()};
-        input.documentExcerpt = excerpt;
-        startTask(*findTask("write"), input);
-        return;
-    }
-    case RequestKind::Chat:
-        break;
-    }
-    if (!m_localAi->ask(text, assistantContext(documentText, selection))) showLocalAiCard();
-    updateAssistantWorking();
+    const auto draft = sanitizeInsertedText(text.section(draftWarningPrefix, 0, 0));
+    const auto insert = [this, key, chat = m_conversation.id, draft, replace, layout](const QString& material) {
+        if (key != documentKey() || chat != m_conversation.id) return;
+        const auto warning = draftWarning(draft, material);
+        if (!warning.isEmpty())
+            m_assistantBall->showCard("数字核对", warning.mid(4).replace("插入前请核对", "请核对"), {});
+        runAssistantCommand({"text.insert", {{"text", draft}, {"format", "markdown"}, {"position", "after"}},
+                             CommandSource::Assistant}, {}, false, layout, replace);
+    };
+    // 可能含新数字时再读取最新正文，避免把旧会话、模型自己的回答或提示文字当成依据。
+    if (unverifiedDraftNumbers(draft, {}).isEmpty()) return insert({});
+    QStringList supplied;
+    if (!extraMaterial.trimmed().isEmpty()) supplied << extraMaterial;
+    for (const auto& message : m_conversation.messages)
+        if (message.role == "user") supplied << message.text;
+    readForAssistant("document.getText", [insert, supplied](const CommandOutcome& current) {
+        insert(supplied.join('\n') + "\n" + current.value["text"].toString());
+    });
 }
 
 void MainWindow::planTableChanges(const QString& request, int table)
@@ -3098,45 +2732,8 @@ void MainWindow::showQuickActionsFor(const QString& selection)
     }
 }
 
-void MainWindow::runQuickAction(const QString& id)
+void MainWindow::showDraftMenu(const QString& id)
 {
-    if (id == "setup") {
-        if (m_localAi->state() == LocalAiState::Unknown) m_localAi->refresh();
-        openAiSettings();
-        return;
-    }
-    if (id == "beautify") {
-        m_assistantBall->addRequest("美化排版");
-        readForAssistant("document.outline", [this, key = documentKey()](const CommandOutcome& outline) {
-            if (key != documentKey()) return;
-            const auto paragraphs = outlineParagraphs(outline.value["blocks"].toArray());
-            if (!outline.ok) m_assistantBall->showCard("美化排版", outline.message, {}, false);
-            else if (!outline.value["tables"].toInt() && std::none_of(
-                // 只检查有实际文字的段落，空白文档也可能带有空段。
-                paragraphs.cbegin(), paragraphs.cend(), [](const auto& p) { return !p.text.trimmed().isEmpty(); }))
-                m_assistantBall->showCard("美化排版", "文档还是空的，先写点内容吧。", {});
-            else offerDocumentStyle(outline.value, "排版美化");
-        });
-        return;
-    }
-    if (id == "sheetBeautify" || id == "sheetSummary" || id == "slideBeautify") {
-        m_assistantBall->submitText(id == "sheetBeautify" ? "美化一下这个表格" :
-            id == "sheetSummary" ? "一键汇总" : "帮我美化这套演示文稿，保留原有内容");
-        return;
-    }
-    if (id == "sheetChart" || id == "slideDeckPrompt" || id == "slideAddPrompt") {
-        if (id == "sheetChart") m_assistantBall->submitText("生成图表");
-        else if (id == "slideDeckPrompt") {
-            m_slidePromptKey = documentKey();
-            m_slidePrompt = "生成演示";
-            m_assistantBall->showCard("生成演示", "请告诉我演示主题、页数和喜欢的风格。", {});
-        }
-        else {
-            m_slidePrompt.clear();
-            m_assistantBall->showCard("加一页", "可以说“在最后加一页时间轴”“加一页双栏对比”或“加一页总结”，也可以写上标题和要点。", {});
-        }
-        return;
-    }
     if (id == "draft") {
         m_assistantBall->setDraftMode("write", "自由起草", "输入主题和要求，按回车起草");
         m_assistantBall->setQuickActions({}, {{"notice", "通知"}, {"templates", "更多模板"}, {"back", "‹ 返回"}});
@@ -3146,7 +2743,7 @@ void MainWindow::runQuickAction(const QString& id)
         auto* menu = new QMenu(m_assistantBall);
         menu->setAttribute(Qt::WA_DeleteOnClose);
         for (const auto* task : tasksFor(TaskScope::Writing))
-            menu->addAction(task->title, this, [this, task] { runQuickAction(task->id); });
+            menu->addAction(task->title, this, [this, task] { m_coordinator->runQuickAction(task->id); });
         menu->popup(QCursor::pos());
         return;
     }
@@ -3155,54 +2752,13 @@ void MainWindow::runQuickAction(const QString& id)
         refreshQuickActions();
         return;
     }
-    const TaskSpec* spec = findTask(id == "fix" ? QString("correct") : id);
-    if (!spec) return;
-    if (spec->scope == TaskScope::Writing) {
+    if (const auto* spec = findTask(id))
         m_assistantBall->setDraftMode(spec->id, spec->title, spec->placeholder);
-        return;
-    }
-    const auto beginTask = [this, spec] {
-        if (spec->scope == TaskScope::Selection) {
-            // Read the selection now: it may have changed since the bar was set.
-            readForAssistant(QStringLiteral("selection.getText"), [this, spec](const CommandOutcome& outcome) {
-                const QString text = outcome.ok ? outcome.value.value(QStringLiteral("text")).toString() : QString();
-                if (text.trimmed().isEmpty()) {
-                    m_assistantBall->showCard(spec->title,
-                        QStringLiteral("请先在文档里选中要处理的文字，再点“") + spec->title + QStringLiteral("”。"), {}, false);
-                    showQuickActionsFor(QString());
-                    return;
-                }
-                m_assistantBall->addRequest(spec->title + QStringLiteral("选中的文字（") + QString::number(text.trimmed().size())
-                                            + QStringLiteral(" 字）"));
-                startTask(*spec, {text, QString(), currentDocumentName()});
-            });
-            return;
-        }
-        readForAssistant(QStringLiteral("document.getText"), [this, spec](const CommandOutcome& outcome) {
-            const QString text = outcome.ok ? outcome.value.value(QStringLiteral("text")).toString() : QString();
-            if (!outcome.ok || text.trimmed().isEmpty()) {
-                m_assistantBall->showCard(spec->title, outcome.ok ? QStringLiteral("文档还是空的，先写点内容吧。") : outcome.message,
-                                          {}, false);
-                return;
-            }
-            m_assistantBall->addRequest(spec->title);
-            startTask(*spec, {text, QString(), currentDocumentName()});
-        });
-    };
-    whenLocalAiReady(beginTask, spec->output == TaskOutput::Corrections);
 }
 
 QString MainWindow::documentKey() const
 {
     return !m_openedPath.isEmpty() ? QDir::cleanPath(m_openedPath) : QStringLiteral("untitled:") + m_untitledTitle;
-}
-
-const DocumentStyle* MainWindow::currentDocumentStyle()
-{
-    const StylePack* pack = findStylePack(m_documentStyles.value(documentKey()));
-    if (!pack) return nullptr;
-    m_currentStyle = documentStyle(*pack);
-    return &m_currentStyle;
 }
 
 void MainWindow::offerDraftStyle()
@@ -3268,6 +2824,7 @@ void MainWindow::showDraftStyle(const StylePack* pack, const QString& why)
     if (pack) m_localAi->recordExchange("预览排版", pack->name);
     saveConversation();
     auto bodyFormat = explicitBodyFormat(m_draftInput.detail);
+    if (pack) bodyFormat["style"] = pack->id;
     const auto constraints = m_localAi->sessionConstraints();
     for (auto it = constraints.crbegin(); it != constraints.crend(); ++it) {
         const auto format = explicitBodyFormat(*it);
@@ -3349,7 +2906,7 @@ void MainWindow::showDraftStyle(const StylePack* pack, const QString& why)
                 + markdownToHtml(text, MarkdownTarget::Bubble, &style, bodyFormat), actions);
         }});
     }
-    const QString description = bodyFormat.isEmpty() ? pack->description
+    const QString description = bodyFormat.size() == (bodyFormat.contains("style") ? 1 : 0) ? pack->description
         : QStringLiteral("正文优先使用你指定的格式，其他部分按“%1”排版。").arg(pack->name);
     const QString html = lengthNote + QStringLiteral("<p>%1%2</p>").arg(description.toHtmlEscaped(), why.toHtmlEscaped())
         + markdownToHtml(preview.join(QLatin1Char('\n')), MarkdownTarget::Bubble, &style, bodyFormat);
@@ -3797,7 +3354,10 @@ bool MainWindow::offerSheetStyle(const QJsonObject& read, const QString& text, c
         QList<AssistantBall::CardAction> choices;
         for (const QString& title : QStringList{"预算执行表", "项目进度追踪表", "财务利润表", "销售明细汇总表"})
             choices.append({title, [this, key, title] {
-                if (key == documentKey()) m_assistantBall->submitText("建个" + title);
+                if (key != documentKey()) return;
+                const auto request = "建个" + title;
+                m_assistantBall->addRequest(request);
+                m_coordinator->runAssistantRules(request);
             }});
         m_assistantBall->showCard("选择空白模板", "工作表为空。选择要建的表，业务数据留空，公式自动计算。", choices);
         updateAssistantWorking();
@@ -3930,6 +3490,7 @@ void MainWindow::showPlan(const QString& title, const QString& nothingToDo, cons
 {
     m_edits.clear();
     m_editsTitle = title;
+    m_applyingAllCorrections = false;
     rememberPreview(title, plan.isEmpty() ? nothingToDo : QString("预览 %1 项，首项 %2 %3").arg(plan.size()).arg(plan.first().place, plan.first().after));
     QList<AssistantBall::CorrectionItem> items;
     for (const PlannedEdit& edit : plan) {
@@ -3976,11 +3537,16 @@ void MainWindow::applyRemainingCorrections(int fixed)
         if (m_correctionState[i] != 0) continue;
         applyCorrection(i, [this, i, fixed](bool ok) {
             m_assistantBall->markCorrection(i, ok);
-            if (!ok && m_editsTitle == QStringLiteral("起草演示文稿")) return;
+            if (!ok && m_editsTitle == QStringLiteral("起草演示文稿")) {
+                m_applyingAllCorrections = false;
+                return;
+            }
             applyRemainingCorrections(fixed + (ok ? 1 : 0));
         });
         return;
     }
+    m_applyingAllCorrections = false;
+    m_assistantBall->finishAllCorrections();
     if (fixed > 0) {
         m_localAi->recordAction("全部改正", m_editsTitle + QString(" 成功 %1 项，失败 %2 项").arg(fixed).arg(m_correctionState.count(2)));
         saveConversation();
@@ -4436,161 +4002,52 @@ void MainWindow::showLocalAiCard()
     }
 }
 
-void MainWindow::handleProposedCommand(const AssistantCommand& proposed)
+void MainWindow::connectAssistant()
 {
-    // "放在文末": the end of the document, whatever position the model chose.
-    AssistantCommand command = proposed;
-    if (command.name == "editor.runApi") {
-        runAssistantCommand(command, {}, !validateCommand(command).ok);
-        return;
-    }
-    if (m_designing) {
-        if (!m_styleTargets.isEmpty() && command.name.startsWith("format.")) {
-            // 以大纲核准明确指令的范围，尤其防止小模型把全部小标题缩成选区。
-            command = m_styleTargets.takeFirst().command;
-        } else if (command.name != "document.outline" && command.name != "table.read"
-                   && command.name != "format.paragraphs" && command.name != "format.text"
-                   && command.name != "format.cells" && command.name != "table.style"
-                   && command.name != "page.setup" && command.name != "document.headerFooter"
-                   && !(command.name == "format.selection" && !documentFormatTarget(m_localAi->lastRequest())
-                        && !wholeDocumentStyleRequest(m_localAi->lastRequest()))) {
-            m_localAi->commandFinished(command, {false, "style_only", QStringLiteral("请按大纲使用段落、文字或表格格式命令。"), {}});
-            return;
-        }
-    }
-    static const QRegularExpression atTheEnd(QStringLiteral("文末|末尾|结尾|最后面|文档最后|全文最后|\\bat the end\\b"),
-                                             QRegularExpression::CaseInsensitiveOption);
-    if (command.name == QStringLiteral("text.insert") && atTheEnd.match(m_localAi->lastRequest()).hasMatch())
-        command.arguments.insert(QStringLiteral("position"), QStringLiteral("end"));
-    // The column a sort or filter is for, and the columns of a chart, as the person named them
-    // (small models miscount columns); only on the sheet that was read.
-    if (command.name == "slide.add")
-        command.arguments = groundedSlide(command.arguments, m_localAi->lastRequest() + "\n" + m_slideMaterial);
-    const QString onSheet = command.arguments.value(QStringLiteral("sheet")).toString();
-    if (!m_sheetRead.isEmpty() && (onSheet.isEmpty() || onSheet == m_sheetRead.value(QStringLiteral("sheet")).toString())) {
-        const QString request = m_localAi->lastRequest();
-        const char* key = command.name == QStringLiteral("cells.sort") && !command.arguments.contains(QStringLiteral("keys"))
-            ? "by" : command.name == QStringLiteral("cells.filter") ? "column" : nullptr;
-        if (key) {
-            const QStringList values = filterValues(command.arguments);
-            const QString chosen = command.arguments.value(QLatin1String(key)).toString();
-            const QString meant = sheetColumnFor(request, m_sheetRead, chosen, values);
-            if (meant != chosen) command.arguments.insert(QLatin1String(key), meant);
-        }
-        if (command.name == QStringLiteral("chart.add")) {
-            const QString chosen = command.arguments.value(QStringLiteral("range")).toString();
-            const QString meant = chartRangeFor(request, m_sheetRead, chosen);
-            if (meant != chosen) command.arguments.insert(QStringLiteral("range"), meant);
-        }
-    }
-    if (command.name == QStringLiteral("cells.set")) {
-        // A header and its formulas one row off (small models do): put where they refer to.
-        QString start = command.arguments.value(QStringLiteral("start")).toString();
-        QJsonArray rows = command.arguments.value(QStringLiteral("rows")).toArray();
-        normalizeCellsSet(start, rows);
-        command.arguments.insert(QStringLiteral("start"), start);
-        command.arguments.insert(QStringLiteral("rows"), rows);
-    }
-    if (command.name == QStringLiteral("text.insert")) {
-        // A table written as HTML (small models do), or as Markdown marked "plain": the program
-        // makes it a Markdown table, so it goes in as a table and is checked after inserting,
-        // instead of "<td>" or "|" landing in the text.
-        const QString text = command.arguments.value(QStringLiteral("text")).toString();
-        QString asMarkdown = htmlAsMarkdown(text);
-        // The columns the person named are the header, also when the model left it out.
-        const QStringList columns = requestedColumns(m_localAi->lastRequest());
-        if (!columns.isEmpty()) asMarkdown = withTableHeader(asMarkdown, columns);
-        if (asMarkdown != text || !markdownTables(text).isEmpty()) {
-            command.arguments.insert(QStringLiteral("text"), asMarkdown);
-            command.arguments.insert(QStringLiteral("format"), QStringLiteral("markdown"));
-        }
-    }
-    // Reading is immediate; anything that changes or saves the document waits
-    // for the person's "执行" (the change stays undoable either way).
-    // An unknown or malformed call is refused by validation and reported back to the model.
-    const CommandSpec* spec = findCommand(command.name);
-    // A command that cannot run (wrong or missing arguments) is never put to the person:
-    // the model hears what is wrong and may try again.
-    if (!spec || !validateCommand(command).ok) {
-        runAssistantCommand(command, {}, true);
-        return;
-    }
-    const bool confirm = spec->changesDocument || command.name == QStringLiteral("document.save")
-        || command.name == QStringLiteral("document.create");
-    if (!confirm) {
-        runAssistantCommand(command);
-        return;
-    }
-    QString preview;
-    const QString text = command.arguments.value(QStringLiteral("text")).toString();
-    const QString shown = text.size() > 300 ? text.left(300) + QStringLiteral("…") : text;
-    const QString format = command.arguments.value(QStringLiteral("format")).toString();
-    if (command.name == QStringLiteral("text.insert")
-        && (format == QStringLiteral("markdown") || (format.isEmpty() && looksLikeMarkdown(text)))) {
-        // What goes in, as it will look: a table as a table, not "|---|".
-        const QString position = command.arguments.value(QStringLiteral("position")).toString();
-        const QString where = position == QStringLiteral("end") ? QStringLiteral("在文档最后插入：")
-            : position == QStringLiteral("after") ? QStringLiteral("在当前段落后面插入：") : QStringLiteral("在光标处插入：");
-        const QString html = QStringLiteral("<p>") + where.toHtmlEscaped() + QStringLiteral("</p>")
-            + markdownToHtml(text.size() > 3000 ? text.left(3000) : text, MarkdownTarget::Bubble, currentDocumentStyle());
-        using Action = AssistantBall::CardAction;
-        m_assistantBall->showRichCard(QStringLiteral("助手想要") + spec->title, html,
-            {Action{QStringLiteral("执行"), [this, command] { runAssistantCommand(command); }},
-             Action{QStringLiteral("不要"), [this, command] { m_localAi->commandDeclined(command); }}}, true);
-        return;
-    }
-    if (command.name == QStringLiteral("cells.set") || command.name == QStringLiteral("slide.add")) {
-        // What goes in, as it will look: the cells as a table, the slide as a title and its points.
-        QString html = QStringLiteral("<p>") + describeCommand(command).toHtmlEscaped() + QStringLiteral("</p>");
-        if (command.name == QStringLiteral("cells.set")) {
-            html += QStringLiteral("<table border=\"1\" cellspacing=\"0\" cellpadding=\"3\">");
-            const QJsonArray rows = command.arguments.value(QStringLiteral("rows")).toArray();
-            for (int r = 0; r < rows.size() && r < 20; ++r) {
-                html += QStringLiteral("<tr>");
-                const QJsonArray cells = rows[r].toArray();
-                for (int c = 0; c < cells.size() && c < 10; ++c)
-                    html += QStringLiteral("<td>") + cells[c].toVariant().toString().toHtmlEscaped() + QStringLiteral("</td>");
-                html += QStringLiteral("</tr>");
-            }
-            html += QStringLiteral("</table>");
-            if (rows.size() > 20) html += QStringLiteral("<p>……共 %1 行</p>").arg(rows.size());
-        } else {
-            html += QStringLiteral("<p><b>") + command.arguments.value(QStringLiteral("title")).toString().toHtmlEscaped() + QStringLiteral("</b></p>");
-            if (command.arguments.contains(QStringLiteral("subtitle")))
-                html += QStringLiteral("<p>") + command.arguments.value(QStringLiteral("subtitle")).toString().toHtmlEscaped() + QStringLiteral("</p>");
-            const QString slideSummary = slidePreview(command.arguments);
-            if ((command.arguments.contains("layout") || command.arguments.contains("style")) && !slideSummary.isEmpty())
-                html += QStringLiteral("<p>") + slideSummary.toHtmlEscaped() + QStringLiteral("</p>");
-            const QJsonArray points = command.arguments.value(QStringLiteral("points")).toArray();
-            if (!points.isEmpty()) {
-                html += QStringLiteral("<ul>");
-                for (const QJsonValue& point : points) html += QStringLiteral("<li>") + point.toVariant().toString().toHtmlEscaped() + QStringLiteral("</li>");
-                html += QStringLiteral("</ul>");
-            }
-        }
-        using Action = AssistantBall::CardAction;
-        m_assistantBall->showRichCard(QStringLiteral("助手想要") + spec->title, html,
-            {Action{QStringLiteral("执行"), [this, command] { runAssistantCommand(command); }},
-             Action{QStringLiteral("不要"), [this, command] { m_localAi->commandDeclined(command); }}}, true);
-        return;
-    }
-    if (command.name == QStringLiteral("text.insert")) {
-        preview = (command.arguments.value(QStringLiteral("position")).toString() == QStringLiteral("after")
-                       ? QStringLiteral("在当前段落后面插入：\n") : QStringLiteral("在光标处插入：\n")) + shown;
-    } else if (command.name == QStringLiteral("selection.replace")) {
-        preview = QStringLiteral("把选中的文字改为：\n") + shown;
-    } else if (command.name == QStringLiteral("document.replaceText")) {
-        preview = QStringLiteral("把文档中所有“") + command.arguments.value(QStringLiteral("find")).toString()
-            + QStringLiteral("”改为“") + command.arguments.value(QStringLiteral("replace")).toString() + QStringLiteral("”。");
-    } else {
-        // What exactly changes, not what the command can do in general.
-        preview = describeCommand(command);
-        if (preview.isEmpty()) preview = spec->description;
-    }
-    using Action = AssistantBall::CardAction;
-    m_assistantBall->showCard(QStringLiteral("助手想要") + spec->title, preview,
-        {Action{QStringLiteral("执行"), [this, command] { runAssistantCommand(command); }},
-         Action{QStringLiteral("不要"), [this, command] { m_localAi->commandDeclined(command); }}}, true);
+    AssistantHost host;
+    host.documentKey = [this] { return documentKey(); };
+    host.conversationId = [this] { return m_conversation.id; };
+    host.documentContext = [this] { return documentContext(); };
+    host.documentName = [this] { return currentDocumentName(); };
+    host.styleId = [this] { return documentStyleId(); };
+    host.previousDraft = [this] { return previousDraft(); };
+    host.execute = [this](const AssistantCommand& cmd, CommandDone done, bool quiet) {
+        runAssistantCommand(cmd, std::move(done), quiet);
+    };
+    host.whenReady = [this](std::function<void()> action, bool rules) { whenLocalAiReady(std::move(action), rules); };
+    host.card = [this](const QString& title, const QString& body, const AssistantHost::Actions& actions, bool ok, bool rich) {
+        if (rich) m_assistantBall->showRichCard(title, body, actions, ok);
+        else m_assistantBall->showCard(title, body, actions, ok);
+    };
+    host.addRequest = [this](const QString& text) { m_assistantBall->addRequest(text); };
+    host.reply = [this](const QString& title, const QString& text) {
+        m_assistantBall->beginReply(title);
+        m_assistantBall->endReply(text, true);
+    };
+    host.draftMenu = [this](const QString& id) { showDraftMenu(id); };
+    host.changeDraftStyle = [this](const QString& text) { changeDraftStyle(text); };
+    host.settings = [this] { openAiSettings(); };
+    host.showModel = [this] { showLocalAiCard(); };
+    host.updateWorking = [this] { updateAssistantWorking(); };
+    host.resetActions = [this] { showQuickActionsFor({}); };
+    host.startTask = [this](const auto& spec, const auto& input) { startTask(spec, input); };
+    host.placeDraft = [this](const auto& key, const auto& text, bool replace) { placeDraft(key, text, replace); };
+    host.diagnosis = [this](const auto& request, const auto& text, const auto& outline, bool truncated) {
+        offerDiagnosis(request, text, outline, truncated);
+    };
+    host.confirmDraft = [this](const auto& text, const auto& genre) { confirmDraft(text, genre); };
+    host.documentStyle = [this](const auto& read, const auto& text) { offerDocumentStyle(read, text); };
+    host.presentationStyle = [this](const auto& read, const auto& text) { offerPresentationStyle(read, text); };
+    host.sheetStyle = [this](const auto& read, const auto& text) { return offerSheetStyle(read, text); };
+    host.defaultStyle = [this](const auto& outline, int table, bool all) { offerDefaultStyle(outline, table, all); };
+    host.previewPresentation = [this](const auto& plan, const auto& style) { previewPresentation(plan, style); };
+    host.plan = [this](const auto& title, const auto& empty, const auto& plan, const auto& intro) {
+        showPlan(title, empty, plan, intro);
+    };
+    host.planTable = [this](const auto& text, int table) { planTableChanges(text, table); };
+    m_coordinator = new AssistantCoordinator(m_localAi, std::move(host), this);
+    connect(m_assistantBall, &AssistantBall::freeTextSubmitted, this, [this](const QString& text) { m_coordinator->askLocalAi(text); });
+    connect(m_assistantBall, &AssistantBall::quickActionTriggered, this, [this](const QString& id) { m_coordinator->runQuickAction(id); });
 }
 
 void MainWindow::updateAssistantVisibility()
@@ -4681,7 +4138,15 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
     if (!m_pendingRequestId || requestId != m_pendingRequestId || operation != m_pendingOperation)
         return;
     m_pendingRequestId = 0;
+    QString resumeDraft;
+    QString placeAfterCreate;
+    QString placeAfterMaterial;
+    if (operation == EngineOperation::Create) {
+        placeAfterCreate.swap(m_pendingPlaceDraft);
+        placeAfterMaterial.swap(m_pendingPlaceMaterial);
+    }
     if (m_assistantHostRequest && requestId == m_assistantHostRequest) {
+        if (operation == EngineOperation::Create) resumeDraft.swap(m_pendingDraftAfterCreate);
         // The assistant reports the engine's confirmed result, not the request.
         m_assistantHostRequest = 0;
         CommandOutcome outcome{result.ok, result.code, result.message, {}};
@@ -4725,6 +4190,9 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
         return;
     }
     if (!result.ok) {
+        if (!placeAfterCreate.isEmpty())
+            m_assistantBall->showCard(QStringLiteral("新建文档并写入"),
+                result.message.isEmpty() ? QStringLiteral("新建文档失败，未能写入成稿。") : result.message, {}, false);
         resetCloseAfterSave();
         refreshCapabilities();
         showFeedback(result.message, true);
@@ -4757,6 +4225,19 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
     updateDocumentTitle();
     refreshCapabilities();
     followDocumentWithConversation(operation, previousPath);
+    if (!resumeDraft.isEmpty() && kind == DocumentKind::Text) {
+        // 原会话已结束，等新建回执处理完再在新文档会话发送一次原话；并标记本轮已刚新建，防止模型再次新建空白文档。
+        QTimer::singleShot(0, this, [this, resumeDraft, chat = m_conversation.id, key = documentKey()] {
+            if (chat != m_conversation.id || key != documentKey() || m_pendingRequestId) return;
+            m_assistantBall->addRequest(resumeDraft);
+            m_coordinator->askLocalAi(resumeDraft, true);
+        });
+    } else if (!placeAfterCreate.isEmpty() && kind == DocumentKind::Text) {
+        QTimer::singleShot(0, this, [this, placeAfterCreate, placeAfterMaterial, chat = m_conversation.id, key = documentKey()] {
+            if (chat != m_conversation.id || key != documentKey() || m_pendingRequestId) return;
+            placeDraft(key, placeAfterCreate, false, {}, placeAfterMaterial);
+        });
+    }
     if (operation == EngineOperation::Save) {
         if ((m_closeAfterSave || m_replaceAfterSave) && m_documentModified) {
             awaitSavedState();

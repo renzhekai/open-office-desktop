@@ -136,6 +136,7 @@ public:
     // trailing " ✓" for the model in use and " (不可用)" for lines that cannot be picked.
     QStringList modelMenuLines() const;
     void markCorrection(int index, bool ok);
+    void finishAllCorrections();
     int correctionCount() const { return m_correctionButtons.size(); }
 
     // Conversations. Each bubble worth keeping is reported through
@@ -251,6 +252,7 @@ private:
     QPointer<QWidget> m_slideActions;
     QPointer<QPushButton> m_correctionAll;
     bool m_slidePlan = false;
+    bool m_runningAllCorrections = false;
     QLineEdit* m_input = nullptr;
     SendButton* m_send = nullptr;
     bool m_restoring = false;     // bubbles shown again from a saved conversation are not reported

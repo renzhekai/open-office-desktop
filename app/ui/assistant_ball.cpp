@@ -1364,7 +1364,7 @@ void AssistantBall::setStoppable(bool stoppable)
 
 void AssistantBall::requestStop()
 {
-    if (m_working && m_stoppable) emit stopRequested();
+    if (m_stoppable) emit stopRequested();
 }
 
 void AssistantBall::updateWaitText()
@@ -1390,7 +1390,7 @@ void AssistantBall::updateWaitText()
 
 void AssistantBall::submit()
 {
-    if (m_working && m_stoppable) { // the button is a stop button now
+    if (m_stoppable && (m_working || m_input->text().trimmed().isEmpty())) { // the button is a stop button now
         emit stopRequested();
         return;
     }
@@ -1956,6 +1956,7 @@ void AssistantBall::showCorrections(const QString& title, const QList<Correction
     if (m_correctionAll) m_correctionAll->setEnabled(false);
     m_correctionButtons.clear();
     m_slidePlan = slidePlan;
+    m_runningAllCorrections = false;
     if (!m_expanded) expand();
     m_welcome->hide();
     addAssistantMessage(title, intro.isEmpty() ? QStringLiteral("找到 %1 处可能的问题。可以逐条改，也可以全部改正；改完都能撤销。").arg(items.size())
@@ -2002,6 +2003,8 @@ void AssistantBall::showCorrections(const QString& title, const QList<Correction
         auto* actions = new CardButtons(bubble);
         m_slideActions = actions;
         actions->add({"全部执行", [this] {
+            m_runningAllCorrections = true;
+            if (m_slideActions) m_slideActions->setEnabled(false);
             for (const auto& button : std::as_const(m_correctionButtons))
                 if (button) button->setEnabled(false);
             emit allCorrectionsRequested();
@@ -2020,6 +2023,7 @@ void AssistantBall::showCorrections(const QString& title, const QList<Correction
     all->setObjectName(QStringLiteral("assistantPrimary"));
     all->setCursor(Qt::PointingHandCursor);
     connect(all, &QPushButton::clicked, this, [this, all] {
+        m_runningAllCorrections = true;
         all->setEnabled(false);
         for (const QPointer<QPushButton>& button : m_correctionButtons)
             if (button) button->setEnabled(false);
@@ -2034,6 +2038,16 @@ void AssistantBall::markCorrection(int index, bool ok)
     if (index < 0 || index >= m_correctionButtons.size() || !m_correctionButtons[index]) return;
     if (m_slidePlan) {
         m_correctionButtons[index]->setText(ok ? QStringLiteral("已执行") : QStringLiteral("重试"));
+        if (m_runningAllCorrections) {
+            m_correctionButtons[index]->setEnabled(!ok);
+            if (!ok) {
+                m_runningAllCorrections = false;
+                if (m_correctionAll) m_correctionAll->setEnabled(true);
+            } else if (index + 1 >= m_correctionButtons.size()) {
+                m_runningAllCorrections = false;
+            }
+            return;
+        }
         m_correctionButtons[index]->setEnabled(!ok);
         if (ok && index + 1 < m_correctionButtons.size() && m_correctionButtons[index + 1])
             m_correctionButtons[index + 1]->setEnabled(true);
@@ -2041,11 +2055,21 @@ void AssistantBall::markCorrection(int index, bool ok)
         return;
     }
     m_correctionButtons[index]->setEnabled(false);
-    m_correctionButtons[index]->setText(ok ? (m_slidePlan ? QStringLiteral("已执行") : QStringLiteral("✓ 已改")) : QStringLiteral("未完成"));
+    m_correctionButtons[index]->setText(ok ? QStringLiteral("✓ 已改") : QStringLiteral("未完成"));
+    if (m_runningAllCorrections) return;
     bool remaining = false;
     for (const QPointer<QPushButton>& button : m_correctionButtons)
         if (button && button->isEnabled()) remaining = true;
     if (!remaining && m_correctionAll) m_correctionAll->setEnabled(false);
+}
+
+void AssistantBall::finishAllCorrections()
+{
+    m_runningAllCorrections = false;
+    for (const QPointer<QPushButton>& button : m_correctionButtons)
+        if (button) button->setEnabled(false);
+    if (m_correctionAll) m_correctionAll->setEnabled(false);
+    if (m_slideActions) m_slideActions->setEnabled(false);
 }
 
 void AssistantBall::showOutcome(const AssistantCommand& command, const CommandOutcome& outcome)
@@ -2069,7 +2093,7 @@ void AssistantBall::showOutcome(const AssistantCommand& command, const CommandOu
     }
     addAssistantMessage(title, text, outcome.ok, quote, false, outcome.ok);
     if (outcome.ok && (command.name == QStringLiteral("text.insert") || command.name == QStringLiteral("selection.replace"))) {
-        record(QStringLiteral("assistant"), title, text + QStringLiteral("\n\n") + command.arguments.value(QStringLiteral("text")).toString(), true);
+        record(QStringLiteral("assistant"), title, text, true);
         return;
     }
     record(QStringLiteral("assistant"), title,
@@ -2079,6 +2103,11 @@ void AssistantBall::showOutcome(const AssistantCommand& command, const CommandOu
 
 void AssistantBall::addUserMessage(const QString& text)
 {
+    // 可见按钮与折叠菜单都绑定同一个 QAction，保留历史消息的复制操作。
+    static const QStringList writes{"替换原文", "插到后面", "插入文档", "替换全文"};
+    for (auto* row : findChildren<QWidget*>("assistantActions"))
+        for (auto* action : row->findChildren<QAction*>())
+            if (writes.contains(action->text())) action->setEnabled(false);
     m_followBottom = true;
     auto* row = new QWidget;
     auto* rowLayout = new QHBoxLayout(row);
@@ -2221,7 +2250,7 @@ void AssistantBall::followBottom()
 
 void AssistantBall::updateSendState()
 {
-    const bool stop = m_working && m_stoppable;
+    const bool stop = m_stoppable && (m_working || m_input->text().trimmed().isEmpty());
     m_send->setStopMode(stop);
     m_send->setEnabled(stop || (!m_working && !m_input->text().trimmed().isEmpty()));
     for (QPushButton* chip : m_actionBar->findChildren<QPushButton*>(QStringLiteral("assistantChip")))

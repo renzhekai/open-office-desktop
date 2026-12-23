@@ -200,7 +200,7 @@ public:
     int stopSlideshowCalls = 0;
     openoffice::EngineCapabilities currentCapabilities{true, true, true, true, true, true};
     bool textOnlyCreation = false;
-    QStringList editorCommands{QStringLiteral("text.insert"), QStringLiteral("selection.getText"),
+    QStringList editorCommands{"document.applyStyle", "format.selection", QStringLiteral("text.insert"), QStringLiteral("selection.getText"),
                                QStringLiteral("selection.replace"), QStringLiteral("document.getText"),
                                QStringLiteral("document.replaceText"), QStringLiteral("edit.undo"),
                                QStringLiteral("edit.redo"), QStringLiteral("document.outline"),
@@ -678,7 +678,7 @@ private slots:
     {
         openoffice::aiSettings().clear();
         QTemporaryDir folder;
-        QFile model(folder.filePath(QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf")));
+        QFile model(folder.filePath(QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf")));
         QVERIFY(model.open(QIODevice::WriteOnly));
         model.close();
         ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", QByteArray()); // the model list decides
@@ -712,7 +712,7 @@ private slots:
         // In the ball's own style, not the system menu: no QMenu, rounded card, the current model marked.
         QVERIFY(!qobject_cast<QMenu*>(menu));
         QVERIFY(menu->findChild<QFrame*>(QStringLiteral("modelCard")));
-        QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("Open Office 专精 1.7B")) && line.endsWith(QStringLiteral(" ✓")); }));
+        QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("Open Office 专精 4B")) && line.endsWith(QStringLiteral(" ✓")); }));
         QVERIFY(std::any_of(lines.begin(), lines.end(), [](const QString& line) { return line.startsWith(QStringLiteral("fake-model")); }));
         auto* manage = menu->findChild<QPushButton*>("modelManage");
         QVERIFY(manage && manage->isVisible() && manage->text().contains("本地 AI") && manage->text().contains("模型管理"));
@@ -734,7 +734,7 @@ private slots:
         QCOMPARE(cloud.requestHeaders.last().value("authorization"), QByteArray("Bearer test-key"));
         QTRY_VERIFY(!panel->working());
         // Back to the local model, and to the cloud again: no second question.
-        panel->chooseModel(QStringLiteral("builtin:qwen3-1.7b"));
+        panel->chooseModel(QStringLiteral("builtin:qwen3-4b"));
         QTRY_VERIFY(window.localAssistant()->builtin());
         panel->chooseModel(QStringLiteral("cloud:fake/fake-model"));
         QTRY_VERIFY(window.localAssistant()->cloud());
@@ -1834,7 +1834,8 @@ private slots:
         FakeOllama fake;
         fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
         const QString draft = QStringLiteral("# 新稿\n\n") + QStringLiteral("扩写正文。").repeated(510);
-        fake.chats = {FakeOllama::chat({draft}), FakeOllama::chat({QStringLiteral(R"({"style":"official-classic"})")})};
+        fake.chats = {FakeOllama::chat({draft}), FakeOllama::chat({}, "text_insert",
+            {{"text",draft},{"position","replaceDocument"},{"format","markdown"}}), FakeOllama::chat({"已替换"})};
         ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
         ControlledEngine engine;
         engine.answerReads = true;
@@ -1843,20 +1844,20 @@ private slots:
         auto* panel = window.assistantBall();
         openFixture(window, engine, "text-table.docx");
         panel->submitText("多写一点，至少 2000 字");
-        QTRY_VERIFY(panel->lastMessageText().contains("当前正文约"));
-        QVERIFY(fake.chatRequests().first()["messages"].toArray().last().toObject()["content"].toString().contains(engine.documentText));
-        const auto count = fake.chatRequests().size();
+        QTRY_VERIFY(!panel->working() && fake.chatRequests().size()==1);
+        const auto messages = fake.chatRequests().first()["messages"].toArray();
+        QCOMPARE(messages.last().toObject()["content"].toString(), "多写一点，至少 2000 字");
+        QVERIFY(messages.first().toObject()["content"].toString().contains(engine.documentText));
         panel->submitText("将上面的 2000 字论文替换");
-        QTRY_VERIFY(!panel->working());
-        QPushButton* replace = nullptr;
-        for (auto* button : panel->findChildren<QPushButton*>())
-            if (button->text() == QStringLiteral("替换全文")) replace = button;
-        QVERIFY(replace);
-        replace->click();
-        QTRY_COMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
-        QCOMPARE(engine.lastCommandArguments["position"].toString(), QStringLiteral("replaceDocument"));
+        QTRY_VERIFY(panel->lastMessageText().contains("覆盖现有内容"));
+        QCOMPARE(engine.editorCommandCalls,0);
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.lastCommandName, "text.insert");
+        QCOMPARE(engine.lastCommandArguments["position"].toString(), "replaceDocument");
         QCOMPARE(engine.lastCommandArguments["text"].toString(), draft);
-        QCOMPARE(fake.chatRequests().size(), count);
+        engine.completeCommand(engine.lastCommandId,true,"已替换");
+        QTRY_COMPARE(panel->lastMessageText(),"已替换");
+        QCOMPARE(fake.chatRequests().size(),3);
     }
 
     void diagnoseAndConfirmWithoutModel()
@@ -1900,7 +1901,8 @@ private slots:
     {
         FakeOllama fake;
         fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion","tools"})});
-        fake.chats = {FakeOllama::chat({"实训时先检查设备，再逐项登记结果。"}), FakeOllama::chat({"实训先检查，再登记。"})};
+        fake.chats = {FakeOllama::chat({}, "selection_replace", {{"paragraph",1},{"expected","我在实训里学到了不少检查设备和做好记录的方法。"},
+                      {"text","实训时先检查设备，再逐项登记结果。"}}), FakeOllama::chat({"已替换"}), FakeOllama::chat({"实训先检查，再登记。"})};
         ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
         ControlledEngine engine;
         engine.answerReads = true;
@@ -1910,63 +1912,65 @@ private slots:
         openFixture(window, engine, "text-table.docx");
         auto* panel = window.assistantBall();
         panel->submitText("改写第一段");
-        QTRY_COMPARE(window.conversation().sessionFocus.lastParagraph, 1);
-        QTRY_VERIFY(!panel->working());
-        QPushButton* replace = nullptr;
-        for (auto* button : panel->findChildren<QPushButton*>())
-            if (button->text() == "替换原文") replace = button;
-        QVERIFY(replace);
-        replace->click();
+        QTRY_VERIFY(panel->lastMessageText().contains("实训时先检查设备"));
+        QCOMPARE(engine.editorCommandCalls,0);
+        QVERIFY(panel->clickCardAction("执行"));
         QTRY_COMPARE(engine.lastCommandName, "selection.replace");
         QCOMPARE(engine.lastCommandArguments["paragraph"].toInt(), 1);
         engine.completeCommand(engine.lastCommandId, true, "替换成功");
         QTRY_VERIFY(!panel->working());
-        engine.paragraphText = "实训时先逐项检查设备，然后及时登记检查结果。";
+        QTRY_COMPARE(window.conversation().sessionFocus.lastParagraph, 1);
+        engine.documentText = engine.paragraphText = "实训时先逐项检查设备，然后及时登记检查结果。";
         panel->submitText("还是太啰嗦，再短一点但保留实训内容");
         QTRY_COMPARE(panel->lastMessageText(), "实训先检查，再登记。");
-        QCOMPARE(fake.chatRequests().size(), 2);
+        QCOMPARE(fake.chatRequests().size(), 3);
         const auto messages = fake.chatRequests().last()["messages"].toArray();
-        QVERIFY(messages.first().toObject()["content"].toString().contains("第 1 段替换"));
-        QVERIFY(messages.last().toObject()["content"].toString().contains(engine.paragraphText));
+        QVERIFY(messages.first().toObject()["content"].toString().contains(engine.paragraphText));
+        QCOMPARE(messages.last().toObject()["content"].toString(),"还是太啰嗦，再短一点但保留实训内容");
     }
 
     void clarifiedDraftRestoresAndRevises()
     {
         FakeOllama fake;
-        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion","tools"})});
-        fake.chats = {FakeOllama::chat({"# 实训总结\n\n实训中学习了检查和记录。"}), FakeOllama::chat({"{}"}),
-                      FakeOllama::chat({"本次实训以检查和记录为主。"}), FakeOllama::chat({"{}"})};
-        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        fake.chats = {FakeOllama::chat({"主题是什么？"}), FakeOllama::chat({"实训中学习了检查和记录。"}),
+                      FakeOllama::chat({"本次实训以检查和记录为主。"}),
+                      FakeOllama::chat({},"document_applyStyle",{{"style","official-classic"},{"font","华文琥珀"}}),
+                      FakeOllama::chat({"已套用风格"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
         ControlledEngine engine;
         engine.answerReads = true;
-        engine.documentText.clear();
         openoffice::MainWindow window(&engine);
-        openFixture(window, engine, "text-table.docx");
-        auto* panel = window.assistantBall();
+        openFixture(window,engine,"text-table.docx");
+        auto* panel=window.assistantBall();
         panel->submitText("写个总结");
-        QTRY_VERIFY(!window.conversation().sessionFocus.pendingDraft.isEmpty());
-        QTRY_VERIFY(!panel->working() && window.localAssistant()->state() == openoffice::LocalAiState::Ready);
+        QTRY_COMPARE(panel->lastMessageText(),"主题是什么？");
+        QTRY_VERIFY(!panel->working());
         panel->submitText("我是汽修专业中职生，文风务实简洁，主题是实训");
-        QTRY_VERIFY2(!window.conversation().sessionFocus.lastStyleId.isEmpty() && !panel->working(),
-            qPrintable(QString("requests=%1 reply=%2 kind=%3 busy=%4").arg(fake.chatRequests().size()).arg(panel->lastMessageText(),
-                window.localAssistant()->focus().lastActionKind).arg(panel->working())));
-        QVERIFY(fake.chatRequests().first()["messages"].toArray().last().toObject()["content"].toString().contains("写个总结"));
+        QTRY_COMPARE(panel->lastMessageText(),"实训中学习了检查和记录。");
+        QTRY_VERIFY(!panel->working());
         const auto old = window.conversation();
         panel->submitText("/新对话");
         QVERIFY(window.localAssistant()->sessionConstraints().isEmpty());
         QTRY_VERIFY(!panel->working());
         panel->conversationOpenRequested(old.id);
-        QCOMPARE(window.conversation().modelHistory, old.modelHistory);
-        QCOMPARE(window.localAssistant()->sessionConstraints(), old.sessionConstraints);
-        QCOMPARE(window.localAssistant()->focus().lastDraftText, old.sessionFocus.lastDraftText);
+        QCOMPARE(window.conversation().modelHistory,old.modelHistory);
+        QCOMPARE(window.localAssistant()->sessionConstraints(),old.sessionConstraints);
         QTRY_VERIFY(!panel->working());
         panel->submitText("再正式一点");
-        QTRY_VERIFY(window.conversation().sessionFocus.lastDraftText.contains("本次实训") && !panel->working());
-        QVERIFY(fake.chatRequests().at(2)["messages"].toArray().first().toObject()["content"].toString().contains("汽修"));
-        const auto priorPack = window.localAssistant()->focus().lastStyleId;
-        panel->submitText("换个稳重点的风格");
-        QTRY_VERIFY(!panel->working() && priorPack != window.localAssistant()->focus().lastStyleId);
-        QCOMPARE(fake.chatRequests().size(), 4);
+        QTRY_COMPARE(panel->lastMessageText(),"本次实训以检查和记录为主。");
+        QVERIFY(QString::fromUtf8(QJsonDocument(fake.chatRequests().last()["messages"].toArray()).toJson()).contains("汽修"));
+        QTRY_VERIFY(!panel->working());
+        engine.documentText="本次实训以检查和记录为主。";
+        panel->submitText("换个稳重点的风格，全文华文琥珀");
+        QTRY_VERIFY(panel->lastMessageText().contains("STHupo"));
+        QCOMPARE(engine.editorCommandCalls,0);
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.lastCommandName,"document.applyStyle");
+        QCOMPARE(engine.lastCommandArguments["font"].toString(),"STHupo");
+        engine.completeCommand(engine.lastCommandId,true,"已套用");
+        QTRY_COMPARE(panel->lastMessageText(),"已套用风格");
+        QCOMPARE(window.documentStyleId(),"official-classic");
     }
 
     void presentationWishAndRestyle()
@@ -2484,6 +2488,411 @@ private slots:
         QVERIFY(panel->lastMessageText().contains(QStringLiteral("text")));
     }
 
+    void wordFormattingScriptsCoverTablesInOneEdit()
+    {
+        QFile source(QStringLiteral(PROJECT_SOURCE_DIR "/app/engine/onlyoffice_engine_adapter_native.cpp"));
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        const auto cpp = source.readAll();
+        const auto script = [&cpp](QByteArray name) {
+            const auto marker = name + " = R\"JS(";
+            const auto pos = cpp.indexOf(marker);
+            const auto start = pos + marker.size();
+            return pos < 0 ? QByteArray() : cpp.mid(start,cpp.indexOf(")JS\";",start)-start);
+        };
+        const auto helpers = script("kEditHelpers")+script("kStructureHelpers");
+        QByteArray js = R"JS(
+const assert = require('node:assert/strict');
+function run(command, args, whole, expected, tableOnly=false, partial=false) {
+  let edits=0,ends=0,replyCount=0;
+  const touched=new Set(),layouts=new Set();
+  const range=id=>({SetFontFamily(name){assert.equal(name,'STHupo');touched.add(id)},
+    SetFontSize(){},SetBold(){},SetColor(){}});
+  const para=id=>({GetClassType:()=> 'paragraph',GetRange:()=>range(id),GetText:()=>id,GetStyle:()=>null,
+    GetParaPr:()=>({SetSpacingLine(){layouts.add(id)},SetSpacingAfter(){},SetIndFirstLine(){}}),SetJc(){}});
+  const table=id=>({GetClassType:()=> 'table',GetRowsCount:()=>2,GetRow:i=>({GetCellsCount:()=>2,
+    GetCell:j=>({SetShd(){},GetContent:()=>({GetRange:()=>range(id+i+j),GetAllParagraphs:()=>[para(id+i+j)]})})})});
+  const blocks=tableOnly?[table('T')]:[table('M'),para('P1'),table('T'),para('P2'),table('C')];
+  if(partial)blocks[2].Table={Selection:{Use:true,Data:[{Row:0,Cell:1},{Row:1,Cell:1}]}};
+  const doc={GetElementsCount:()=>blocks.length,GetElement:i=>blocks[i],
+    GetRangeBySelect:()=>({...range('selection'),GetText:()=> '选区',GetAllParagraphs:()=>whole?[para('P1'),para('P2')]:partial?[]:[para('P1')]})};
+  const B={GetDocument:()=>doc},logic={IsSelectedAll:()=>whole,Selection:{StartPos:partial?2:1,EndPos:partial?2:1}};
+  const api={runBuilderScript(fn){edits++;fn()},_beforeEvalCommand(){},_afterEvalCommand(fn){fn()},onEndBuilderScript(fn){ends++;fn()}};
+  const AscCommon={History:{Is_LastPointEmpty:()=>false}};
+  command(B,logic,api,AscCommon,{font:'STHupo',lineHeight:1.5,...args},(ok,code,v)=>{assert.ok(ok,code+JSON.stringify(v));replyCount++});
+  assert.deepEqual([edits,ends,replyCount],[1,1,1]);
+  let ids=expected.flatMap(id=>['M','T','C'].includes(id)?['00','01','10','11'].map(s=>id+s):[id]);
+  assert.deepEqual(touched,new Set(ids));
+  assert.deepEqual(layouts,new Set(ids.filter(id=>id!=='selection')));
+}
+)JS";
+        for (const auto& entry : QList<QPair<QByteArray,QByteArray>>{{"paragraphs","kFormatParagraphsScript"},
+                {"selection","kFormatSelectionScript"},{"theme","kApplyStyleScript"}}) {
+            const auto body=script(entry.second);
+            QVERIFY(!body.isEmpty());
+            js += "function "+entry.first+"(B,logic,api,AscCommon,args,reply){\n"+helpers+body+"\n}\n";
+        }
+        js += R"JS(
+const all=['M','P1','T','P2','C'];
+run(paragraphs,{paragraphs:'all'},false,all);
+run(paragraphs,{paragraphs:'all',includeTables:false},false,['P1','P2']);
+run(paragraphs,{paragraphs:'1'},false,['P1']);
+run(paragraphs,{paragraphs:'1',includeTables:true},false,['P1','M','T','C']);
+run(paragraphs,{paragraphs:'all'},false,['T'],true);
+run(selection,{},true,['selection',...all]);
+run(selection,{},false,['selection','P1']);
+run(selection,{},false,['selection','T01','T11'],false,true);
+run(theme,{headingFont:'STHupo',bodyFont:'STHupo',bodySize:12,titleSize:20,ink:'#111111',text:'#222222'},false,all);
+)JS";
+        QProcess node;
+        node.start("node",{"-"});
+        QVERIFY(node.waitForStarted());
+        node.write(js);
+        node.closeWriteChannel();
+        QVERIFY(node.waitForFinished(15000));
+        QCOMPARE(node.exitStatus(),QProcess::NormalExit);
+        QVERIFY2(node.exitCode()==0,node.readAllStandardError().constData());
+    }
+
+    void wordDesignBatchConfirmation()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+        const auto batch = FakeOllama::batch({{"format_paragraphs", {{"paragraphs", "all"}, {"font", "宋体"}}},
+                                              {"page_setup", {{"pageBackground", "#FAF7F0"}}}});
+        fake.chats = {batch, FakeOllama::chat({"已完成"}), batch, batch, FakeOllama::chat({"已停止修改"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.documentText = "排版说明";
+        engine.outlineValue = {{"blocks", QJsonArray{QJsonObject{{"id", "P1"}, {"text", engine.documentText}}}}};
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        openFixture(window, engine, "text-table.docx");
+        panel->expand();
+        QTRY_COMPARE(window.localAssistant()->state(), openoffice::LocalAiState::Ready);
+        QTRY_VERIFY(!panel->working());
+        panel->triggerQuickAction("beautify");
+        QTRY_VERIFY(panel->lastMessageText().contains("1. ") && panel->lastMessageText().contains("2. "));
+        QCOMPARE(fake.chatRequests().size(), 1);
+        QVERIFY(panel->clickCardAction("全部执行"));
+        QTRY_COMPARE(engine.lastCommandName, "format.paragraphs");
+        QCOMPARE(engine.lastCommandArguments["font"].toString(), "SimSun");
+        engine.completeCommand(engine.lastCommandId, true, "已设置字体");
+        QTRY_COMPARE(engine.lastCommandName, "page.setup");
+        QCOMPARE(engine.lastCommandArguments["pageBackground"].toString(), "#FAF7F0");
+        QCOMPARE(fake.chatRequests().size(), 1);
+        engine.completeCommand(engine.lastCommandId, true, "已设置底色");
+        QTRY_COMPARE(fake.chatRequests().size(), 2);
+        QTRY_VERIFY(!window.assistantBusy());
+        panel->triggerQuickAction("beautify");
+        QTRY_VERIFY(window.localAssistant()->awaitingTools());
+        panel->requestStop();
+        QTRY_VERIFY(!window.assistantBusy());
+        QVERIFY(window.localAssistant()->conversation().last().toObject()["content"].toString().contains("not_run"));
+        panel->triggerQuickAction("beautify");
+        QTRY_VERIFY(window.localAssistant()->awaitingTools());
+        panel->submitText("先停止修改");
+        QTRY_COMPARE(fake.chatRequests().size(), 5);
+        QTRY_VERIFY(!window.assistantBusy());
+        const auto messages = fake.chatRequests().last()["messages"].toArray();
+        QCOMPARE(messages.last().toObject()["content"].toString(), "先停止修改");
+        for (int i = 2; i <= 3; ++i)
+            QVERIFY(messages.at(messages.size() - i).toObject()["content"].toString().contains("not_run"));
+    }
+
+    void agentFirstWordFontAndTableCursor()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        fake.chats = {FakeOllama::chat({},"format_paragraphs",{{"paragraphs","all"},{"font","华文琥珀"}}),
+                      FakeOllama::chat({"已修改全文"}),FakeOllama::chat({},"format_selection",{{"font","华文琥珀"}}),
+                      FakeOllama::chat({"已修改选区"}),FakeOllama::chat({},"text_insert",
+                        {{"text","# 番茄炒蛋工作报告\n\n准备番茄和鸡蛋。"},{"format","markdown"},{"style","none"},
+                         {"font","华文琥珀"},{"fontSize",10.5},{"firstLineIndentChars",2},{"lineHeight",1.5},{"position","after"}}),
+                      FakeOllama::chat({"已插入报告"}),
+                      FakeOllama::chat({},"document_applyStyle",{{"style","fresh-green"},{"font","华文琥珀"}}),
+                      FakeOllama::chat({"已套用风格"}),
+                      FakeOllama::chat({},"text_insert",{{"text","替换后的正文"},{"format","plain"},{"style","none"},
+                                                       {"font","华文琥珀"},{"position","replaceDocument"}}),
+                      FakeOllama::chat({"已替换全文"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
+        ControlledEngine engine;
+        engine.answerReads=true;
+        engine.documentText=engine.selectionText=QString("选区正文。").repeated(184).left(918);
+        engine.outlineValue={{"tables",1},{"paragraphs",1},{"cursor",QJsonObject{{"table",1},{"row",1},{"column",1}}},
+                             {"blocks",QJsonArray{QJsonObject{{"id","T1"}},QJsonObject{{"id","P1"}}}}};
+        openoffice::MainWindow window(&engine);
+        auto* panel=window.assistantBall();
+        openFixture(window,engine,"text-table.docx");
+        panel->expand();
+        QTRY_COMPARE(window.localAssistant()->state(),openoffice::LocalAiState::Ready);
+        QTRY_VERIFY(!panel->working());
+        const QStringList requests{"字体都改为华文琥珀","把选中的字体改成华文琥珀","做一份关于番茄炒蛋的工作报告，全文华文琥珀",
+                                   "全文用清新绿风格，保留华文琥珀","用“替换后的正文”替换全文，华文琥珀，不套风格"};
+        const QStringList commands{"format.paragraphs","format.selection","text.insert","document.applyStyle","text.insert"};
+        QSignalSpy cards(panel,&openoffice::AssistantBall::cardShown);
+        for (int i=0;i<requests.size();++i) {
+            cards.clear();
+            panel->submitText(requests[i]);
+            QTRY_VERIFY(!cards.isEmpty() && panel->lastMessageText().contains("STHupo"));
+            QCOMPARE(fake.chatRequests().size(),2*i+1);
+            const auto messages=fake.chatRequests().last()["messages"].toArray();
+            QCOMPARE(messages.last().toObject()["content"].toString(),requests[i]);
+            const auto context=messages.first().toObject()["content"].toString();
+            QVERIFY(context.contains("918") && context.contains(engine.selectionText));
+            QVERIFY(context.contains("P1") && context.contains("T1") && context.contains("\"table\":1"));
+            for (const auto& card : cards) QVERIFY(!card.first().toString().contains("修改表格"));
+            QCOMPARE(engine.editorCommandCalls,i);
+            const auto preview=panel->lastMessageText();
+            QVERIFY(panel->clickCardAction("执行"));
+            QTRY_COMPARE(engine.editorCommandCalls,i+1);
+            QCOMPARE(engine.lastCommandName,commands[i]);
+            const auto args=engine.lastCommandArguments;
+            QCOMPARE(args["font"].toString(),"STHupo");
+            if (!i) QCOMPARE(args["paragraphs"].toString(),"all");
+            if (i==2) {
+                const auto html=args["html"].toString();
+                QVERIFY(html.contains("STHupo") && html.contains("10.5pt") && html.contains("line-height:1.5"));
+                QVERIFY(!html.contains("data-oo-style") && !html.contains("<table") && preview.endsWith(html));
+                QCOMPARE(args["position"].toString(),"after");
+            } else if (i==3) {
+                QCOMPARE(args["style"].toString(),"fresh-green");
+            } else if (i==4) {
+                QCOMPARE(args["position"].toString(),"replaceDocument");
+                const auto html=args["html"].toString();
+                QVERIFY(preview.contains("将覆盖现有内容") && preview.endsWith(html));
+                QVERIFY(html.contains("STHupo") && !html.contains("data-oo-style"));
+            }
+            engine.completeCommand(engine.lastCommandId,true,"完成");
+            QTRY_VERIFY(!panel->working());
+        }
+    }
+
+    void externalCreateProtectsUnsavedDocument()
+    {
+        using namespace openoffice;
+        ControlledEngine engine;
+        MainWindow window(&engine);
+        openFixture(window,engine,"text-table.docx");
+        engine.documentText = "这是一段测试正文。";
+        engine.changeModified(true);
+        const auto previous = window.openedDocumentPath();
+        CommandOutcome result;
+        AssistantCommand create{"document.create",{{"kind","text"}},CommandSource::External};
+        window.runExternalCommand(create,[&](const auto& reply){result=reply;});
+        QCOMPARE(result.code,"unsaved_changes");
+        QVERIFY(!result.ok && result.message.contains("discardChanges") && !result.message.contains("已新建"));
+        QCOMPARE(engine.createCalls,0);
+        QCOMPARE(window.openedDocumentPath(),previous);
+        QVERIFY(engine.documentModified());
+        QCOMPARE(engine.documentText,"这是一段测试正文。");
+        create.arguments["discardChanges"] = true;
+        QVERIFY(!validateCommand({create.name,create.arguments,CommandSource::Assistant}).ok);
+        window.runExternalCommand(create,[&](const auto& reply){result=reply;});
+        QCOMPARE(engine.createCalls,1);
+        QVERIFY(engine.lastReplaceDiscard);
+        engine.changeModified(false);
+        engine.complete(engine.lastId,EngineOperation::Create,true,{});
+        QTRY_VERIFY(result.ok);
+    }
+
+    void homeDraftContinuesOnCreatedDocument()
+    {
+        using namespace openoffice;
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        const QString request="新建一个 Word 文档，写一份第三季度销售部复盘报告";
+        fake.chats={FakeOllama::chat({"好的，先新建文字文档。"},"document_create",{{"kind","text"}}),
+                    // 续发轮次若模型再调 document_create，程序必须直接回执 already_created 阻止第二份空白文档。
+                    FakeOllama::chat({},"document_create",{{"kind","text"}}),
+                    FakeOllama::chat({},"text_insert",{{"text","# 季度复盘报告\n\n【待填：当前进展】"},{"format","markdown"}}),
+                    FakeOllama::chat({"已写入季度复盘报告初稿。"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
+        ControlledEngine engine;
+        engine.answerReads=true;
+        MainWindow window(&engine);
+        window.show();
+        auto* panel=window.assistantBall();
+        panel->expand();
+        QTRY_COMPARE(window.localAssistant()->state(),LocalAiState::Ready);
+        QTRY_VERIFY(!panel->working());
+        panel->submitText(request);
+        QTRY_VERIFY(panel->lastMessageText().contains("新建文档"));
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.createCalls,1);
+        QCOMPARE(fake.chatRequests().size(),1);
+        engine.complete(engine.lastId,EngineOperation::Create,true,{});
+        QTRY_COMPARE(fake.chatRequests().size(),3);
+        QTRY_VERIFY(panel->lastMessageText().contains("【待填：当前进展】"));
+        QVERIFY(window.documentOpened());
+        QCOMPARE(engine.createCalls,1);
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.lastCommandName,QString("text.insert"));
+        engine.completeCommand(engine.lastCommandId,true,"已插入");
+        QTRY_VERIFY(!panel->working());
+        QCOMPARE(engine.createCalls,1);
+    }
+
+    void homeScreenDraftOffersCreateAndInsert()
+    {
+        using namespace openoffice;
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        const QString draft="# 季度复盘报告\n\n一、核心成果\n本季度按计划推进关键项目落地。\n\n二、下阶段计划\n【待填：重点事项】";
+        fake.chats={
+            FakeOllama::chat({"请先告诉我以下信息：\n这份报告面向哪些读者？\n需要包含哪些数据指标？\n有字数要求吗？"}),
+            FakeOllama::chat({draft})
+        };
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
+        ControlledEngine engine;
+        engine.answerReads=true;
+        MainWindow window(&engine);
+        window.show();
+        auto* panel=window.assistantBall();
+        panel->expand();
+        QTRY_COMPARE(window.localAssistant()->state(),LocalAiState::Ready);
+        QTRY_VERIFY(!panel->working());
+        // 1. 首页反问时不给“新建文档并写入”按钮。
+        panel->submitText("帮我写一份季度复盘报告");
+        QTRY_VERIFY(panel->lastMessageText().contains("有字数要求吗"));
+        QTRY_VERIFY(!panel->working());
+        QVERIFY(!panel->clickCardAction("新建文档并写入"));
+        // 2. 首页直接成稿时给出“新建文档并写入”按钮，点击后新建 1 份文档并自动写入成稿。
+        panel->submitText("帮我写一份季度复盘报告，专业稳重一点");
+        QTRY_VERIFY(panel->lastMessageText().contains("【待填：重点事项】"));
+        QTRY_VERIFY(!panel->working());
+        QVERIFY(panel->clickCardAction("新建文档并写入"));
+        QTRY_COMPARE(engine.createCalls,1);
+        engine.complete(engine.lastId,EngineOperation::Create,true,{});
+        QTRY_COMPARE(engine.lastCommandName,QString("text.insert"));
+        QVERIFY(engine.lastCommandArguments["text"].toString().contains("核心成果"));
+        engine.completeCommand(engine.lastCommandId,true,"已插入");
+        QTRY_VERIFY(!panel->working());
+    }
+
+    void beautifyLimitsParagraphSpacingBeforeConfirmation()
+    {
+        using namespace openoffice;
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        fake.chats={FakeOllama::chat({},"format_paragraphs",{{"paragraphs","all"},{"font","SimSun"},{"style","normal"},
+                        {"includeTables",true},{"lineHeight",2.6},{"spaceBefore",24}}),
+                    FakeOllama::chat({"已将全文调整为 2.6 倍行距、段前 24 磅。"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
+        ControlledEngine engine;
+        engine.answerReads=true;
+        engine.documentText="季度复盘报告\n这是一段测试正文。";
+        MainWindow window(&engine);
+        openFixture(window,engine,"text-table.docx");
+        auto* panel=window.assistantBall();
+        panel->expand();
+        QTRY_COMPARE(window.localAssistant()->state(),LocalAiState::Ready);
+        QTRY_VERIFY(!panel->working());
+        panel->triggerQuickAction("beautify");
+        QTRY_VERIFY(panel->lastMessageText().contains("2"));
+        QVERIFY(!panel->lastMessageText().contains("2.6"));
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.lastCommandName,QString("format.paragraphs"));
+        QCOMPARE(engine.lastCommandArguments["lineHeight"].toDouble(),2.0);
+        QCOMPARE(engine.lastCommandArguments["spaceBefore"].toInt(),12);
+        engine.completeCommand(engine.lastCommandId,true,"已调整。");
+        QTRY_VERIFY(!panel->working());
+        // 模型若仍按未夹紧的 2.6 回复，程序自动补齐实际执行参数，确保回复与存盘一致。
+        QTRY_VERIFY(panel->lastMessageText().contains("实际执行：行距 2.0 倍，段前距 12 磅"));
+    }
+
+    void beautifyOutlineDegradationOffersUndo()
+    {
+        using namespace openoffice;
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        fake.chats={FakeOllama::chat({},"format_paragraphs",{{"paragraphs","all"},{"font","SimSun"},{"lineHeight",1.5}}),
+                    FakeOllama::chat({"已美化排版。"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
+        ControlledEngine engine;
+        engine.answerReads=true;
+        engine.documentText="标题一\n正文段落\n标题二\n更多正文";
+        engine.outlineValue=QJsonObject{
+            {"blocks",QJsonArray{
+                QJsonObject{{"id","P1"},{"style","Heading 1"},{"text","标题一"}},
+                QJsonObject{{"id","P2"},{"style","Normal"},{"text","正文段落"}},
+                QJsonObject{{"id","P3"},{"style","Heading 2"},{"text","标题二"}}
+            }},
+            {"paragraphs",3},{"tables",0},{"pages",3},{"truncated",false}
+        };
+        MainWindow window(&engine);
+        window.show();
+        openFixture(window,engine,"text-table.docx");
+        auto* panel=window.assistantBall();
+        panel->expand();
+        QTRY_COMPARE(window.localAssistant()->state(),LocalAiState::Ready);
+        QTRY_VERIFY(!panel->working());
+        // 放宽触发条件：用户自己输入“帮我美化一下排版”也能触发美化保护与执行前后大纲核对。
+        panel->submitText("帮我美化一下排版");
+        QTRY_VERIFY2(panel->lastMessageText().contains("1.5"), qPrintable("reqs=" + QString::number(fake.chatRequests().size()) + " msg=" + panel->lastMessageText()));
+        QVERIFY(panel->clickCardAction("执行"));
+        QTRY_COMPARE(engine.lastCommandName,QString("format.paragraphs"));
+        // 模拟美化后标题全部退化为 Normal 且页数膨胀到 6 页。
+        engine.outlineValue=QJsonObject{
+            {"blocks",QJsonArray{
+                QJsonObject{{"id","P1"},{"style","Normal"},{"text","标题一"}},
+                QJsonObject{{"id","P2"},{"style","Normal"},{"text","正文段落"}},
+                QJsonObject{{"id","P3"},{"style","Normal"},{"text","标题二"}}
+            }},
+            {"paragraphs",3},{"tables",0},{"pages",6},{"truncated",false}
+        };
+        engine.completeCommand(engine.lastCommandId,true,"已设置 3 段的格式。");
+        QTRY_VERIFY(panel->lastMessageText().contains("标题数量从 2 个变为 0 个"));
+        QVERIFY(panel->lastMessageText().contains("页数从 3 页增加到 6 页"));
+        QVERIFY(panel->clickCardAction("撤销"));
+        QTRY_COMPARE(engine.lastCommandName,QString("edit.undo"));
+        engine.completeCommand(engine.lastCommandId,true,"已撤销");
+    }
+
+    void shortChatDraftAndNumbers()
+    {
+        using namespace openoffice;
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        const QString leave="请假条\n\n尊敬的老师：\n\n因【待填：请假原因】，现申请自【待填：开始时间】至【待填：结束时间】请假。请假期间的学习安排将另行确认，恳请批准。\n\n申请人：\n日期：";
+        const QString memo="# 备忘录\n\n28.5 元/单、去年同期 24.6 元/单";
+        fake.chats={FakeOllama::chat({leave}),FakeOllama::chat({memo}),
+                    FakeOllama::chat({"请先告诉我以下信息：\n这份总结面向哪些读者？\n您最希望突出哪几项工作成果？\n是否有字数和格式要求？"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
+        ControlledEngine engine;
+        engine.answerReads=true;
+        engine.documentText="这是一段测试正文。";
+        MainWindow window(&engine);
+        window.show();
+        openFixture(window,engine,"text-table.docx");
+        auto* panel=window.assistantBall();
+        panel->expand();
+        QTRY_COMPARE(window.localAssistant()->state(),LocalAiState::Ready);
+        QTRY_VERIFY(!panel->working());
+        panel->submitText("请假条");
+        QTRY_COMPARE(panel->lastMessageText(),leave);
+        QTRY_VERIFY(!panel->working());
+        QPushButton* first=nullptr;
+        for (auto* b:panel->findChildren<QPushButton*>()) if (b->text()=="插入文档") first=b;
+        QVERIFY(first && first->isEnabled());
+        panel->submitText("备忘录");
+        QVERIFY(!first->isEnabled());
+        QTRY_VERIFY(panel->lastMessageText().contains("原文未提供的新数字"));
+        QVERIFY(panel->lastMessageText().contains("28.5 元"));
+        engine.documentText="去年同期 24.6 元/单";
+        QVERIFY(panel->clickCardAction("插入文档"));
+        QTRY_COMPARE(engine.lastCommandName,QString("text.insert"));
+        QCOMPARE(engine.lastCommandArguments["text"].toString(),memo);
+        QVERIFY(panel->lastMessageText().contains("28.5 元") && !panel->lastMessageText().contains("24.6 元"));
+        engine.completeCommand(engine.lastCommandId,true,"已插入");
+        QTRY_VERIFY(!panel->working());
+        panel->submitText("帮我写一份季度复盘报告，专业稳重一点");
+        QTRY_VERIFY(panel->lastMessageText().contains("是否有字数和格式要求"));
+        QVERIFY(!panel->clickCardAction("插入文档"));
+        QVERIFY(!panel->clickCardAction("替换全文"));
+        QCOMPARE(engine.editorCommandCalls,1);
+    }
+
     void localAiChangesTheDocumentOnlyAfterConfirmation()
     {
         FakeOllama fake;
@@ -2528,10 +2937,11 @@ private slots:
         panel->submitText(QStringLiteral("再插入点别的"));
         QTRY_VERIFY(button(QStringLiteral("不要")) != nullptr);
         button(QStringLiteral("不要"))->click();
-        QTRY_COMPARE(panel->lastMessageText(), QStringLiteral("好的，没有插入。"));
+        QTRY_COMPARE(panel->lastMessageText(), QStringLiteral("好的，已取消该操作，文档没有改动。"));
         QCOMPARE(engine.editorCommandCalls, 1); // declined: the engine never saw it
         QTRY_VERIFY(!panel->working());
-        QCOMPARE(fake.chatRequests().size(), 4);
+        QCOMPARE(fake.chatRequests().size(), 3);
+        QCOMPARE(fake.chats.size(), 1); // “不要”不再把拒绝交给模型解释
     }
 
     void quickActionsReworkSelectionProofreadAndDraft()
@@ -2701,7 +3111,10 @@ private slots:
         FakeOllama fake;
         fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"),
                                         {QStringLiteral("completion"), QStringLiteral("tools")})});
-        fake.chats = {FakeOllama::chat({QStringLiteral("合计已经用公式 =SUM(A2:B2) 算好了。")}),
+        fake.chats = {FakeOllama::chat({},"sheet_freeze",{{"rows",1}}),
+                      FakeOllama::chat({},"cells_conditionalFormat",{{"range","B2:B20"},{"rule","greaterThan"},{"value","100"},{"textColor","#FF0000"}}),
+                      FakeOllama::chat({},"cells_sort",{{"keys",QJsonArray{"A:asc","C:desc"}}}),
+                      FakeOllama::chat({QStringLiteral("合计已经用公式 =SUM(A2:B2) 算好了。")}),
                       FakeOllama::chat({}, QStringLiteral("cells_set"),
                                        {{QStringLiteral("start"), QStringLiteral("D1")},
                                         {QStringLiteral("rows"), QJsonArray{QJsonArray{QStringLiteral("乘积")}, QJsonArray{QStringLiteral("=A2*B2")}}}}),
@@ -2713,11 +3126,15 @@ private slots:
                                        {{QStringLiteral("range"), QStringLiteral("A1:C2")}, {QStringLiteral("type"), QStringLiteral("pie")},
                                         {QStringLiteral("title"), QStringLiteral("数量")}}),
                       FakeOllama::chat({QStringLiteral("图表插好了。")}),
+                      FakeOllama::chat({},"cells_format",{{"range","A1:C1"},{"fill","#166534"}}),
                       FakeOllama::chat({}, QStringLiteral("slide_add"),
                                        {{QStringLiteral("title"), QStringLiteral("项目进度")},
                                         {QStringLiteral("points"), QJsonArray{QStringLiteral("需求已完成"), QStringLiteral("开发进行中")}}}),
                       FakeOllama::chat({QStringLiteral("加好了。")}),
-                      FakeOllama::chat({QStringLiteral(R"({"slides":[{"layout":"cover","title":"季度复盘"},{"layout":"bullets","title":"工作回顾","points":["整理工作"]},{"layout":"ending","title":"谢谢"}]})")})};
+                      FakeOllama::chat({},"slide_add",{{"layout","cover"},{"title","季度复盘"}}),
+                      FakeOllama::chat({},"slide_add",{{"layout","bullets"},{"title","工作回顾"},{"points",QJsonArray{"销售增长"}}}),
+                      FakeOllama::chat({},"slide_add",{{"layout","ending"},{"title","谢谢"}}),
+                      FakeOllama::chat({"已添加三页"})};
         ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
         ControlledEngine engine;
         engine.answerReads = true;
@@ -2754,7 +3171,9 @@ private slots:
             QTRY_VERIFY(button(QStringLiteral("执行")) != nullptr);
             QCOMPARE(engine.editorCommandCalls, calls);
             QVERIFY(button(QStringLiteral("不要")) != nullptr);
+            QCOMPARE(fake.chatRequests().last()["messages"].toArray().last().toObject()["content"].toString(),request);
             button(QStringLiteral("不要"))->click();
+            QTRY_VERIFY(!panel->working());
         }
 
         // It says what it can do here.
@@ -2763,14 +3182,14 @@ private slots:
         // A question: the sheet is read first and goes along; the model gets the sheet commands only.
         panel->submitText(QStringLiteral("合计怎么算的？"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("SUM")));
-        const QJsonObject asked = fake.chatRequests().at(0);
+        const QJsonObject asked = fake.chatRequests().last();
         const QString system = asked.value(QStringLiteral("messages")).toArray().first().toObject().value(QStringLiteral("content")).toString();
         QVERIFY(system.contains(QStringLiteral("现在打开的是表格")) && system.contains(QStringLiteral("5（公式 =SUM(A2:B2)）")));
         QVERIFY(system.contains(QStringLiteral("这个文件有 2 个工作表：兼容性、说明")) && system.contains(QStringLiteral("图表 1 张：“销量”")));
         QStringList tools;
         for (const QJsonValue& tool : asked.value(QStringLiteral("tools")).toArray())
             tools << tool.toObject().value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
-        QVERIFY(tools.contains(QStringLiteral("cells_set")) && !tools.contains(QStringLiteral("text_insert")));
+        QVERIFY(tools.contains("sheet_read") && !tools.contains("cells_set") && !tools.contains("text_insert"));
         QTRY_VERIFY(!panel->working());
         // A change: shown as a table first, then written with the sheet command.
         panel->submitText(QStringLiteral("在 D 列算出 A 乘 B"));
@@ -2802,7 +3221,16 @@ private slots:
         engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已在 E1 插入一张饼图，可以撤销。"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("图表插好了")));
         QTRY_VERIFY(!panel->working());
-        // "美化一下这个表格": the program's own plan, no model; 全部改正 runs it step by step.
+        // 明确切换至零模型环境，继续验证本地方案及执行前的工作表复核。
+        QTemporaryDir emptyModels;
+        QVERIFY(emptyModels.isValid());
+        ScopedEnvironment directory("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(emptyModels.path()));
+        ScopedEnvironment activeModel("OPEN_OFFICE_AI_ACTIVE", "ollama:");
+        const auto models = fake.replies["/api/tags"];
+        const auto offline = [&] { fake.running({}); window.localAssistant()->refresh(); };
+        const auto online = [&] { fake.replies["/api/tags"] = models; window.localAssistant()->refresh(); };
+        offline();
+        QTRY_COMPARE(window.localAssistant()->state(), openoffice::LocalAiState::NoModel);
         const qsizetype modelCalls = fake.chatRequests().size();
         engine.sheetValue.insert(QStringLiteral("used"), QStringLiteral("A1:C2"));
         panel->triggerQuickAction("sheetBeautify");
@@ -2822,11 +3250,15 @@ private slots:
         QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("pagesWide")).toInt(), 1);
         QTRY_VERIFY(!panel->working());
 
+        online();
+        QTRY_COMPARE(window.localAssistant()->state(), openoffice::LocalAiState::Ready);
         panel->submitText("换成财税松绿");
-        QTRY_VERIFY(panel->lastMessageText().contains("财税松绿") && button("换个风格"));
-        QVERIFY(panel->clickCardAction("换个风格"));
-        QVERIFY(!panel->lastMessageText().contains("财税松绿"));
+        QTRY_VERIFY(button("执行"));
+        QCOMPARE(fake.chatRequests().last()["messages"].toArray().last().toObject()["content"].toString(),"换成财税松绿");
         QVERIFY(panel->clickCardAction("不要"));
+        QTRY_VERIFY(!panel->working());
+        offline();
+        QTRY_COMPARE(window.localAssistant()->state(), openoffice::LocalAiState::NoModel);
         panel->triggerQuickAction("sheetSummary");
         QTRY_VERIFY(panel->lastMessageText().contains("SUM"));
         QVERIFY(panel->clickCardAction("执行"));
@@ -2856,8 +3288,10 @@ private slots:
         QVERIFY(panel->clickCardAction("全部改正"));
         QTRY_VERIFY(panel->lastMessageText().contains("工作表已变化"));
         QCOMPARE(engine.editorCommandCalls, writes);
-        QCOMPARE(fake.chatRequests().size(), modelCalls);
+        QCOMPARE(fake.chatRequests().size(), modelCalls+1);
 
+        online();
+        QTRY_COMPARE(window.localAssistant()->state(), openoffice::LocalAiState::Ready);
         // A presentation: its own commands; "加一页…" becomes a slide.
         window.selectDocument(QStringLiteral(PROJECT_FIXTURES_DIR "/text-shape.pptx"));
         action(window, "openDocumentAction")->trigger();
@@ -2866,7 +3300,7 @@ private slots:
         panel->expand(); // another document collapses the ball; opened again it offers what fits
         QTRY_COMPARE(panel->quickActionIds(), (QStringList{"slideDeckPrompt", "slideBeautify", "slideAddPrompt"}));
         panel->submitText(QStringLiteral("加一页项目进度：需求已完成、开发进行中"));
-        QTRY_VERIFY(button(QStringLiteral("执行")) != nullptr);
+        QTRY_VERIFY2(button(QStringLiteral("执行")) != nullptr, qPrintable(panel->lastMessageText()));
         QVERIFY(panel->lastMessageText().contains(QStringLiteral("<b>项目进度</b>")) && panel->lastMessageText().contains(QStringLiteral("<li>开发进行中</li>")));
         const QString slideSystem = fake.chatRequests().last().value(QStringLiteral("messages")).toArray().first().toObject()
                                         .value(QStringLiteral("content")).toString();
@@ -2877,15 +3311,16 @@ private slots:
         QTRY_VERIFY(!panel->working());
 
         panel->submitText(QStringLiteral("帮我做一份季度复盘PPT"));
-        QTRY_VERIFY(button(QStringLiteral("全部执行")) != nullptr);
-        button(QStringLiteral("全部执行"))->click();
-        QTRY_COMPARE(engine.lastCommandName, QStringLiteral("slide.add"));
-        QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("layout")).toString(), QStringLiteral("cover"));
-        engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已添加"));
-        QTRY_COMPARE(engine.lastCommandArguments.value(QStringLiteral("layout")).toString(), QStringLiteral("bullets"));
-        engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已添加"));
-        QTRY_COMPARE(engine.lastCommandArguments.value(QStringLiteral("layout")).toString(), QStringLiteral("ending"));
-        engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已添加"));
+        for (const auto* layout : {"cover","bullets","ending"}) {
+            const int calls=engine.editorCommandCalls;
+            QTRY_VERIFY(button("执行"));
+            QCOMPARE(engine.editorCommandCalls,calls);
+            button("执行")->click();
+            QTRY_COMPARE(engine.editorCommandCalls,calls+1);
+            QCOMPARE(engine.lastCommandName,"slide.add");
+            QCOMPARE(engine.lastCommandArguments["layout"].toString(),QString(layout));
+            engine.completeCommand(engine.lastCommandId,true,"已添加");
+        }
         QTRY_VERIFY(!panel->working());
 
         // A text document again has everything.
@@ -3023,9 +3458,6 @@ private slots:
     {
         openoffice::aiSettings().clear();
         QTemporaryDir folder;
-        QFile model(folder.filePath(QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf")));
-        QVERIFY(model.open(QIODevice::WriteOnly));
-        model.close();
         QFile recommendedFile(folder.filePath(QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf")));
         QVERIFY(recommendedFile.open(QIODevice::WriteOnly));
         recommendedFile.close();
@@ -3048,8 +3480,8 @@ private slots:
         QVERIFY(dialog->findChild<QLabel*>(QStringLiteral("aiSettingsFolderNote"))->text()
                     .contains(QDir::toNativeSeparators(QDir::cleanPath(folder.path())))); // the development override is said
         const QStringList rows = dialog->rowTexts();
-        QCOMPARE(rows.size(), 3);
-        QCOMPARE(dialog->findChildren<QFrame*>("aiSettingsModel").size(), 3);
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(dialog->findChildren<QFrame*>("aiSettingsModel").size(), 2);
         QFrame* uninstalledEightB = nullptr;
         int installedCount = 0;
         for (auto* row : dialog->findChildren<QFrame*>("aiSettingsModel")) {
@@ -3063,11 +3495,11 @@ private slots:
                 ++installedCount;
             }
         }
-        QCOMPARE(installedCount, 2);
+        QCOMPARE(installedCount, 1);
         QVERIFY(uninstalledEightB);
         QVERIFY(uninstalledEightB->findChild<QLabel*>("aiSettingsBadge"));
         QVERIFY(uninstalledEightB->findChild<QLabel*>("aiSettingsState")->text().contains("未安装"));
-        QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [](const QString& row) { return row.contains(QStringLiteral("1.7B")); }));
+        QVERIFY(std::none_of(rows.cbegin(), rows.cend(), [](const QString& row) { return row.contains(QStringLiteral("1.7B")); }));
         QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [](const QString& row) { return row.contains(QStringLiteral("4B")); }));
         QVERIFY(std::any_of(rows.cbegin(), rows.cend(), [](const QString& row) { return row.contains(QStringLiteral("8B")); }));
         int marked = 0;
@@ -3090,7 +3522,7 @@ private slots:
         ScopedEnvironment settingsFile("OPEN_OFFICE_SETTINGS_FILE", QFile::encodeName(root.filePath("settings.ini")));
         ScopedEnvironment directory("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(root.path()));
         ScopedEnvironment engineUrl("OPEN_OFFICE_AI_ENGINE_URL", closedOllamaUrl());
-        for (const auto& id : {"openoffice-qwen3-1.7b", "openoffice-qwen3-4b"}) {
+        for (const auto& id : {"openoffice-qwen3-4b", "openoffice-qwen3-8b"}) {
             QFile file(root.filePath(openoffice::findCatalogModel(id)->file));
             QVERIFY(file.open(QIODevice::WriteOnly));
         }
@@ -3098,39 +3530,43 @@ private slots:
         openoffice::MainWindow window(&engine);
         auto* ai = window.localAssistant();
         auto* dialog = window.openAiSettings();
-        QCOMPARE(ai->model(), QStringLiteral("openoffice-qwen3-4b"));
+        QVERIFY(ai->model() == QStringLiteral("openoffice-qwen3-4b") || ai->model() == QStringLiteral("openoffice-qwen3-8b"));
+        const QString initialTag = ai->model() == QStringLiteral("openoffice-qwen3-8b") ? QStringLiteral("8B") : QStringLiteral("4B");
         const auto rowTexts = dialog->rowTexts();
-        const auto rowIt = std::find_if(rowTexts.cbegin(), rowTexts.cend(), [](const QString& value) {
-            return value.contains(QStringLiteral("4B"));
+        const auto rowIt = std::find_if(rowTexts.cbegin(), rowTexts.cend(), [&initialTag](const QString& value) {
+            return value.contains(initialTag);
         });
         QVERIFY(rowIt != rowTexts.cend());
         const auto row = *rowIt;
         QVERIFY(row.contains("专精微调") && row.contains("已就绪 · 正在使用") && row.contains("[删除]"));
         auto* panel = window.assistantBall();
-        QVERIFY(panel->modelButtonText().contains("专精 4B"));
-        for (const auto& pair : {std::pair<const char*, const char*>{"builtin:qwen3-1.7b", "builtin:openoffice-qwen3-1.7b"},
+        QVERIFY(panel->modelButtonText().contains(QStringLiteral("专精 ") + initialTag));
+        for (const auto& pair : {std::pair<const char*, const char*>{"builtin:qwen3-1.7b", "builtin:openoffice-qwen3-4b"},
+                                 std::pair<const char*, const char*>{"builtin:openoffice-qwen3-1.7b", "builtin:openoffice-qwen3-4b"},
+                                 std::pair<const char*, const char*>{"builtin:qwen3-8b", "builtin:openoffice-qwen3-8b"},
                                  std::pair<const char*, const char*>{"builtin:qwen3-4b", "builtin:openoffice-qwen3-4b"}}) {
             QVERIFY(ai->chooseModel(QString::fromLatin1(pair.first)));
             QCOMPARE(ai->currentModelKey(), QString::fromLatin1(pair.second));
         }
         QFrame* tuned = nullptr;
         for (QFrame* candidate : dialog->findChildren<QFrame*>("aiSettingsModel"))
-            if (candidate->property("modelId").toString() == QStringLiteral("openoffice-qwen3-1.7b")) tuned = candidate;
+            if (candidate->property("modelId").toString() == QStringLiteral("openoffice-qwen3-8b")) tuned = candidate;
         QVERIFY(tuned);
         auto* use = tuned->findChild<QPushButton*>("aiSettingsUse");
         QVERIFY(use && use->isEnabled());
         use->click();
-        QCOMPARE(ai->model(), QStringLiteral("openoffice-qwen3-1.7b"));
+        QCOMPARE(ai->model(), QStringLiteral("openoffice-qwen3-8b"));
     }
 
-    void typedRequestsUseTasksAndModelInsertsAreTidy()
+    void typedRequestsUseToolsAndModelInsertsAreTidy()
     {
         FakeOllama fake;
         fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"),
                                         {QStringLiteral("completion"), QStringLiteral("tools")})});
-        fake.chats = {FakeOllama::chat({QStringLiteral("扩写以后更加详细的句子。")}),
-                      FakeOllama::chat({QStringLiteral("# 学习方法\n\n- 制定计划\n- 坚持复习")}),
-                      FakeOllama::chat({QStringLiteral(R"({"style":"fresh-green"})")}),
+        fake.chats = {FakeOllama::chat({}, "selection_replace", {{"expected","原来的句子。"},{"text","扩写以后更加详细的句子。"}}),
+                      FakeOllama::chat({"已替换"}),
+                      FakeOllama::chat({}, "text_insert", {{"text","# 学习方法\n\n- 制定计划\n- 坚持复习"},{"style","fresh-green"}}),
+                      FakeOllama::chat({"已插入"}),
                       FakeOllama::chat({}, QStringLiteral("text_insert"),
                                        {{QStringLiteral("text"), QStringLiteral("## 小标题\n- 第一条要点内容\n- 第二条要点内容")}}),
                       FakeOllama::chat({QStringLiteral("已插入，内容如下：\n\n## 小标题\n- 第一条要点内容\n- 第二条要点内容")})};
@@ -3149,17 +3585,15 @@ private slots:
             return found;
         };
 
-        // "详细点" with text selected: a rewrite of that text, shown first, to replace it.
-        panel->submitText(QStringLiteral("详细点"));
-        QTRY_VERIFY(button(QStringLiteral("替换原文")) != nullptr);
-        const QJsonObject rework = fake.chatRequests().first();
-        QVERIFY(!rework.contains(QStringLiteral("tools"))); // no inserting at the cursor on its own
-        const QString reworkUser = rework.value(QStringLiteral("messages")).toArray().last().toObject()
-                                       .value(QStringLiteral("content")).toString();
-        QVERIFY(reworkUser.contains(QStringLiteral("扩写到")) && reworkUser.contains(QStringLiteral("原来的句子。")));
-        QCOMPARE(engine.editorCommandCalls, 0);
-        QTRY_VERIFY(!panel->working()); // the quick actions read the selection right after a result
-        button(QStringLiteral("替换原文"))->click();
+        panel->submitText("详细点");
+        QTRY_VERIFY(button("执行"));
+        const auto rework = fake.chatRequests().first();
+        QVERIFY(rework.contains("tools"));
+        const auto messages = rework["messages"].toArray();
+        QCOMPARE(messages.last().toObject()["content"].toString(),"详细点");
+        QVERIFY(messages.first().toObject()["content"].toString().contains(engine.selectionText));
+        QCOMPARE(engine.editorCommandCalls,0);
+        button("执行")->click();
         QCOMPARE(engine.lastCommandName, QStringLiteral("selection.replace"));
         QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("text")).toString(), QStringLiteral("扩写以后更加详细的句子。"));
         QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("expected")).toString(), QStringLiteral("原来的句子。"));
@@ -3169,11 +3603,10 @@ private slots:
         // "写一篇…": drafted and shown, then inserted with real formatting in one piece.
         engine.selectionText.clear();
         panel->submitText(QStringLiteral("写一篇关于学习的文章"));
-        QTRY_VERIFY(button(QStringLiteral("插入文档")) != nullptr);
-        QVERIFY(!fake.chatRequests().at(1).contains(QStringLiteral("tools")));
-        QVERIFY(panel->lastMessageText().contains(QStringLiteral("清新叶绿"))); // 清新绿, the model's pick
-        QTRY_VERIFY(!panel->working()); // the quick actions read the selection right after a result
-        button(QStringLiteral("插入文档"))->click();
+        QTRY_VERIFY(button("执行"));
+        QVERIFY(fake.chatRequests().at(2).contains("tools"));
+        QVERIFY(panel->lastMessageText().contains("学习方法"));
+        button("执行")->click();
         QCOMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
         const QString green = openoffice::documentStyle(*openoffice::findStylePack(QStringLiteral("fresh-green"))).palette.ink;
         const QString draftHtml = engine.lastCommandArguments.value(QStringLiteral("html")).toString();
@@ -3186,12 +3619,12 @@ private slots:
         // its answer does not repeat what it wrote.
         panel->submitText(QStringLiteral("在后面加两条要点"));
         QTRY_VERIFY(button(QStringLiteral("执行")) != nullptr);
-        QVERIFY(fake.chatRequests().at(3).contains(QStringLiteral("tools")));
+        QVERIFY(fake.chatRequests().at(4).contains(QStringLiteral("tools")));
         button(QStringLiteral("执行"))->click(); // the answer waits for this, so the ball stays busy
         QCOMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
-        // The document keeps the look its draft went in with: a section, not a second title.
-        const QString pointsHtml = engine.lastCommandArguments.value(QStringLiteral("html")).toString();
-        QVERIFY(pointsHtml.contains(QStringLiteral("<h2 style=\"color:%1").arg(green)) && pointsHtml.contains(QStringLiteral("小标题</h2>")));
+        const auto pointsHtml = engine.lastCommandArguments["html"].toString();
+        QVERIFY(pointsHtml.contains("<h2 ") && pointsHtml.contains(">小标题</h2>"));
+        QVERIFY(!pointsHtml.contains(green) && !pointsHtml.contains("data-oo-style"));
         engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已插入 20 个字符。"));
         QTRY_COMPARE(panel->lastMessageText(), QStringLiteral("已经写进文档了，可以在文档里查看。需要调整的话告诉我。"));
         QTRY_VERIFY(!panel->working());
@@ -3201,7 +3634,7 @@ private slots:
         fake.chats.append(FakeOllama::chat({}, QStringLiteral("text_insert"),
             {{QStringLiteral("text"), QStringLiteral("<table border=\"1\"><thead><tr><th>姓名</th><th>电话</th></tr></thead><tbody>"
                                                      "<tr><td>张三</td><td>13800000001</td></tr><tr><td>李四</td><td>13800000002</td></tr>"
-                                                     "</tbody></table>")},
+                                                     "</tbody></table>")}, {"position","end"},
              {QStringLiteral("format"), QStringLiteral("markdown")}}));
         fake.chats.append(FakeOllama::chat({QStringLiteral("表格加在文档最后了。")}));
         panel->submitText(QStringLiteral("在文末加一个表格，两列：姓名、电话"));
@@ -3231,9 +3664,13 @@ private slots:
         FakeOllama fake;
         fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"),
                                         {QStringLiteral("completion"), QStringLiteral("tools")})});
-        fake.chats = {FakeOllama::chat({QStringLiteral(R"({"plan":[{"cells":"R2C1","change":"text","reason":"错别字","value":"笔记本"},)"
-                                                        R"({"cells":"R1C1-R1C3","change":"bold","reason":"表头","value":"true"},)"
-                                                        R"({"cells":"R2C2","change":"text","reason":"没变","value":"10"}]})")})};
+        fake.chats = {FakeOllama::chat({},"table_read",{{"table",1}}),
+                      FakeOllama::chat({},"table_setCell",{{"table",1},{"row",2},{"column",1},{"text","笔记本"}}),
+                      FakeOllama::chat({"已改好 1 处"}), FakeOllama::chat({"请指定表格编号"}),
+                      FakeOllama::chat({},"table_read",{{"table",2}}),FakeOllama::chat({"没有需要修改的地方"}),
+                      FakeOllama::chat({},"table_read",{{"table",2}}),
+                      FakeOllama::chat({},"format_cells",{{"table",2},{"rows","1"},{"bold",true}}),
+                      FakeOllama::chat({"已改好 1 处"})};
         ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
         ControlledEngine engine;
         engine.answerReads = true;
@@ -3247,35 +3684,14 @@ private slots:
         openoffice::MainWindow window(&engine);
         auto* panel = window.findChild<openoffice::AssistantBall*>(QStringLiteral("assistantBall"));
         openFixture(window, engine, "text-table.docx");
-        const auto button = [panel](const QString& text) -> QPushButton* {
-            QPushButton* found = nullptr;
-            for (QPushButton* candidate : panel->findChildren<QPushButton*>())
-                if (candidate->text() == text && candidate->isEnabled()) found = candidate;
-            return found;
-        };
-
-        // The cursor is in the table: the table is read and planned, not rewritten. A check
-        // changes words and numbers: the model's "表头加粗" is no error, and the no-op is dropped.
-        panel->submitText(QStringLiteral("帮我检查一下这个表格"));
-        QTRY_COMPARE(panel->correctionCount(), 1);
-        QCOMPARE(engine.lastReadArguments.value(QStringLiteral("table")).toInt(), 1);
-        const QJsonObject request = fake.chatRequests().first();
-        QVERIFY(!request.contains(QStringLiteral("tools")));
-        QVERIFY(request.value(QStringLiteral("format")).toObject().value(QStringLiteral("properties")).toObject().contains(QStringLiteral("plan")));
-        const QString user = request.value(QStringLiteral("messages")).toArray().last().toObject().value(QStringLiteral("content")).toString();
-        QVERIFY(user.contains(QStringLiteral("R2C1：笔计本")) && user.contains(QStringLiteral("帮我检查一下这个表格")));
-        QCOMPARE(engine.editorCommandCalls, 0); // nothing changes before the person chooses
-
-        // 全部改正: one change after another, each its own command.
-        QTRY_VERIFY(!panel->working());
-        const auto shown = [panel] {
-            QStringList texts;
-            for (QPushButton* candidate : panel->findChildren<QPushButton*>())
-                texts << candidate->text() + (candidate->isEnabled() ? QString() : QStringLiteral("(off)"));
-            return texts.join(QLatin1Char(',')) + QStringLiteral(" | ") + panel->lastMessageText();
-        };
-        QTRY_VERIFY2(button(QStringLiteral("全部改正")) != nullptr, qPrintable(shown()));
-        button(QStringLiteral("全部改正"))->click();
+        panel->submitText("帮我检查一下这个表格");
+        QTRY_VERIFY(panel->lastMessageText().contains("笔记本"));
+        QCOMPARE(engine.editorCommandCalls,0);
+        QCOMPARE(fake.chatRequests().size(),2);
+        const auto read=fake.chatRequests().last()["messages"].toArray().last().toObject();
+        QCOMPARE(read["tool_name"].toString(),"table_read");
+        QVERIFY(read["content"].toString().contains("笔计本"));
+        QVERIFY(panel->clickCardAction("执行"));
         QTRY_COMPARE(engine.lastCommandName, QStringLiteral("table.setCell"));
         QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("text")).toString(), QStringLiteral("笔记本"));
         engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已修改第 1 张表格第 2 行第 1 列，可以撤销。"));
@@ -3286,29 +3702,26 @@ private slots:
         // Two tables and the cursor in neither: ask which one; "第 2 张表格" says it.
         engine.outlineValue = {{QStringLiteral("tables"), 2}, {QStringLiteral("paragraphs"), 3}};
         panel->submitText(QStringLiteral("把表格的表头加粗"));
-        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("请先把光标点进")));
+        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("请指定表格编号")));
         QTRY_VERIFY(!panel->working());
-        // The program reads "表头加粗" itself: a header that is bold already needs nothing...
+        // 模型读取表头后可以选择不做修改。
         const auto boldCell = [](const QString& text) { return QJsonObject{{QStringLiteral("text"), text}, {QStringLiteral("bold"), true}}; };
         engine.tableValue = {{QStringLiteral("table"), 2}, {QStringLiteral("rows"), QJsonArray{
             QJsonArray{boldCell(QStringLiteral("事项")), boldCell(QStringLiteral("负责人"))},
             QJsonArray{cell(QStringLiteral("布置")), cell(QStringLiteral("孙悦"))}}}};
-        fake.chats = {FakeOllama::chat({QStringLiteral(R"({"plan":[]})")})};
         panel->submitText(QStringLiteral("把第 2 张表格的表头加粗"));
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("没有需要修改的地方")));
         QCOMPARE(engine.lastReadArguments.value(QStringLiteral("table")).toInt(), 2);
         QTRY_VERIFY(!panel->working());
-        // ...a plain one is made bold even when the model plans nothing.
+        // 下一次调用先读再写，等待确认。
         engine.tableValue = {{QStringLiteral("table"), 2}, {QStringLiteral("rows"), QJsonArray{
             QJsonArray{cell(QStringLiteral("事项")), cell(QStringLiteral("负责人"))},
             QJsonArray{cell(QStringLiteral("布置")), cell(QStringLiteral("孙悦"))}}}};
-        fake.chats = {FakeOllama::chat({QStringLiteral(R"({"plan":[]})")})};
         panel->submitText(QStringLiteral("把第 2 张表格的表头加粗"));
-        // The count from the first plan is 1 too: wait for this plan's list.
-        QTRY_VERIFY2(panel->lastMessageText().contains(QStringLiteral("找到 1 处")) && button(QStringLiteral("全部改正")) != nullptr,
-                     qPrintable(shown()));
-        QCOMPARE(panel->correctionCount(), 1);
-        button(QStringLiteral("全部改正"))->click();
+        QTRY_COMPARE(fake.chatRequests().size(), 8);
+        QTRY_VERIFY(panel->lastMessageText().contains("第 2 张表格") && panel->lastMessageText().contains("加粗"));
+        QCOMPARE(engine.editorCommandCalls, 1);
+        QVERIFY(panel->clickCardAction("执行"));
         QTRY_COMPARE(engine.lastCommandName, QStringLiteral("format.cells"));
         QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("table")).toInt(), 2);
         QCOMPARE(engine.lastCommandArguments.value(QStringLiteral("rows")).toString(), QStringLiteral("1"));
@@ -3317,12 +3730,13 @@ private slots:
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("已改好 1 处")));
     }
 
-    void paperPreviewAfterOneAutomaticExpansion()
+    void paperRequestPassesOriginalConstraintsToModel()
     {
         FakeOllama fake;
         fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"), {QStringLiteral("completion"), QStringLiteral("tools")})});
         const QString draft = QStringLiteral("# 压力与进步\n班级：【】\n姓名：【】\n学号：【】\n用矛盾的观点，说说中职生活中压力与进步的辩证关系。");
-        fake.chats = {FakeOllama::chat({draft}), FakeOllama::chat({draft}), FakeOllama::chat({QStringLiteral(R"({"style":"official-classic"})")})};
+        fake.chats = {FakeOllama::chat({}, "text_insert",{{"text",draft},{"font","宋体"},{"fontSize",12},
+            {"firstLineIndentChars",2},{"format","markdown"}})};
         ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
         ControlledEngine engine;
         engine.answerReads = true;
@@ -3330,13 +3744,11 @@ private slots:
         auto* panel = window.assistantBall();
         openFixture(window, engine, "text-table.docx");
         panel->submitText(QStringLiteral("作业要求：必须包含班级、姓名、学号，围绕压力与进步，600～800字，宋体小四，首行缩进2字符。"));
-        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("当前正文约")));
-        QTRY_VERIFY(!panel->working());
-        QCOMPARE(fake.chatRequests().size(), 3);
-        const auto message = fake.chatRequests()[1].value(QStringLiteral("messages")).toArray().last().toObject().value(QStringLiteral("content")).toString();
-        QVERIFY(message.contains(QStringLiteral("还差约")) && message.contains(QStringLiteral("班级：【】")));
-        QVERIFY(!window.conversation().modelHistory.isEmpty());
-        QVERIFY(panel->overflowActionLabels().contains("再扩写"));
+        QTRY_VERIFY(panel->lastMessageText().contains("SimSun"));
+        QCOMPARE(fake.chatRequests().size(),1);
+        const auto message=fake.chatRequests().first()["messages"].toArray().last().toObject()["content"].toString();
+        QVERIFY(message.contains("600～800字") && message.contains("宋体小四，首行缩进2字符"));
+        QVERIFY(panel->lastMessageText().contains("text-indent:2em") && panel->lastMessageText().contains("班级：【】"));
         QCOMPARE(engine.editorCommandCalls, 0);
     }
 
@@ -3388,16 +3800,16 @@ private slots:
         };
 
         // The original came back: tried once more, told plainly, and only that result is offered.
-        panel->submitText(QStringLiteral("详细一定啊"));
+        panel->triggerQuickAction("polish");
         QTRY_COMPARE(replaceButtons(), 1);
         QCOMPARE(fake.chatRequests().size(), 2);
-        QVERIFY(userText(0).contains(QStringLiteral("扩写到")) && userText(0).contains(QStringLiteral("【原文开始】\n原来的句子。")));
+        QVERIFY(userText(0).contains(QStringLiteral("原文：\n原来的句子。")));
         QVERIFY(userText(1).contains(QStringLiteral("明显不同")));
         QCOMPARE(panel->lastMessageText(), QStringLiteral("扩写以后更加详细、具体而充实的句子。"));
         QTRY_VERIFY(!panel->working());
 
         // Twice the original: said so, with 重试, and nothing new to replace.
-        panel->submitText(QStringLiteral("详细一定啊"));
+        panel->triggerQuickAction("polish");
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("原文已保留")));
         QCOMPARE(fake.chatRequests().size(), 4);
         QCOMPARE(replaceButtons(), 1);
@@ -3692,7 +4104,8 @@ private slots:
         FakeOllama fake;
         fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"),
                                         {QStringLiteral("completion"), QStringLiteral("tools")})});
-        fake.chats = {FakeOllama::chat({QStringLiteral("更加详细具体的一句话，包含原来的意思。")})};
+        fake.chats = {FakeOllama::chat({}, "selection_replace", {{"text","更加详细具体的一句话，包含原来的意思。"},{"expected","原来的句子。"}}),
+                      FakeOllama::chat({"已替换"})};
         ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
         ControlledEngine engine;
         engine.answerReads = true;
@@ -3707,16 +4120,16 @@ private slots:
         const QJsonObject asked = mcpCall(server, 1, QStringLiteral("test.ask"), {{QStringLiteral("text"), QStringLiteral("详细点")}})
                                       .value(QStringLiteral("structuredContent")).toObject();
         QVERIFY2(asked.value(QStringLiteral("ok")).toBool(), QJsonDocument(asked).toJson().constData());
-        QVERIFY(asked.value(QStringLiteral("buttons")).toArray().contains(QStringLiteral("替换原文")));
+        QVERIFY(asked.value(QStringLiteral("buttons")).toArray().contains(QStringLiteral("执行")));
         const QJsonArray said = asked.value(QStringLiteral("said")).toArray();
         QCOMPARE(said.first().toObject().value(QStringLiteral("text")).toString(), QStringLiteral("详细点"));
-        QCOMPARE(said.last().toObject().value(QStringLiteral("text")).toString(), QStringLiteral("更加详细具体的一句话，包含原来的意思。"));
+        QVERIFY(said.last().toObject().value(QStringLiteral("text")).toString().contains("更加详细具体的一句话，包含原来的意思。"));
 
         // Pressing a reply button runs its command; the editor answers a moment later.
         QTimer::singleShot(500, &window, [&engine] {
             engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已替换选中的文字，可以撤销。"));
         });
-        const QJsonObject pressed = mcpCall(server, 2, QStringLiteral("test.press"), {{QStringLiteral("button"), QStringLiteral("替换原文")}})
+        const QJsonObject pressed = mcpCall(server, 2, QStringLiteral("test.press"), {{QStringLiteral("button"), QStringLiteral("执行")}})
                                         .value(QStringLiteral("structuredContent")).toObject();
         QVERIFY2(pressed.value(QStringLiteral("ok")).toBool(), QJsonDocument(pressed).toJson().constData());
         QCOMPARE(engine.lastCommandName, QStringLiteral("selection.replace"));
@@ -3860,6 +4273,106 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(engine.closeCalls, 0);
         QVERIFY(window.isVisible());
+    }
+
+    void runAllDisablesSingleStepButtonsAndPreventsDuplicateClicks()
+    {
+        QWidget anchor;
+        anchor.resize(900, 640);
+        openoffice::AssistantBall ball(&anchor);
+        ball.expand();
+        int singleClicks = 0, allClicks = 0;
+        connect(&ball, &openoffice::AssistantBall::correctionRequested, this, [&singleClicks](int) { ++singleClicks; });
+        connect(&ball, &openoffice::AssistantBall::allCorrectionsRequested, this, [&allClicks] { ++allClicks; });
+        ball.showCorrections(QStringLiteral("起草演示文稿"), {
+            {QStringLiteral("第 1 页"), QStringLiteral("封面"), QStringLiteral("封面页")},
+            {QStringLiteral("第 2 页"), QStringLiteral("目录"), QStringLiteral("议程页")},
+            {QStringLiteral("第 3 页"), QStringLiteral("总结"), QStringLiteral("收尾页")}
+        }, QStringLiteral("共 3 页"), true, [] {});
+
+        QList<QPushButton*> stepButtons;
+        for (auto* btn : ball.findChildren<QPushButton*>())
+            if (btn->text() == QStringLiteral("执行")) stepButtons << btn;
+        QCOMPARE(stepButtons.size(), 3);
+        QVERIFY(stepButtons[0]->isEnabled());
+        QVERIFY(!stepButtons[1]->isEnabled());
+
+        QVERIFY(ball.clickCardAction(QStringLiteral("全部执行")));
+        QCOMPARE(allClicks, 1);
+        for (auto* btn : stepButtons) QVERIFY(!btn->isEnabled());
+
+        // Mid-batch completion of step 0 must NOT re-enable step 1 while Run-All is active!
+        ball.markCorrection(0, true);
+        QCOMPARE(stepButtons[0]->text(), QStringLiteral("已执行"));
+        for (auto* btn : stepButtons) QVERIFY(!btn->isEnabled());
+        stepButtons[1]->click();
+        QCOMPARE(singleClicks, 0);
+
+        ball.markCorrection(1, true);
+        ball.markCorrection(2, true);
+        ball.finishAllCorrections();
+        for (auto* btn : stepButtons) {
+            QCOMPARE(btn->text(), QStringLiteral("已执行"));
+            QVERIFY(!btn->isEnabled());
+        }
+    }
+
+    void clarifyingReplyHidesInsertAndPreviewWarnsUnverifiedNumbers()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"),
+                                        {QStringLiteral("completion"), QStringLiteral("tools")})});
+        const QString longClarifying = QStringLiteral(
+            "为了帮您写出更贴合需求、更有针对性的年度工作汇报，请先告诉我以下几个关键问题，方便我为您量身定制内容与版式：\n"
+            "1. 这份工作汇报主要面向哪位领导、管理层还是业务部门团队？\n"
+            "2. 您最希望在汇报中重点突出哪几项阶段性工作成果和关键里程碑事件？\n"
+            "3. 目前是否已经有需要呈现的真实业务数据、客户反馈或财务指标可以提供给我？\n"
+            "4. 这份汇报的预计字数范围、整体语气风格以及排版格式有哪些具体要求？\n"
+            "5. 是否需要在文末预留汇报人、部门、日期或其他必填栏目并用【】留空？\n"
+            "6. 这次汇报是否还有需要管理层协调解决的具体风险点、资源需求或后续推进节点？\n"
+            "7. 您是否希望在文末补充下一阶段的重点工作计划、责任分工和对应的时间安排表？");
+        QVERIFY(longClarifying.size() >= 300);
+        const QString dirtyInsert = QStringLiteral(
+            "好的，我来为您起草以下简报：\n\n"
+            "# 新品简报\n\n产品售价 199 元，预计首月销量增长 45%。<tool_response>{\"ok\":true}</tool_response>\"}}");
+        fake.chats = {
+            FakeOllama::chat({longClarifying}),
+            FakeOllama::chat({}, QStringLiteral("text_insert"), {{QStringLiteral("text"), dirtyInsert}, {QStringLiteral("format"), QStringLiteral("markdown")}}),
+            FakeOllama::chat({QStringLiteral("已写入文档。")})
+        };
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        ControlledEngine engine;
+        engine.answerReads = true;
+        engine.documentText = QStringLiteral("新品定价 199 元。");
+        openoffice::MainWindow window(&engine);
+        auto* panel = window.assistantBall();
+        openFixture(window, engine, "text-table.docx");
+        panel->expand();
+        QTRY_COMPARE(window.localAssistant()->state(), openoffice::LocalAiState::Ready);
+
+        // P5: clarifying question list >= 300 chars must NOT show "插入文档" or "替换全文".
+        panel->submitText(QStringLiteral("帮我写一份汇报"));
+        QTRY_VERIFY(!panel->working() && fake.chatRequests().size() == 1);
+        for (auto* btn : panel->findChildren<QPushButton*>()) {
+            if (!btn->isVisible()) continue;
+            QVERIFY(btn->text() != QStringLiteral("插入文档"));
+            QVERIFY(btn->text() != QStringLiteral("替换全文"));
+        }
+
+        // P2 + P3: text.insert sanitizes protocol fragments/filler AND warns about unverified "45%".
+        panel->submitText(QStringLiteral("写一份新品简报"));
+        QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("草稿含原文未提供的新数字")));
+        QVERIFY(panel->lastMessageText().contains(QStringLiteral("45%")));
+        QVERIFY(!panel->lastMessageText().contains(QStringLiteral("<tool_response>")));
+        QVERIFY(!panel->lastMessageText().contains(QStringLiteral("好的，我来为您起草")));
+        QVERIFY(panel->clickCardAction(QStringLiteral("执行")));
+        QTRY_COMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
+        const QString sentText = engine.lastCommandArguments["text"].toString();
+        QVERIFY(!sentText.contains(QStringLiteral("<tool_response>")));
+        QVERIFY(!sentText.contains(QStringLiteral("好的，我来为您起草")));
+        QVERIFY(!sentText.endsWith(QStringLiteral("\"}}")));
+        engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已插入 28 个字符。"));
+        QTRY_COMPARE(fake.chatRequests().size(), 3);
     }
 
 private:

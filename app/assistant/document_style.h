@@ -73,6 +73,9 @@ SlideVisualStyle slideStyleFor(const QString& id);
 QStringList slideStyleIds();
 QString slideStyleName(const QString& id);
 QString slidePaletteId(const QString& id);
+bool usesStyledSlide(const QJsonObject& args);
+SlideVisualStyle slideDesign(const QJsonObject& args);
+QString readableInk(const QString& ink, const QString& background);
 double contrastRatio(const QString& first, const QString& second);
 
 // What the draft is for, from the kind picked (notice, minutes, plan...) and the words
@@ -109,5 +112,8 @@ struct WordVisualStyle {
     bool magazine() const { return !eyebrow.isEmpty(); }
 };
 WordVisualStyle wordStyleFor(const DocumentStyle& style);
+bool hasWordDesign(const QJsonObject& args);
+DocumentStyle wordBase(const DocumentStyle* style, const QJsonObject& args);
+WordVisualStyle wordDesign(const DocumentStyle& style, const QJsonObject& args);
 
 } // namespace openoffice

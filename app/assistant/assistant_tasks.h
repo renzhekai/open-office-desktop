@@ -78,6 +78,8 @@ std::optional<AssistantCommand> directSheetCommand(const QString& text);
 std::optional<AssistantCommand> directSlideCommand(const QString& text);
 bool unsupportedDocumentLayout(const QString& text);
 bool isQuestion(const QString& request);
+bool isClarifyingReply(const QString& text);
+QStringList unverifiedDraftNumbers(const QString& draft, const QString& source);
 
 // A request about a table: it names one (表格、表头、单元格…) or the cursor is in one,
 // and asks for changes or a check ("看看有没有算错" counts). Then the table is read

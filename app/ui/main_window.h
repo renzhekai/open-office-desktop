@@ -43,6 +43,7 @@ class CreateCard;
 class AiSettingsDialog;
 class McpServer;
 class LocalAssistant;
+class AssistantCoordinator;
 class OfficeEngine;
 enum class DocumentKind;
 enum class EditorAction;
@@ -159,7 +160,7 @@ private:
     void buildInterface();
     void chooseDocument();
     void openSelectedDocument();
-    void createDocument(DocumentKind kind);
+    void createDocument(DocumentKind kind, bool discardChanges = false);
     void saveDocument();
     void saveDocumentAs();
     void answerSaveDestination(const QString& suggestedPath, DocumentKind kind);
@@ -186,13 +187,10 @@ private:
     void runReplaceAfterSave();
     void updateAssistantVisibility(); // the ball shows with an open document page
     void updateAssistantWorking();
-    void askLocalAi(const QString& text);
     void showLocalAiCard();
-    void handleProposedCommand(const AssistantCommand& command);
     QString documentContext() const;
     QString currentDocumentName() const;
     // What a free question is asked with: the document's text and the selection.
-    QString assistantContext(const QString& documentText, const QString& selection) const;
     using CommandDone = std::function<void(const CommandOutcome&)>;
     // done receives the outcome instead of the model; quiet commands show no bubble.
     void runAssistantCommand(const AssistantCommand& command, CommandDone done, bool quiet, const QJsonObject& bodyFormat = {}, bool replaceAll = false);
@@ -200,9 +198,8 @@ private:
     void whenLocalAiReady(std::function<void()> action, bool allowRules = false);
     void refreshQuickActions(); // reads the selection, then offers the matching actions
     void showQuickActionsFor(const QString& selection);
-    void runQuickAction(const QString& id);
     QString previousDraft() const;
-    void placeDraft(const QString& key, const QString& text, bool replace, const QJsonObject& layout = {});
+    void placeDraft(const QString& key, const QString& text, bool replace, const QJsonObject& layout = {}, const QString& extraMaterial = {});
     void startTask(const TaskSpec& spec, const TaskInput& input);
     void finishTask(const QString& id, const QString& text, bool ok, const QString& error);
     void applyCorrection(int index, std::function<void(bool)> done);
@@ -277,6 +274,10 @@ private:
     QAction* m_editorPageAction = nullptr;
     QAction* m_assistantAction = nullptr;
     AssistantBall* m_assistantBall = nullptr;
+    AssistantCoordinator* m_coordinator = nullptr;
+    void connectAssistant();
+    void changeDraftStyle(const QString& text);
+    void showDraftMenu(const QString& id);
     LocalAssistant* m_localAi = nullptr;
     bool m_allowRules = false;
     std::function<void()> m_whenReady; // asked while the local AI was still being detected
@@ -296,6 +297,7 @@ private:
     QList<AssistantCommand> m_edits;
     QString m_editsTitle;
     QList<int> m_correctionState;     // 0 not applied, 1 applied, 2 failed
+    bool m_applyingAllCorrections = false;
     // The table a "修改表格" plan is for, as it was read.
     TableGrid m_planGrid;
     int m_planTable = 0;
@@ -313,9 +315,6 @@ private:
     // "美化表格" in a spreadsheet: the program's plan in the style the weights choose.
     void offerPresentationStyle(const QJsonObject& read, const QString& text, const QString& selected = {});
     void previewPresentation(QList<PlannedEdit> plan, const QString& style);
-    QString m_slideMaterial;
-    QString m_slidePromptKey;
-    QString m_slidePrompt;
     bool offerSheetStyle(const QJsonObject& read, const QString& text, const QString& selected = {});
     void applySheetPlan(const SheetWishPlan& plan, const QString& key, const QString& sheet, int index = 0);
     // The model list: kept up to date; a pick switches (cloud services: asked once first).
@@ -326,8 +325,6 @@ private:
     // A draft's look: the style packs scored for it (weights: prior, scene, preference,
     // exploration), the model's pick among the best, and the pack a document keeps once a
     // draft went in (later inserts there use it too).
-    QList<PlannedEdit> m_styleTargets;
-    bool m_designing = false;
     QString m_draftText;
     QString m_draftTask;
     TaskInput m_draftInput;              // what the draft was written from (for 重写)
@@ -336,12 +333,9 @@ private:
     QList<ScoredStyle> m_styleCandidates; // the ones the model chooses from
     QStringList m_draftShown;            // packs shown for this draft: 换个风格 moves on
     QHash<QString, QString> m_documentStyles; // document -> style pack id
-    DocumentStyle m_currentStyle;        // what currentDocumentStyle() points to
     void offerDraftStyle();
     void showDraftStyle(const StylePack* pack, const QString& why);
-    const DocumentStyle* currentDocumentStyle(); // nullptr: no draft went into this document yet
     QString documentKey() const;
-    void routeTypedRequest(const QString& text, const QString& documentText, const QString& selection, const QString& excerpt);
     void offerDiagnosis(const QString& request, const QString& text, const QJsonObject& outline, bool truncated);
     void confirmDraft(const QString& request, const QString& genre);
     void rememberPreview(const QString& kind, const QString& fact);
@@ -389,9 +383,11 @@ private:
     QString m_openedPath;
     QString m_untitledTitle;  // Display name of a created document until its first save.
     QString m_pendingTitle;
+    QString m_pendingDraftAfterCreate;
+    QString m_pendingPlaceDraft;
+    QString m_pendingPlaceMaterial;
     QHash<int, int> m_untitledCounts; // Per DocumentKind, like Word's 文档1/文档2.
     DocumentKind m_openedKind;
-    QJsonObject m_sheetRead; // the sheet as last read for the model (to check the columns it chooses)
     SaveDestinationChooser m_saveDestinationChooser;
     OpenFilesChooser m_openFilesChooser;
     ExportDestinationChooser m_exportDestinationChooser;

@@ -96,7 +96,10 @@ public:
     QString runningTask() const { return m_task; }
     // Gets the chosen model ready ahead of the first question.
     void warmUp();
-    void commandFinished(const AssistantCommand& command, const CommandOutcome& outcome);
+    bool awaitingTools() const { return !m_pendingTools.isEmpty(); }
+    quint64 batchId() const { return m_batchId; }
+    // 按提案顺序消费，最后一条回执到达后才继续请求模型。
+    void commandFinished(const AssistantCommand& command, const CommandOutcome& outcome, bool userDecision = false);
     void commandDeclined(const AssistantCommand& command);
     void downloadRecommended(); // only on the person's explicit request
     // The AI settings page: built-in models.
@@ -143,6 +146,7 @@ signals:
     void replyStarted();
     void replyDelta(QString text);
     void replyFinished(QString text, bool ok);
+    void commandsProposed(QList<openoffice::AssistantCommand> commands);
     void commandProposed(openoffice::AssistantCommand command);
     void downloadProgress(QString text);
     void taskStarted(QString id);
@@ -191,7 +195,32 @@ private:
     QString m_reviewSource;
     bool m_reviewRetried = false;
     QString m_documentKind;
-    QString m_pendingTool;
+    struct PendingTool {
+        QString id, name;
+        AssistantCommand command;
+        CommandOutcome refusal;
+    };
+    struct TurnOutcome {
+        QString command;
+        QString title;
+        bool write = false;
+        bool ok = false;
+        QString code;
+        QString message;
+    };
+    struct ClampNote {
+        QString rawValue;
+        QString actualText;
+    };
+    void appendReceipt(const CommandOutcome& outcome);
+    void continueBatch(bool userDecision = false);
+    bool repeatedFailure() const;
+    QString verifyFinalReply(QString answer) const;
+    QList<PendingTool> m_pendingTools;
+    QList<TurnOutcome> m_turnOutcomes;
+    QList<ClampNote> m_turnAdjustments;
+    quint64 m_batchId = 0;
+    QJsonArray m_corrections;
     QStringList m_writtenThisTurn; // texts the model put into the document since the person's message
     bool m_changedThisTurn = false; // a command changed the document since the person's message
     quint64 m_chatId = 0;

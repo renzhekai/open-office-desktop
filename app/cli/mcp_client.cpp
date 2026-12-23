@@ -57,6 +57,7 @@ QJsonObject example(const CommandSpec& s)
         if (a.type==ArgumentType::Integer || a.type==ArgumentType::Number) v=qMax(1.0,a.minimum);
         if (a.type==ArgumentType::Address || a.type==ArgumentType::Areas) v="A1:B2";
         if (a.type==ArgumentType::Column) v="A";
+        if (a.type==ArgumentType::Lines) v=QJsonArray{"项目一", "项目二"};
         if (a.type==ArgumentType::Grid) v=QJsonArray{QJsonValue(QJsonArray{"标题"})};
         if (a.name=="path") v=s.name=="document.open" ? "C:/文档/报告.docx" : "C:/文档/报告.pdf";
         if ((a.name=="paragraphs" || a.name=="columns" || a.name=="rows") && a.type==ArgumentType::String) v="1";
@@ -70,7 +71,14 @@ QJsonObject example(const CommandSpec& s)
     if (s.name=="document.headerFooter") values["pageNumbers"]=true;
     if (s.name=="table.style") values["preset"]="threeLine";
     if (s.name=="selection.select") values["paragraph"]=1;
-    if (s.name=="cells.filter") values["top"]=1;
+    if (s.name=="cells.filter") { values["column"]="A"; values["top"]=1; }
+    if (s.name=="cells.validate") { values["range"]="G4:G15"; values["list"]=QJsonArray{"待开始", "进行中", "已完成"}; }
+    if (s.name=="document.addChart") {
+        values["type"]="bar";
+        values["title"]="季度销售";
+        values["categories"]=QJsonArray{"Q1", "Q2"};
+        values["series"]=QJsonArray{QJsonObject{{"name", "营收"}, {"values", QJsonArray{120, 150}}}};
+    }
     if (s.name=="sheet.view") values["gridlines"]=false;
     if (s.name=="cells.conditionalFormat") values["value"]="100";
     if (s.name=="cells.sort") values["by"]="A";
@@ -101,7 +109,7 @@ QJsonValue catalog(const Options& o)
             return obj;
         }
         if (!o.has("kind") || commandFitsDocument(s,o.get("kind")))
-            list.append(QJsonObject{{"name",name},{"title",s.title},{"kind",s.target==CommandTarget::Host ? "any" : s.documents}});
+            list.append(QJsonObject{{"name",name},{"title",s.title},{"kind",s.target==CommandTarget::Host && s.name!="document.applyStyle" ? "any" : s.documents}});
     }
     if (o.command=="tool-help") throw Error{2,"没有这个命令"};
     return list;

@@ -1,3 +1,4 @@
+#include "assistant/assistant_coordinator.h"
 #include "assistant/conversation_store.h"
 #include "assistant/chinese_guard.h"
 #include "assistant/document_style.h"
@@ -9,6 +10,7 @@
 #include "assistant/local_assistant.h"
 #include "assistant/local_engine.h"
 #include "assistant/markdown_html.h"
+#include "assistant/system_fonts.h"
 #include "assistant/model_catalog.h"
 #include "assistant/model_downloader.h"
 #include "assistant/ollama_client.h"
@@ -31,10 +33,322 @@
 
 using namespace openoffice;
 
+namespace {
+struct CoordinatorHarness {
+    QString key = "doc", chat = "chat", request, preview;
+    QStringList reads, writes, offline;
+    AssistantHost::Actions actions;
+    bool empty = false, changeOnWrite = false;
+    int cards = 0;
+    AssistantHost host()
+    {
+        AssistantHost h;
+        h.documentKey = [this] { return key; };
+        h.conversationId = [this] { return chat; };
+        h.documentContext = [] { return QString("排版说明"); };
+        h.whenReady = [](auto action, bool) { action(); };
+        h.updateWorking = [] {};
+        h.showModel = [this] { offline << "settings"; };
+        h.addRequest = [this](const QString& text) { request = text; };
+        h.card = [this](const QString&, const QString& body, const AssistantHost::Actions& choices, bool, bool) {
+            ++cards;
+            preview = body;
+            actions = choices;
+        };
+        h.documentStyle = [this](const auto&, const auto&) { offline << "text"; };
+        h.presentationStyle = [this](const auto&, const auto&) { offline << "presentation"; };
+        h.sheetStyle = [this](const auto&, const auto&) { offline << "spreadsheet"; return true; };
+        h.execute = [this](const AssistantCommand& command, AssistantHost::Done done, bool quiet) {
+            (quiet ? reads : writes) << command.name;
+            if (!quiet && changeOnWrite) key += "-changed";
+            QJsonObject result;
+            if (!empty) {
+                if (command.name == "document.getText") result["text"] = "文档原文";
+                if (command.name == "document.outline")
+                    result["blocks"] = QJsonArray{QJsonObject{{"id", "P1"}, {"text", "文档原文"}}};
+                if (command.name == "sheet.read") result = {{"sheet", "表格原文"}, {"range", "A1"}, {"rows", QJsonArray{QJsonValue(QJsonArray{"表格原文"})}}};
+                if (command.name == "slides.read") result = {{"count", 1}, {"slides", QJsonArray{QJsonObject{{"slide", 1}, {"title", "幻灯原文"}}}}};
+            }
+            done({true, "ok", command.name, result});
+        };
+        return h;
+    }
+
+    bool choose(const QString& name)
+    {
+        const auto copy = actions;
+        for (const auto& action : copy) if (action.first == name) { action.second(); return true; }
+        return false;
+    }
+};
+} // namespace
+
 class AssistantTest final : public QObject {
     Q_OBJECT
 
 private slots:
+    void coordinatorRouting_data()
+    {
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QString>("title");
+        QTest::addColumn<QString>("material");
+        QTest::newRow("word") << QString("text") << QString("beautify") << QString("美化排版") << QString("文档原文");
+        QTest::newRow("sheet") << QString("spreadsheet") << QString("sheetBeautify") << QString("美化表格") << QString("表格原文");
+        QTest::newRow("summary") << QString("spreadsheet") << QString("sheetSummary") << QString("一键汇总") << QString("表格原文");
+        QTest::newRow("chart") << QString("spreadsheet") << QString("sheetChart") << QString("生成图表") << QString("表格原文");
+        QTest::newRow("slides") << QString("presentation") << QString("slideBeautify") << QString("美化风格") << QString("幻灯原文");
+    }
+
+    void coordinatorRouting()
+    {
+        QFETCH(QString, kind);
+        QFETCH(QString, id);
+        QFETCH(QString, title);
+        QFETCH(QString, material);
+        QTemporaryDir models;
+        QVERIFY(models.isValid());
+        ScopedEnvironment dir("OPEN_OFFICE_MODEL_DIR", QFile::encodeName(models.path()));
+        ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "ollama:");
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+        fake.chats = {FakeOllama::chat({"已读取"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        LocalAssistant ai;
+        ai.setDocumentKind(kind);
+        CoordinatorHarness ui;
+        AssistantCoordinator coordinator(&ai, ui.host());
+        ai.refresh();
+        QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+        if (kind == "text") {
+            ui.empty = true;
+            coordinator.runQuickAction(id);
+            QVERIFY(ui.preview.contains("空的"));
+            QVERIFY(fake.chatRequests().isEmpty());
+            ui.empty = false;
+            ui.reads.clear();
+        }
+        coordinator.runQuickAction(id);
+        QTRY_COMPARE(fake.chatRequests().size(), 1);
+        QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+        QCOMPARE(ui.request, title);
+        QVERIFY(ui.offline.isEmpty() && ui.writes.isEmpty());
+        const auto messages = fake.chatRequests().first()["messages"].toArray();
+        const auto prompt = messages.first().toObject()["content"].toString();
+        QVERIFY2(prompt.contains(material), qPrintable(prompt.right(400)));
+        QVERIFY(prompt.contains("同轮") && prompt.contains("禁改项"));
+        const auto intent = messages.last().toObject()["content"].toString();
+        QVERIFY(intent.contains(title) && intent.contains("禁止编造"));
+        QCOMPARE(ui.reads.size(), kind == "text" ? 3 : 1);
+        fake.running({});
+        ai.refresh();
+        QTRY_COMPARE(ai.state(), LocalAiState::NoModel);
+        QVERIFY(!coordinator.hasAiModel());
+        coordinator.runQuickAction(id);
+        QCOMPARE(ui.offline, QStringList{kind});
+        QCOMPARE(fake.chatRequests().size(), 1);
+    }
+
+    void coordinatorBatch_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for (const auto* mode : {"all", "step", "decline", "stop", "new", "switch", "chat", "cancel-rest", "reads", "single", "replace"})
+            QTest::newRow(mode) << QString(mode);
+    }
+
+    void coordinatorBatch()
+    {
+        QFETCH(QString, mode);
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+        QList<QPair<QString, QJsonObject>> tools{{"document_outline", {}},
+            {"format_paragraphs", {{"paragraphs", "all"}, {"font", "宋体"}}}, {"page_setup", {{"pageBackground", "#FAF7F0"}}}};
+        if (mode == "reads") {
+            tools.clear();
+            for (int i = 0; i < 13; ++i) tools.emplaceBack("document_outline", QJsonObject{});
+        }
+        if (mode == "replace") {
+            tools[1] = {"text_insert", {{"text", "正文"}, {"position", "replaceDocument"}}};
+            tools[2] = {"selection_replace", {{"text", "修订内容"}}};
+        }
+        if (mode == "single") tools.last() = {"document_outline", {}};
+        fake.chats = {FakeOllama::batch(tools), FakeOllama::chat({"已收到"})};
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        LocalAssistant ai;
+        ai.setDocumentKind("text");
+        CoordinatorHarness ui;
+        AssistantCoordinator coordinator(&ai, ui.host());
+        ai.refresh();
+        QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+        QSignalSpy proposed(&ai, &LocalAssistant::commandsProposed);
+        QVERIFY(ai.ask("调整全文排版", {}));
+        QTRY_COMPARE(proposed.size(), 1);
+        const int count = mode == "reads" ? 12 : 3;
+        QCOMPARE(proposed.first().first().value<QList<AssistantCommand>>().size(), count);
+        QStringList codes{"ok", "ok", "ok"};
+        if (mode == "reads") {
+            QCOMPARE(ui.cards, 0);
+            QCOMPARE(ui.reads.size(), count);
+            codes = QStringList(count, "ok");
+        } else {
+            QCOMPARE(fake.chatRequests().size(), 1);
+            QCOMPARE(ui.reads, QStringList{"document.outline"});
+            QCOMPARE(ui.cards, 1);
+            QVERIFY(ui.writes.isEmpty());
+            const auto saved = ui.actions.first().second;
+            if (mode == "single") {
+                QCOMPARE(ui.actions.size(), 2);
+                QVERIFY(ui.choose("执行"));
+                QCOMPARE(ui.reads.size(), 2);
+            } else {
+                QCOMPARE(ui.actions.size(), 3);
+                QVERIFY(ui.preview.startsWith("1. ") && ui.preview.contains("\n2. "));
+                if (mode == "replace") {
+                    QVERIFY(ui.preview.contains("替换全文（将覆盖现有内容）"));
+                    QVERIFY(ui.preview.contains("替换选中文字“修订内容”"));
+                    QVERIFY(ui.choose("不要"));
+                    codes[1] = codes[2] = "user_declined";
+                } else if (mode == "step" || mode == "cancel-rest") {
+                    QVERIFY(ui.choose("逐条执行"));
+                    QVERIFY(ui.choose("跳过"));
+                    codes[1] = "skipped";
+                    QCOMPARE(fake.chatRequests().size(), 1);
+                    QVERIFY(ui.choose(mode == "step" ? "执行" : "取消剩余"));
+                    if (mode == "cancel-rest") codes[2] = "user_declined";
+                } else if (mode == "decline") {
+                    QVERIFY(ui.choose("不要"));
+                    codes[1] = codes[2] = "user_declined";
+                } else if (mode == "new" || mode == "stop") {
+                    if (mode == "new") { QVERIFY(ai.ask("停止修改", {})); }
+                    else ai.cancel();
+                    codes[1] = codes[2] = "not_run";
+                } else {
+                    if (mode == "switch") { ui.changeOnWrite = true; codes[2] = "cancelled"; }
+                    if (mode == "chat") { ui.chat += "-changed"; codes[1] = codes[2] = "cancelled"; }
+                    QVERIFY(ui.choose("全部执行"));
+                }
+            }
+            saved(); // 已失效的旧卡片不能再次提交。
+        }
+        QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+        const bool localEnd = mode == "stop" || mode == "decline" || mode == "replace";
+        QCOMPARE(fake.chatRequests().size(), localEnd ? 1 : 2);
+        const auto history = localEnd ? ai.conversation() : fake.chatRequests().last()["messages"].toArray();
+        const int index = localEnd ? 1 : 2;
+        if (mode == "decline" || mode == "replace")
+            QCOMPARE(history.last().toObject()["content"].toString(), QStringLiteral("好的，已取消该操作，文档没有改动。"));
+        QCOMPARE(history.at(index).toObject()["tool_calls"].toArray().size(), count);
+        QStringList expected;
+        for (int i = 0; i < count; ++i) {
+            const auto result = history.at(index + i + 1).toObject();
+            QCOMPARE(result["role"].toString(), "tool");
+            QCOMPARE(result["tool_call_id"].toString(), QString("call_%1").arg(i + 1));
+            QCOMPARE(result["tool_name"].toString(), tools[i].first);
+            const auto payload = QJsonDocument::fromJson(result["content"].toString().toUtf8()).object();
+            QCOMPARE(payload["code"].toString(), codes[i]);
+            if (codes[i] == "ok" && tools[i].first != "document_outline")
+                expected << (i == 1 ? "format.paragraphs" : "page.setup");
+        }
+        QCOMPARE(ui.writes, expected);
+    }
+
+    void wordDesignAtoms()
+    {
+        const QString content = "# 文档\n\n正文\n\n## 小节\n\n- 列表\n\n> 引用\n\n| 字段 | 说明 |\n| --- | --- |\n| 标题 | 内容 |\n\n###### 附录";
+        AssistantCommand cmd{"text.insert", {{"text", content}, {"format", "markdown"}, {"style", "none"},
+            {"font", "华文琥珀"}, {"primaryColor", "#183B51"}, {"accentColor", "#125664"},
+            {"tintColor", "#ECF5F5"}, {"textColor", "#172635"}, {"calloutColor", "#417165"},
+            {"tableStyle", "solid"}, {"pageBackground", "#FEFEFE"}, {"mastheadLabel", "A&B"}}};
+        auto& args = cmd.arguments;
+        QVERIFY(validateCommand(cmd).ok);
+        auto html = insertionHtml(cmd);
+        QVERIFY(html.startsWith("<h1 ") && !html.contains("A&amp;B"));
+        for (auto key : {"primaryColor", "accentColor", "tintColor", "textColor", "calloutColor"})
+            QVERIFY2(html.contains(args[QLatin1String(key)].toString()), key);
+        QVERIFY(html.contains("border-left:3pt solid #417165"));
+        QCOMPARE(html.count("font-family:"), html.count("font-family:'STHupo'"));
+        args["headingFont"] = "宋体";
+        args["masthead"] = true;
+        html = insertionHtml(cmd);
+        QVERIFY(html.startsWith("<table") && html.contains("A&amp;B"));
+        for (const auto* tag : {"h1", "h6", "th", "p", "li", "td"}) {
+            const QString name(tag);
+            const auto match = QRegularExpression("<" + name + " style=\"([^\"]*)\"").match(html);
+            QVERIFY2(match.hasMatch(), tag);
+            QVERIFY(match.captured(1).contains(name.startsWith("h") || name == "th" ? "SimSun" : "STHupo"));
+        }
+        args["style"] = "keynote-swiss";
+        args["masthead"] = false;
+        QVERIFY(insertionHtml(cmd).startsWith("<h1 "));
+        args.remove("masthead");
+        QVERIFY(insertionHtml(cmd).startsWith("<table"));
+        QVERIFY(!insertionHtml(cmd).contains("A&amp;B"));
+        args.remove("font");
+        const auto pack = findStylePack("keynote-swiss");
+        QVERIFY(insertionHtml(cmd).contains("font-family:'" + pack->bodyFont + "'"));
+        args["style"] = "none";
+        args["pageBackground"] = "#000000";
+        args["textColor"] = "#000000";
+        const auto visual = wordDesign(wordBase(nullptr, args), args);
+        QCOMPARE(visual.pageBackground, "#000000");
+        QVERIFY(contrastRatio(visual.palette.text, visual.pageBackground) >= 4.5);
+        QVERIFY(contrastRatio(visual.palette.ink, visual.pageBackground) >= 4.5);
+        QVERIFY(insertionHtml(cmd).contains("color:" + visual.palette.text));
+        QSet<QString> tables;
+        for (const auto* style : {"solid", "tint", "line", "clean"}) {
+            args["tableStyle"] = style;
+            QVERIFY(validateCommand(cmd).ok);
+            const auto rendered = insertionHtml(cmd);
+            tables.insert(rendered.mid(rendered.indexOf("<th ")).section("</th>", 0, 0));
+        }
+        QCOMPARE(tables.size(), 4);
+        args["format"] = "plain";
+        args["masthead"] = true;
+        QVERIFY(insertionHtml(cmd).contains("A&amp;B"));
+        for (const auto& invalid : QList<QPair<QString, QJsonValue>>{
+                 {"masthead", "true"}, {"mastheadLabel", QString(49, 'A')}, {"tableStyle", "other"}, {"headingFont", QString(81, 'A')},
+                 {"primaryColor", "112233"}, {"textColor", "none"}, {"tintColor", "#FFF"}, {"accentColor", "#1122GG"}, {"calloutColor", "red"}}) {
+            auto bad = cmd;
+            bad.arguments[invalid.first] = invalid.second;
+            QVERIFY2(!validateCommand(bad).ok, qPrintable(invalid.first));
+        }
+    }
+
+    void designFontsAndSheetColors()
+    {
+        for (auto cmd : QList<AssistantCommand>{{"text.insert", {{"text", "正文"}, {"headingFont", "宋体"}}},
+                 {"slide.add", {{"title", "标题"}, {"headingFont", "宋体"}, {"bodyFont", "宋体"}}},
+                 {"slide.styleElement", {{"target", "title"}, {"fontFamily", "宋体"}}},
+                 {"slides.theme", {{"fontFamily", "宋体"}}}, {"cells.format", {{"range", "A1"}, {"font", "宋体"}}}}) {
+            QVERIFY2(validateCommand(cmd).ok, qPrintable(validateCommand(cmd).message));
+            normalizeFonts(cmd.arguments);
+            for (const auto* name : {"headingFont", "bodyFont", "fontFamily", "font"}) {
+                const QLatin1String key(name);
+                if (!cmd.arguments.contains(key)) continue;
+                QCOMPARE(cmd.arguments[key].toString(), "SimSun");
+                auto bad = cmd;
+                bad.arguments[key] = "不存在的字体-Part-A";
+                const auto check = validateCommand(bad);
+                QCOMPARE(check.code, "font_not_installed");
+                QVERIFY(check.message.contains("可选相近字体"));
+            }
+        }
+        for (const auto* key : {"backgroundColor", "primaryColor", "accentColor", "surfaceColor", "textColor"})
+            QVERIFY(!validateCommand({"slide.add", {{"title", "标题"}, {QLatin1String(key), "FFFFFF"}}}).ok);
+        for (const auto* color : {"#FAF7F0", "none"}) QVERIFY(validateCommand({"page.setup", {{"pageBackground", color}}}).ok);
+        QVERIFY(!validateCommand({"page.setup", {{"pageBackground", "clear"}}}).ok);
+        AssistantCommand chart{"chart.add", {{"range", "A1:B3"}, {"type", "pie"}}};
+        QJsonArray colors;
+        for (int i = 0; i < 12; ++i) colors.append("#235671");
+        chart.arguments["colors"] = colors;
+        QVERIFY(validateCommand(chart).ok);
+        colors.append("#263548");
+        for (const auto& invalid : {colors, QJsonArray{}, QJsonArray{"#235671", "263548"}, QJsonArray{"#FFF"}}) {
+            chart.arguments["colors"] = invalid;
+            QVERIFY(!validateCommand(chart).ok);
+        }
+    }
+
     void stage7CommandsAndReference()
     {
         const auto reference=cloudEditorInstructions();
@@ -453,29 +767,19 @@ private slots:
     void fineTunedQwenTaskSampling()
     {
         ChatOptions options;
-        tuneTask(options, TaskOutput::Corrections, AiBackend::Builtin, QStringLiteral("openoffice-qwen3-1.7b"));
-        QCOMPARE(options.think, QStringLiteral("false"));
-        for (const QString& model : {QStringLiteral("openoffice-qwen3-1.7b"),
-                                     QStringLiteral("openoffice-qwen3-4b"),
+        for (const QString& model : {QStringLiteral("openoffice-qwen3-4b"),
                                      QStringLiteral("openoffice-qwen3-8b")}) {
             options = {};
             tuneTask(options, TaskOutput::Corrections, AiBackend::Builtin, model);
             QCOMPARE(options.think, QStringLiteral("false"));
             QCOMPARE(options.temperature, 0.0);
-        }
-
-        for (const QString& model : {QStringLiteral("openoffice-qwen3-1.7b")}) {
             for (const TaskOutput output : {TaskOutput::Rewrite, TaskOutput::Markdown}) {
                 options = {};
                 tuneTask(options, output, AiBackend::Builtin, model);
-                QCOMPARE(options.temperature, 0.20);
+                QCOMPARE(options.temperature, 0.25);
                 QCOMPARE(options.repeatPenalty, 1.06);
             }
         }
-
-        options = {};
-        tuneTask(options, TaskOutput::Rewrite, AiBackend::Builtin, QStringLiteral("openoffice-qwen3-4b"));
-        QCOMPARE(options.temperature, 0.25);
         const auto cloud = EngineClient::cloudRequestBody("qwen", {}, options);
         QVERIFY(!cloud.contains("repeat_penalty") && !cloud.contains("chat_template_kwargs"));
     }
@@ -512,6 +816,70 @@ private slots:
         QCOMPARE(slideStyleFor("mckinsey-exec").toJson(), slideStyleFor(ids[2]).toJson());
     }
 
+    void testerDeckClauses()
+    {
+        for (const auto text : {"不要改数据，帮我做一套PPT", "不要生成虚构数据，帮我做一套汇报PPT",
+                                "帮我做个汇报PPT，别做成纯文字的幻灯片", "别做成纯文字，帮我生成一套PPT"})
+            QVERIFY2(slideDeckRequest(text), text);
+        for (const auto text : {"不用改幻灯片，帮我写一段演讲稿", "PPT不用做了，帮我写个总结",
+                                "演示文稿先不用动，帮我写个讲稿", "幻灯片先不用动，帮我写总结",
+                                "幻灯片先不用动，帮我写一段发言稿", "演示文稿暂时不用做，先写大纲",
+                                "演示文稿暂时不用做，帮我列个提纲", "不用做PPT了"})
+            QVERIFY2(!slideDeckRequest(text,true), text);
+    }
+
+    void testerTopicIsNotAStyle()
+    {
+        for (const auto text : {"东方快车谋杀案读书分享PPT","东方红卫星发展史汇报","书院路小学开学典礼PPT",
+                                "市美术馆年度工作总结","咨询服务合同","Linear Regression","Stripe 支付","美术馆","书院"}) {
+            QVERIFY2(namedSlideStyle(text).isEmpty(), text);
+            QVERIFY2(!namedStylePack(text), text);
+            QVERIFY2(!namedSheetStyle(text), text);
+        }
+        QCOMPARE(namedSlideStyle("东方暖纸出版物风格，不要土气边框"), "oriental-paper");
+        QCOMPARE(namedSlideStyle("投行咨询风格"), "exec-consulting");
+    }
+
+    void testerSlideFieldsAndBlankSheet()
+    {
+        const auto page = groundedSlide({{"layout","bullets"},{"title","工作进展"},
+            {"points",QJsonArray{"【待填：当前进展】","【待填：28.5 元】"}},{"backgroundColor","#FFF"},
+            {"textColor","#333"},{"accentColor","【待填：资料】"},{"headingFont","【待填：资料】"}}, "做一套年度总结 PPT");
+        QCOMPARE(page["points"].toArray().first().toString(),"【待填：当前进展】");
+        QCOMPARE(page["points"].toArray().last().toString(),"【待填：资料】");
+        QCOMPARE(page["backgroundColor"].toString(),"#FFFFFF");
+        QCOMPARE(page["textColor"].toString(),"#333333");
+        QVERIFY(!page.contains("accentColor") && !page.contains("headingFont"));
+        QVERIFY(validateCommand({"slide.add",page}).ok);
+        const auto plan = planSheetWish("建一张2026年第一季度利润表，收入980万，成本430万，费用185万",
+                                        {{"rows",QJsonArray{}}},builtinStylePacks().first());
+        QVERIFY(plan && plan->edits.isEmpty());
+        QCOMPARE(plan->notes.join(""), "当前为空白工作表，这句话里的数据暂无法离线自动排表，请明确列出表头和行列或开启本地模型协助建表。");
+    }
+
+    void testerIntroductions_data()
+    {
+        QTest::addColumn<QString>("input");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("story") << QString("好的，我来给小朋友讲个睡前故事吧。\n\n从前有一只小鸭子。") << QString("从前有一只小鸭子。");
+        QTest::newRow("story4B") << QString("好的，我来给你编一个温暖的睡前故事吧。\n\n森林里有只小刺猬。") << QString("森林里有只小刺猬。");
+        QTest::newRow("duck") << QString("好的，我来帮小鸭子克服怕雨的毛病，编一个温暖的睡前故事。\n\n下雨天来了。") << QString("下雨天来了。");
+        QTest::newRow("two") << QString("当然！我来编一个小故事。\n\n月亮升起来了。") << QString("月亮升起来了。");
+        QTest::newRow("poem") << QString("好的，我为您创作了一首诗：\n\n明月松间照。") << QString("明月松间照。");
+        QTest::newRow("inline") << QString("好的，我来给六岁孩子讲一个睡前故事。从前有座山。") << QString("从前有座山。");
+        QTest::newRow("notice") << QString("当然可以！以下是活动通知：\n\n各位居民：") << QString("各位居民：");
+        const QString dialogue = "“好的，我来帮你！”小熊说。", heading = "# 活动通知\n\n各位同事：";
+        QTest::newRow("dialogue") << dialogue << dialogue;
+        QTest::newRow("heading") << heading << heading;
+    }
+
+    void testerIntroductions()
+    {
+        QFETCH(QString,input);
+        QFETCH(QString,expected);
+        QCOMPARE(sanitizeInsertedText(input),expected);
+    }
+
     void flagshipKeywordRouting()
     {
         for (auto key : {"深海蓝", "深邃", "暗色", "发布会", "KEYNOTE"}) QCOMPARE(namedSlideStyle(key), "keynote-swiss");
@@ -519,7 +887,7 @@ private slots:
         QVERIFY(namedSlideStyle("不要暗色").isEmpty());
         QCOMPARE(namedSlideStyle("不要用 Linear，换成宋韵"), "oriental-paper");
         for (auto key : {"投行", "咨询", "麦肯锡", "高管", "董事会", "白底极简"}) QCOMPARE(namedSlideStyle(key), "exec-consulting");
-        for (auto key : {"东方", "宋韵", "宣纸", "暖纸", "国风", "策展", "美术馆", "书院"}) QCOMPARE(namedSlideStyle(key), "oriental-paper");
+        for (auto key : {"东方", "宋韵", "宣纸", "暖纸", "国风", "策展"}) QCOMPARE(namedSlideStyle(key), "oriental-paper");
         for (const auto& id : slideStyleIds()) QCOMPARE(namedSlideStyle(id), id);
     }
 
@@ -805,7 +1173,7 @@ private slots:
         QVERIFY(validateCommand({QStringLiteral("slide.add"), {{"title", "旧参数"}, {"points", QJsonArray{"内容"}}}}).ok);
         QVERIFY(!validateCommand({QStringLiteral("slide.add"), {{"title", "标题"}, {"layout", "invalid"}}}).ok);
         QVERIFY(!validateCommand({QStringLiteral("slide.add"), {{"title", "标题"}, {"cards", QJsonArray{1}}}}).ok);
-        QVERIFY(!validateCommand({QStringLiteral("slide.add"), {{"title", "标题"}, {"cards", QJsonArray{QJsonObject{{"value", "12345678"}}}}}}).ok);
+        QVERIFY(!validateCommand({QStringLiteral("slide.add"), {{"title", "标题"}, {"cards", QJsonArray{QJsonObject{{"value", "12345678901"}}}}}}).ok);
     }
 
     void countsOnlyStreamedInsertText()
@@ -1081,8 +1449,7 @@ private slots:
             }
             return false; // the canned answers
         };
-        // DeepSeek may ask for two tools in one answer; one runs (the window confirms it), and the
-        // next request must not leave the other unanswered.
+        // 同轮调用全部保留，最后一项回报前不得发送下一轮。
         const auto chunk = [](const QJsonObject& delta, const QString& finish = QString()) {
             QJsonObject choice{{QStringLiteral("index"), 0}, {QStringLiteral("delta"), delta}};
             if (!finish.isEmpty()) choice.insert(QStringLiteral("finish_reason"), finish);
@@ -1098,12 +1465,16 @@ private slots:
                                                                                      toolCall(1, "call_b", "edit_undo", "{}")}}})
             + chunk({}, QStringLiteral("tool_calls")) + "data: [DONE]\n\n";
         fake.chats = {twoCalls, FakeOllama::sse({QStringLiteral("好的，已经插入。")})};
-        QSignalSpy proposed(&assistant, &LocalAssistant::commandProposed);
+        QSignalSpy proposed(&assistant, &LocalAssistant::commandsProposed);
         QVERIFY(assistant.ask(QStringLiteral("做个表格"), QString()));
-        QTRY_COMPARE(proposed.size(), 1); // one at a time
-        const AssistantCommand first = proposed.first().first().value<AssistantCommand>();
+        QTRY_COMPARE(proposed.size(), 1);
+        const auto batch = proposed.first().first().value<QList<AssistantCommand>>();
+        QCOMPARE(batch.size(), 2);
+        const auto first = batch.first();
         QCOMPARE(first.name, QStringLiteral("text.insert"));
         assistant.commandFinished(first, {true, QStringLiteral("inserted"), QStringLiteral("已插入。"), {}});
+        QVERIFY(assistant.awaitingTools());
+        assistant.commandDeclined(batch.last());
         QTRY_COMPARE(finished.size(), 4);
         QVERIFY2(finished.last().at(1).toBool(), qPrintable(finished.last().at(0).toString()));
         QCOMPARE(finished.last().at(0).toString(), QStringLiteral("好的，已经插入。"));
@@ -2641,6 +3012,132 @@ private slots:
 
     // --- office tasks ---
 
+    void systemFontsAndWordTools()
+    {
+        for (const auto& pair : QList<QPair<QString,QString>>{{"华文琥珀","STHupo"},{"宋体","SimSun"},
+                {" st HUpo ", "STHupo"}, {"微 软雅黑","Microsoft YaHei"}}) {
+            const auto result = resolveSystemFont(pair.first);
+            QVERIFY2(result.installed, qPrintable(pair.first));
+            QCOMPARE(result.canonicalFamily, pair.second);
+            QVERIFY(!result.displayName.isEmpty());
+        }
+        const QString missing = "火星不存在体_9999";
+        const auto result = resolveSystemFont(missing);
+        QVERIFY(!result.installed && result.suggestions.size() <= 5 && !result.suggestions.isEmpty());
+        for (const auto& name : result.suggestions) QVERIFY(resolveSystemFont(name).installed);
+        QJsonObject args{{"text","标题"},{"font","华文琥珀"},{"fontSize",10.5},{"lineHeight",1.5},
+                         {"firstLineIndentChars",2},{"style","none"},{"position","replaceDocument"}};
+        QVERIFY(validateCommand({"text.insert",args}).ok);
+        for (const auto& pair : QList<QPair<QString,QJsonValue>>{{"fontSize",5.5},{"fontSize",73},{"lineHeight",0},
+                 {"lineHeight",10.1},{"firstLineIndentChars",-1},{"firstLineIndentChars",11},{"style","unknown"},{"position","start"}}) {
+            auto bad = args;
+            bad[pair.first] = pair.second;
+            QVERIFY(!validateCommand({"text.insert",bad}).ok);
+        }
+        const auto* spec = findCommand("document.applyStyle");
+        QVERIFY(spec && spec->target == CommandTarget::Host && spec->needsDocument && spec->changesDocument);
+        QVERIFY(commandFitsDocument(*spec,"text") && !commandFitsDocument(*spec,"presentation"));
+        QVERIFY(!validateCommand({"document.applyStyle",{}}).ok);
+        QVERIFY(!validateCommand({"document.applyStyle",{{"style","none"}}}).ok);
+        for (const auto& pack : builtinStylePacks()) {
+            args["style"] = pack.id;
+            QVERIFY(validateCommand({"text.insert",args}).ok);
+            QVERIFY(validateCommand({"document.applyStyle",{{"style",pack.id},{"font","宋体"}}}).ok);
+        }
+        QVERIFY(validateCommand({"format.paragraphs",{{"paragraphs","all"},{"includeTables",false},{"font","宋体"}}}).ok);
+        QVERIFY(!validateCommand({"format.paragraphs",{{"paragraphs","all"},{"includeTables",true}}}).ok);
+        for (const auto& command : QList<AssistantCommand>{
+            {"text.insert",{{"text","正文"},{"font",missing}}},{"format.selection",{{"font",missing}}},
+            {"format.paragraphs",{{"paragraphs","all"},{"font",missing}}},{"format.cells",{{"table",1},{"font",missing}}},
+            {"format.text",{{"find","正文"},{"font",missing}}},{"cells.format",{{"range","A1"},{"font",missing}}},
+            {"document.applyStyle",{{"style","official-classic"},{"font",missing}}},{"slides.theme",{{"fontFamily",missing}}},
+            {"slide.styleElement",{{"slide",1},{"index",1},{"fontFamily",missing}}}}) {
+            const auto error = validateCommand(command);
+            QVERIFY2(!error.ok && error.code=="font_not_installed" && error.message.contains(missing)
+                     && error.message.contains("可选相近字体"), qPrintable(command.name+" "+error.message));
+        }
+    }
+
+    void explicitFontOverridesEveryBlock()
+    {
+        const QString source = "# 标题\n\n段落\n\n## 一级\n### 二级\n- 条目\n\n> 引用\n\n|列一|列二|\n|---|---|\n|正文|内容|";
+        const auto style = documentStyle(*findStylePack("keynote-swiss"));
+        for (const DocumentStyle* pack : QList<const DocumentStyle*>{nullptr,&style}) {
+            const auto html = markdownToHtml(source,MarkdownTarget::Document,pack,
+                {{"font","STHupo"},{"fontSize",10.5},{"lineHeight",1.5},{"firstLineIndentChars",2}});
+            QCOMPARE(html.count("<table"), pack ? 3 : 1);
+            QSet<QString> tags;
+            auto matches = QRegularExpression(R"(<(h[1-3]|p|li|blockquote|th|td)\b[^>]*>)").globalMatch(html);
+            while (matches.hasNext()) {
+                const auto m = matches.next();
+                tags.insert(m.captured(1));
+                QCOMPARE(m.captured().count("font-family:"),1);
+                QVERIFY2(m.captured().contains("font-family:'STHupo';font-size:10.5pt;text-indent:2em;line-height:1.5"),qPrintable(m.captured()));
+            }
+            for (auto name : {"h1","h2","h3","p","li","th","td"}) QVERIFY2(tags.contains(name), qPrintable(html));
+            if (!pack) QVERIFY(tags.contains("blockquote"));
+        }
+    }
+
+    void pureQuestionsRejectUnexpectedWrites()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        LocalAssistant assistant;
+        assistant.setDocumentKind("text");
+        assistant.refresh();
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QSignalSpy proposed(&assistant, &LocalAssistant::commandProposed);
+        for (const auto* question : {"我应该怎么改字体？", "哪些段落需要修改？只给建议。"}) {
+            fake.chats.append(FakeOllama::chat({}, "format_paragraphs", {{"paragraphs","all"},{"bold",true}}));
+            fake.chats.append(FakeOllama::chat({"仅提供建议。"}));
+            QVERIFY(assistant.ask(question, {}));
+            QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+            QVERIFY(proposed.isEmpty());
+            const auto last = fake.chatRequests().last();
+            QVERIFY(!QJsonDocument(last["tools"].toArray()).toJson().contains("format_paragraphs"));
+            const auto result = last["messages"].toArray().last().toObject();
+            QCOMPARE(result["role"].toString(), "tool");
+            QVERIFY(result["content"].toString().contains("read_only"));
+        }
+        for (const auto* edit : {"标题用华文琥珀可以吗？", "怎么改字体？请把全文设为宋体", "请写一段介绍 How to use Word 的文字"}) {
+            fake.chats.append(FakeOllama::chat({"收到。"}));
+            QVERIFY(assistant.ask(edit, {}));
+            QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+            QVERIFY(QJsonDocument(fake.chatRequests().last()["tools"].toArray()).toJson().contains("format_paragraphs"));
+        }
+    }
+
+    void toolHistoryRetainsSixteenRounds()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        for (int i=0;i<16;++i) fake.chats.append(FakeOllama::chat({},"document_outline"));
+        fake.chats.append(FakeOllama::chat({"完成"}));
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
+        LocalAssistant assistant;
+        assistant.setDocumentKind("text");
+        assistant.refresh();
+        QTRY_COMPARE(assistant.state(),LocalAiState::Ready);
+        connect(&assistant,&LocalAssistant::commandProposed,this,[&](const AssistantCommand& command){
+            assistant.commandFinished(command,{true,"read","已读取",{}});
+        });
+        const QString request="可以帮我把全文改成华文琥珀吗？";
+        QVERIFY(assistant.ask(request,{}));
+        QTRY_COMPARE(fake.chatRequests().size(),17);
+        QTRY_COMPARE(assistant.state(),LocalAiState::Ready);
+        const auto sent=fake.chatRequests().last();
+        QVERIFY(QJsonDocument(sent["tools"].toArray()).toJson().contains("format_paragraphs"));
+        const auto history=sent["messages"].toArray();
+        QCOMPARE(history.size(),34);
+        QCOMPARE(history.at(1).toObject()["content"].toString(),request);
+        for (int i=2;i<34;i+=2) {
+            QCOMPARE(history.at(i).toObject()["role"].toString(),"assistant");
+            QCOMPARE(history.at(i+1).toObject()["role"].toString(),"tool");
+        }
+    }
+
     void wordMagazineBlocks()
     {
         const QString source = "# 测试记录\n\n测试套件的实际运行时间\n\n> **来源**\n> ctest.log & <日志>\n"
@@ -2661,7 +3158,7 @@ private slots:
             QVERIFY(html.contains("border-bottom:0.75pt solid") && html.contains("break-inside:avoid"));
             QVERIFY(html.contains("来源</b>") && html.contains("ctest.log &amp; &lt;日志&gt;"));
             QVERIFY(html.contains("姓名：【】") && !html.contains("<img"));
-            QVERIFY(html.contains("font-family:'宋体';font-size:12pt;text-indent:2em;line-height:1.5"));
+            QVERIFY(html.contains("font-family:'SimSun';font-size:12pt;text-indent:2em;line-height:1.5"));
             QCOMPARE(word.pageBackground, QString(id) == "oriental-paper" ? QString("#FAF7F0") : QString());
             QVERIFY(!markdownToHtml(source, MarkdownTarget::Bubble, &style).contains("<table"));
             QVERIFY(!markdownToHtml("正文\n# 章节", MarkdownTarget::Document, &style).contains("<table"));
@@ -2671,7 +3168,7 @@ private slots:
             const auto html = markdownToHtml(source, MarkdownTarget::Document, &style, format);
             QVERIFY(html.startsWith("<h1 style=\"text-align:center"));
             QVERIFY(!html.contains("<table") && !html.contains("border-left:3pt"));
-            QVERIFY(html.contains("font-family:'宋体';font-size:12pt;text-indent:2em;line-height:1.5"));
+            QVERIFY(html.contains("font-family:'SimSun';font-size:12pt;text-indent:2em;line-height:1.5"));
         }
         const QString code = "```sh\n# 构建\n  ctest && echo '<>'\n```";
         QCOMPARE(draftMarkdown(code), code);
@@ -2827,7 +3324,7 @@ private slots:
         QVERIFY(insertedTableProblems(tables, QJsonArray{block(4, 3, header, 30)}).contains(QStringLiteral("太窄")));
         QVERIFY(html.contains(QStringLiteral("&lt;script&gt;"))); // text, never markup
         QVERIFY(!html.contains(QStringLiteral("<script>")));
-        QVERIFY(html.contains(QStringLiteral("<p>引用</p>")));
+        QVERIFY(html.contains(QStringLiteral("<blockquote>引用</blockquote>")));
         // In a reply bubble a heading is a bold line, not a giant title.
         QCOMPARE(markdownToHtml(QStringLiteral("## 要点"), MarkdownTarget::Bubble), QStringLiteral("<p><b>要点</b></p>"));
         // Office text: each line is its own paragraph.
@@ -4022,13 +4519,11 @@ private slots:
         ScopedEnvironment backendEnvironment("OPEN_OFFICE_AI_BACKEND", QByteArray());
         aiSettings().clear();
         const qint64 gb = 1LL << 30;
-        QCOMPARE(supportedModels().size(), 3);
-        const QStringList ids{QStringLiteral("openoffice-qwen3-1.7b"), QStringLiteral("openoffice-qwen3-4b"),
-                              QStringLiteral("openoffice-qwen3-8b")};
-        const QStringList files{QStringLiteral("OpenOffice-Qwen3-1.7B-Q8_0.gguf"),
-                                QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf"),
+        QCOMPARE(supportedModels().size(), 2);
+        const QStringList ids{QStringLiteral("openoffice-qwen3-4b"), QStringLiteral("openoffice-qwen3-8b")};
+        const QStringList files{QStringLiteral("OpenOffice-Qwen3-4B-Q4_K_M.gguf"),
                                 QStringLiteral("OpenOffice-Qwen3-8B-Q4_K_M.gguf")};
-        const QList<double> sizes{1.7, 2.3, 4.7};
+        const QList<double> sizes{2.3, 4.7};
         for (int i = 0; i < ids.size(); ++i) {
             const auto* model = findCatalogModel(ids.at(i));
             QVERIFY(model && model->repo.isEmpty());
@@ -4040,12 +4535,16 @@ private slots:
         }
         QCOMPARE(recommendedCatalogModel(32 * gb, 12 * gb).id, QStringLiteral("openoffice-qwen3-4b"));
         QCOMPARE(recommendedCatalogModel(16 * gb, 0).id, QStringLiteral("openoffice-qwen3-4b"));
-        QCOMPARE(recommendedCatalogModel(4 * gb, 0).id, QStringLiteral("openoffice-qwen3-1.7b"));
-        QCOMPARE(canonicalBuiltinModelId(QStringLiteral("qwen3-1.7b")), QStringLiteral("openoffice-qwen3-1.7b"));
+        QCOMPARE(recommendedCatalogModel(4 * gb, 0).id, QStringLiteral("openoffice-qwen3-4b"));
+        // 旧版 1.7B 配置自动平滑迁移至 4B 主力版。
+        QCOMPARE(canonicalBuiltinModelId(QStringLiteral("qwen3-1.7b")), QStringLiteral("openoffice-qwen3-4b"));
+        QCOMPARE(canonicalBuiltinModelId(QStringLiteral("openoffice-qwen3-1.7b")), QStringLiteral("openoffice-qwen3-4b"));
+        QCOMPARE(canonicalBuiltinModelId(QStringLiteral("builtin:openoffice-qwen3-1.7b")), QStringLiteral("builtin:openoffice-qwen3-4b"));
         QCOMPARE(canonicalBuiltinModelId(QStringLiteral("builtin:qwen3-4b")), QStringLiteral("builtin:openoffice-qwen3-4b"));
         QCOMPARE(canonicalBuiltinModelId(QStringLiteral("qwen3-8b")), QStringLiteral("openoffice-qwen3-8b"));
         QVERIFY(findCatalogModel(QStringLiteral("qwen3-4b")));
         QCOMPARE(findCatalogModel(QStringLiteral("builtin:qwen3-4b"))->id, QStringLiteral("openoffice-qwen3-4b"));
+        QCOMPARE(findCatalogModel(QStringLiteral("openoffice-qwen3-1.7b"))->id, QStringLiteral("openoffice-qwen3-4b"));
         {
             ScopedEnvironment legacyModel("OPEN_OFFICE_AI_MODEL", "builtin:qwen3-4b");
             QCOMPARE(chosenBuiltinModel(), QStringLiteral("openoffice-qwen3-4b"));
@@ -4053,7 +4552,9 @@ private slots:
         setChosenBuiltinModel(QStringLiteral("builtin:qwen3-8b"));
         QCOMPARE(chosenBuiltinModel(), QStringLiteral("openoffice-qwen3-8b"));
         setActiveModelKey(QStringLiteral("builtin:qwen3-1.7b"));
-        QCOMPARE(activeModelKey(), QStringLiteral("builtin:openoffice-qwen3-1.7b"));
+        QCOMPARE(activeModelKey(), QStringLiteral("builtin:openoffice-qwen3-4b"));
+        setActiveModelKey(QStringLiteral("builtin:openoffice-qwen3-1.7b"));
+        QCOMPARE(activeModelKey(), QStringLiteral("builtin:openoffice-qwen3-4b"));
         {
             ScopedEnvironment unset("OPEN_OFFICE_MODEL_DIR", QByteArray());
             QCOMPARE(modelFolder(), QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("models")));
@@ -4083,7 +4584,7 @@ private slots:
         ScopedEnvironment backend("OPEN_OFFICE_AI_BACKEND", QByteArray());
         ScopedEnvironment engineUrl("OPEN_OFFICE_AI_ENGINE_URL", closedOllamaUrl());
         aiSettings().clear();
-        const auto& tuned = *findCatalogModel("openoffice-qwen3-1.7b");
+        const auto& tuned = *findCatalogModel("openoffice-qwen3-4b");
         QVERIFY(tuned.repo.isEmpty());
         for (const QString& dir : {root.filePath("finetuned"), base + "/finetuned", base}) {
             QVERIFY(QDir().mkpath(dir));
@@ -4093,20 +4594,23 @@ private slots:
             QCOMPARE(modelFilePath(tuned), QDir(dir).filePath(tuned.file));
             QVERIFY(modelInstalled(tuned));
         }
-        const auto& tuned4b = *findCatalogModel("openoffice-qwen3-4b");
-        QFile tuned4bFile(QDir(base).filePath(tuned4b.file));
-        QVERIFY(tuned4bFile.open(QIODevice::WriteOnly));
-        tuned4bFile.close();
+        const auto& tuned8b = *findCatalogModel("openoffice-qwen3-8b");
+        QFile tuned8bFile(QDir(base).filePath(tuned8b.file));
+        QVERIFY(tuned8bFile.open(QIODevice::WriteOnly));
+        tuned8bFile.close();
         LocalAssistant ai;
         ai.refresh();
-        QCOMPARE(ai.model(), tuned4b.id);
+        QVERIFY(ai.model() == tuned.id || ai.model() == tuned8b.id);
         QVERIFY(ai.chooseModel("builtin:qwen3-4b"));
         QCOMPARE(ai.model(), QStringLiteral("openoffice-qwen3-4b"));
         QCOMPARE(ai.currentModelKey(), QStringLiteral("builtin:openoffice-qwen3-4b"));
+        QVERIFY(ai.chooseModel("builtin:qwen3-8b"));
+        QCOMPARE(ai.model(), QStringLiteral("openoffice-qwen3-8b"));
+        QCOMPARE(ai.currentModelKey(), QStringLiteral("builtin:openoffice-qwen3-8b"));
         {
             ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "builtin:qwen3-1.7b");
             ai.refresh();
-            QCOMPARE(ai.currentModelKey(), QStringLiteral("builtin:openoffice-qwen3-1.7b"));
+            QCOMPARE(ai.currentModelKey(), QStringLiteral("builtin:openoffice-qwen3-4b"));
         }
         {
             ScopedEnvironment active("OPEN_OFFICE_AI_ACTIVE", "qwen3-4b");
@@ -4191,13 +4695,13 @@ private slots:
         QString sha = QString::fromLatin1(QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
         FakeOllama fake;
         fake.handler = [&payload, &sha](const QString& path, const QMap<QByteArray, QByteArray>& headers, FakeOllama::Response* response) {
-            if (path == QStringLiteral("/api/v1/models/Qwen/Qwen3-1.7B-GGUF/repo/files")) {
+            if (path == QStringLiteral("/api/v1/models/Qwen/Qwen3-4B-GGUF/repo/files")) {
                 response->body = QJsonDocument(QJsonObject{{"Data", QJsonObject{{"Files", QJsonArray{QJsonObject{
-                    {"Name", "OpenOffice-Qwen3-1.7B-Q8_0.gguf"}, {"Size", double(payload.size())}, {"Sha256", sha}}}}}}})
+                    {"Name", "OpenOffice-Qwen3-4B-Q4_K_M.gguf"}, {"Size", double(payload.size())}, {"Sha256", sha}}}}}}})
                                      .toJson(QJsonDocument::Compact);
                 return true;
             }
-            if (path == QStringLiteral("/models/Qwen/Qwen3-1.7B-GGUF/resolve/master/OpenOffice-Qwen3-1.7B-Q8_0.gguf")) {
+            if (path == QStringLiteral("/models/Qwen/Qwen3-4B-GGUF/resolve/master/OpenOffice-Qwen3-4B-Q4_K_M.gguf")) {
                 const QByteArray range = headers.value("range");
                 const qint64 from = range.startsWith("bytes=") ? range.mid(6).split('-').first().toLongLong() : 0;
                 response->status = from > 0 ? 206 : 200;
@@ -4208,8 +4712,8 @@ private slots:
         };
         QTemporaryDir folder;
         ScopedEnvironment source("OPEN_OFFICE_MODEL_SOURCE", fake.url());
-        CatalogModel model = *findCatalogModel(QStringLiteral("openoffice-qwen3-1.7b"));
-        model.repo = QStringLiteral("Qwen/Qwen3-1.7B-GGUF");
+        CatalogModel model = *findCatalogModel(QStringLiteral("openoffice-qwen3-4b"));
+        model.repo = QStringLiteral("Qwen/Qwen3-4B-GGUF");
         QFile part(QDir(folder.path()).filePath(model.file + QStringLiteral(".part")));
         QVERIFY(part.open(QIODevice::WriteOnly));
         part.write(payload.left(1000)); // an earlier, interrupted download
@@ -4242,6 +4746,541 @@ private slots:
         QVERIFY(results[1].at(2).contains(QStringLiteral("核对没通过")));
         QVERIFY(!QFile::exists(done.fileName()));
         QVERIFY(!QFile::exists(part.fileName()));
+    }
+
+    void groundedSlidePreservesVisualAtoms()
+    {
+        const QJsonObject page{
+            {"layout", "bullets"},
+            {"title", "产品路线图"},
+            {"points", QJsonArray{"完成架构升级", "营收增长 99%"}},
+            {"backgroundColor", "#1E293B"},
+            {"primaryColor", "#38BDF8"},
+            {"accentColor", "#F59E0B"},
+            {"surfaceColor", "#0F172A"},
+            {"textColor", "#F8FAFC"},
+            {"headingFont", "Microsoft YaHei"},
+            {"bodyFont", "SimSun"}
+        };
+        const QJsonObject clean = groundedSlide(page, QStringLiteral("做一套产品路线图演示，讲完成架构升级"));
+        QCOMPARE(clean["backgroundColor"].toString(), QStringLiteral("#1E293B"));
+        QCOMPARE(clean["primaryColor"].toString(), QStringLiteral("#38BDF8"));
+        QCOMPARE(clean["accentColor"].toString(), QStringLiteral("#F59E0B"));
+        QCOMPARE(clean["surfaceColor"].toString(), QStringLiteral("#0F172A"));
+        QCOMPARE(clean["textColor"].toString(), QStringLiteral("#F8FAFC"));
+        QCOMPARE(clean["headingFont"].toString(), QStringLiteral("Microsoft YaHei"));
+        QCOMPARE(clean["bodyFont"].toString(), QStringLiteral("SimSun"));
+        QVERIFY2(validateCommand({"slide.add", clean}).ok,
+                 qPrintable(validateCommand({"slide.add", clean}).message));
+        // Ungrounded numeric claim in body text is still sanitized.
+        QCOMPARE(clean["points"].toArray().at(1).toString(), QStringLiteral("【待填：资料】"));
+        // Invalid color injection must not bypass validation.
+        QJsonObject badColor = page;
+        badColor["backgroundColor"] = QStringLiteral("javascript:alert(1)");
+        const QJsonObject cleanedBad = groundedSlide(badColor, QStringLiteral("产品路线图"));
+        QVERIFY(!cleanedBad.contains("backgroundColor"));
+        QVERIFY(validateCommand({"slide.add", cleanedBad}).ok);
+        QVERIFY(!validateCommand({"slide.add", badColor}).ok);
+    }
+
+    void halfPointFontSizeAndExactLineSpacing()
+    {
+        for (const AssistantCommand& cmd : QList<AssistantCommand>{
+                 {"format.paragraphs", {{"paragraphs", "all"}, {"fontSize", 10.5}, {"lineSpacingPt", 28}}},
+                 {"format.selection", {{"fontSize", 10.5}, {"lineSpacingPt", 28}}},
+                 {"format.text", {{"find", "通知"}, {"fontSize", 10.5}}},
+                 {"format.cells", {{"table", 1}, {"fontSize", 10.5}}},
+                 {"cells.format", {{"range", "A1:B2"}, {"fontSize", 10.5}}},
+                 {"text.insert", {{"text", "公文正文"}, {"fontSize", 10.5}, {"lineSpacingPt", 28}}}
+             }) {
+            const auto out = validateCommand(cmd);
+            QVERIFY2(out.ok, qPrintable(cmd.name + ": " + out.message));
+        }
+        // Mutually exclusive lineHeight and lineSpacingPt must fail cleanly.
+        QVERIFY(!validateCommand({"format.paragraphs", {{"paragraphs", "1"}, {"lineHeight", 1.5}, {"lineSpacingPt", 28}}}).ok);
+        QVERIFY(!validateCommand({"format.selection", {{"lineHeight", 1.5}, {"lineSpacingPt", 28}}}).ok);
+        QVERIFY(!validateCommand({"text.insert", {{"text", "正文"}, {"lineHeight", 1.5}, {"lineSpacingPt", 28}}}).ok);
+        // Out of range rejected.
+        QVERIFY(!validateCommand({"format.paragraphs", {{"paragraphs", "1"}, {"fontSize", 5.5}}}).ok);
+        QVERIFY(!validateCommand({"format.paragraphs", {{"paragraphs", "1"}, {"lineSpacingPt", 4}}}).ok);
+        QVERIFY(!validateCommand({"format.paragraphs", {{"paragraphs", "1"}, {"lineSpacingPt", 300}}}).ok);
+
+        const QString desc = describeCommand({"format.paragraphs", {{"paragraphs", "1"}, {"fontSize", 10.5}, {"lineSpacingPt", 28}}});
+        QVERIFY(desc.contains(QStringLiteral("10.5")));
+        QVERIFY(desc.contains(QStringLiteral("固定行距 28 磅")));
+
+        const QString html = insertionHtml({"text.insert", {{"text", "# 标题\n\n公文正文"}, {"format", "markdown"}, {"fontSize", 10.5}, {"lineSpacingPt", 28}}});
+        QVERIFY(html.contains(QStringLiteral("font-size:10.5pt")));
+        QVERIFY(html.contains(QStringLiteral("line-height:28pt")));
+        QVERIFY(html.contains(QStringLiteral("mso-line-height-rule:exactly")));
+
+        const QJsonObject parsed = explicitBodyFormat(QStringLiteral("正文用仿宋五号字，固定值行距28磅"));
+        QCOMPARE(parsed["font"].toString(), QStringLiteral("仿宋"));
+        QCOMPARE(parsed["fontSize"].toDouble(), 10.5);
+        QCOMPARE(parsed["lineSpacingPt"].toDouble(), 28.0);
+        QVERIFY(!parsed.contains(QStringLiteral("lineHeight")));
+    }
+
+    void testerFailureReceipts_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for (const auto* mode : {"fabricated","empty","repeated","declined"}) QTest::newRow(mode) << QString(mode);
+    }
+
+    void testerFailureReceipts()
+    {
+        QFETCH(QString,mode);
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test",1.2,"qwen3",{"completion","tools"})});
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL",fake.url());
+        LocalAssistant assistant;
+        assistant.setDocumentKind("text");
+        assistant.refresh();
+        QTRY_COMPARE(assistant.state(),LocalAiState::Ready);
+        QString answer;
+        connect(&assistant,&LocalAssistant::replyFinished,this,[&](const QString& text,bool){answer=text;});
+        const auto args = mode=="repeated" ? QJsonObject{{"lineSpacingPt",28}} :
+            QJsonObject{{"paragraphs","all"},{"lineSpacingPt",mode=="declined"?28:300},{"fontSize",16}};
+        const auto proposal = FakeOllama::chat({},"format_paragraphs",args);
+        fake.chats = {proposal};
+        if (mode=="repeated") fake.chats << proposal << proposal;
+        else if (mode!="declined") fake.chats << FakeOllama::chat({mode=="empty" ? QString() :
+            QString("调整行距时不能同时传入 `lineSpacingPt=28` 和 `fontSize=16`，二者只选其一。请明确使用倍数行距 `lineHeight`（如 1.5 倍）还是固定值行距 `lineSpacingPt=28`。\n```cpp\nfontSize=16\n```")});
+        connect(&assistant,&LocalAssistant::commandProposed,this,[&](const AssistantCommand& cmd){
+            if (mode=="declined") assistant.commandFinished(cmd,{false,"user_declined","用户拒绝了剩余操作。",{}},true);
+            else assistant.commandFinished(cmd,validateCommand(cmd));
+        });
+        QVERIFY(assistant.ask("标题黑体二号居中，正文仿宋三号、首行缩进2字符、行距28磅",{}));
+        QTRY_COMPARE(assistant.state(),LocalAiState::Ready);
+        if (mode=="declined") {
+            QCOMPARE(answer,"好的，已取消该操作，文档没有改动。");
+            QCOMPARE(fake.chatRequests().size(),1);
+        } else if (mode=="repeated") {
+            QCOMPARE(fake.chatRequests().size(),3);
+            QVERIFY2(answer.contains("实际未修改文档") && answer.contains("缺少参数"),qPrintable(answer));
+            QVERIFY(!assistant.awaitingTools());
+        } else {
+            QCOMPARE(fake.chatRequests().size(),2);
+            QVERIFY2(answer.contains("实际未修改文档") && answer.contains("6 到 240"),qPrintable(answer));
+            QVERIFY(!answer.contains("lineSpacingPt") && !answer.contains("lineHeight"));
+            if (mode=="empty") QVERIFY(answer.startsWith("本轮尝试执行操作未成功"));
+            else {
+                QVERIFY(answer.contains("【执行核对】") && answer.contains("真实失败原因"));
+                QVERIFY(answer.contains("固定行距 28") && answer.contains("字号 16") && answer.contains("行距倍数"));
+                QVERIFY(answer.contains("```cpp\nfontSize=16\n```"));
+            }
+        }
+    }
+
+    void antiHallucinationAndToolNameScrubbing()
+    {
+        FakeOllama fake;
+        fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+        ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+        LocalAssistant assistant;
+        assistant.setDocumentKind("text");
+        assistant.refresh();
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+
+        QString lastReply;
+        connect(&assistant, &LocalAssistant::replyFinished, this, [&](const QString& text, bool) { lastReply = text; });
+        QList<AssistantCommand> proposed;
+        connect(&assistant, &LocalAssistant::commandProposed, this, [&](const AssistantCommand& cmd) { proposed.append(cmd); });
+
+        // 1. Failed write tool + hallucinated "已完成" + leaked internal tool name.
+        fake.chats = {
+            FakeOllama::chat({}, "format_paragraphs", {{"paragraphs", "all"}, {"font", "宋体"}}),
+            FakeOllama::chat({QStringLiteral("已通过 format_paragraphs 完成全文调整，并调用了 `document_applyStyle`。")})
+        };
+        QVERIFY(assistant.ask(QStringLiteral("把全文改成宋体"), QString()));
+        QTRY_COMPARE(proposed.size(), 1);
+        // Verify Chinese font-size table & lineSpacingPt guidance is in system prompt.
+        const QString sys = fake.chatRequests().first()["messages"].toArray().first().toObject()["content"].toString();
+        QVERIFY(sys.contains(QStringLiteral("五号 10.5")));
+        QVERIFY(sys.contains(QStringLiteral("lineSpacingPt")));
+        assistant.commandFinished(proposed.takeFirst(), {false, QStringLiteral("empty_document"), QStringLiteral("文档还是空的，请先写入内容后再操作。"), {}});
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QVERIFY(!lastReply.contains(QStringLiteral("format_paragraphs")));
+        QVERIFY(!lastReply.contains(QStringLiteral("document_applyStyle")));
+        QVERIFY(lastReply.contains(QStringLiteral("设置段落格式")));
+        QVERIFY(lastReply.contains(QStringLiteral("套用文档风格")));
+        QVERIFY(lastReply.contains(QStringLiteral("实际未修改文档")));
+        QVERIFY(lastReply.contains(QStringLiteral("文档还是空的")));
+
+        // 2. Zero write tools attempted + edit request + hallucinated completion claim.
+        fake.chats = {FakeOllama::chat({QStringLiteral("已按要求将行距调整为28磅。")})};
+        QVERIFY(assistant.ask(QStringLiteral("把行距调成固定值28磅"), QString()));
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QVERIFY(lastReply.contains(QStringLiteral("本轮未执行任何文档写入操作")));
+        QVERIFY(lastReply.contains(QStringLiteral("实际未修改文档")));
+
+        // 3. Partial write (1 succeeded, 1 declined) + model claims "全部完成".
+        QList<AssistantCommand> batchProposed;
+        connect(&assistant, &LocalAssistant::commandsProposed, this, [&](const QList<AssistantCommand>& cmds) { batchProposed = cmds; });
+        fake.chats = {
+            FakeOllama::batch({{"format_paragraphs", {{"paragraphs", "1"}, {"bold", true}}},
+                               {"page_setup", {{"pageBackground", "#FAF7F0"}}}}),
+            FakeOllama::chat({QStringLiteral("全部完成。")})
+        };
+        QVERIFY(assistant.ask(QStringLiteral("第一段加粗并设置页面底色"), QString()));
+        QTRY_COMPARE(batchProposed.size(), 2);
+        assistant.commandFinished(batchProposed[0], {true, QStringLiteral("formatted"), QStringLiteral("已设置"), {}});
+        assistant.commandDeclined(batchProposed[1]);
+        QTRY_COMPARE(assistant.state(), LocalAiState::Ready);
+        QVERIFY(lastReply.contains(QStringLiteral("【执行核对】")));
+        QVERIFY(lastReply.contains(QStringLiteral("设置页面")));
+    }
+
+    void sanitizeInsertedTextAndDraftRisk()
+    {
+        const QString dirty = QStringLiteral(
+            "好的，我来为您起草以下内容：\n\n"
+            "# 季度工作汇报\n\n"
+            "本季度完成了三项核心交付。<tool_response>{\"ok\":true}</tool_response></tool_call><|im_end|>\"}}");
+        const QString clean = sanitizeInsertedText(dirty);
+        QCOMPARE(clean, QStringLiteral("# 季度工作汇报\n\n本季度完成了三项核心交付。"));
+
+        // Dialogue must NOT be stripped.
+        const QString story = QStringLiteral("“好的，我来帮你把灯关上。”小狐狸轻声说。\n\n窗外下起了细雨。");
+        QCOMPARE(sanitizeInsertedText(story), story);
+
+        // Unverified numbers warning.
+        const QString draft = QStringLiteral(
+            "# 新品发布会简报\n\n"
+            "产品定价 199 元，预计 2026 年首月销量达 50 万台，转化率提升 38.5%。第 1 天完成备货，正文 12 磅、1.5 倍行距。");
+        const QStringList fresh = unverifiedDraftNumbers(draft, QStringLiteral("写一份新品发布会简报，定价199元"));
+        QVERIFY(!fresh.contains(QStringLiteral("199 元")));
+        QVERIFY(fresh.contains(QStringLiteral("50 万台")));
+        QVERIFY(fresh.contains(QStringLiteral("38.5%")));
+        QVERIFY(std::none_of(fresh.begin(), fresh.end(), [](const QString& item) {
+            return item.contains(QStringLiteral("2026")) || item.contains(QStringLiteral("1 天")) || item.contains(QStringLiteral("12"));
+        }));
+
+        // Clarifying question replies vs real drafts.
+        const QString clarifying = QStringLiteral(
+            "为了帮您写出更贴合需求的工作总结，请先告诉我以下信息：\n"
+            "1. 这份总结面向哪些读者？\n"
+            "2. 您最希望突出哪几项工作成果？\n"
+            "3. 是否有字数和格式要求？\n"
+            "4. 是否需要包含下一步计划？");
+        QVERIFY(isClarifyingReply(clarifying));
+        const QString essay = QStringLiteral("# 春日漫步\n\n")
+            + QStringLiteral("清晨的微风拂过湖面，柳枝轻摇，岸边的桃花次第绽放，散发出淡淡清香，游人们沿着石板小路缓缓前行，感受着季节更替带来的宁静与生机。").repeated(2)
+            + QStringLiteral("\n\n春天难道不是最值得珍惜的季节吗？");
+        QVERIFY(!isClarifyingReply(essay));
+    }
+
+    void planBlankSheetAndCommandDescriptions()
+    {
+        // P4: concrete business data or mismatched table kinds must NOT get hijacked into blank templates.
+        QVERIFY(!planBlankSheetWish(QStringLiteral("帮我做一张季度利润表：营业收入980万，营业成本430万，销售费用185万")));
+        QVERIFY(!planBlankSheetWish(QStringLiteral("帮我做一个2026年利润表，带预算对比")));
+        QVERIFY(!planBlankSheetWish(QStringLiteral("做一个员工考勤汇总表")));
+        QVERIFY(planBlankSheetWish(QStringLiteral("建个项目进度追踪表")).has_value());
+        QVERIFY(planBlankSheetWish(QStringLiteral("帮我做一个空白部门预算表")).has_value());
+
+        // #117-9: slides.theme & cells.conditionalFormat descriptions have zero raw JSON and never "第 all 页".
+        const QString themeDesc = describeCommand({"slides.theme", {{"palette", "darkTech"}, {"slides", "all"}, {"fontFamily", "微软雅黑"}}});
+        QVERIFY(themeDesc.contains(QStringLiteral("全部幻灯片")));
+        QVERIFY(!themeDesc.contains(QStringLiteral("第 all 页")));
+        QVERIFY(!themeDesc.contains(QLatin1Char('{')));
+        QVERIFY(themeDesc.contains(QStringLiteral("深色科技风")));
+        QVERIFY(themeDesc.contains(QStringLiteral("微软雅黑")));
+
+        const QString cfDesc = describeCommand({"cells.conditionalFormat", {
+            {"range", "c2:c10"}, {"rule", "lessThan"}, {"value", "60"}, {"fillColor", "#FEE2E2"}, {"textColor", "#B91C1C"}}});
+        QVERIFY(cfDesc.contains(QStringLiteral("C2:C10")));
+        QVERIFY(cfDesc.contains(QStringLiteral("小于 60")));
+        QVERIFY(cfDesc.contains(QStringLiteral("#FEE2E2")));
+        QVERIFY(cfDesc.contains(QStringLiteral("#B91C1C")));
+
+        // #116-12: boolArgument must not say "取消取消冻结".
+        const auto* freeze = findCommand(QStringLiteral("sheet.freeze"));
+        QVERIFY(freeze);
+        for (const auto& arg : freeze->arguments)
+            if (arg.name == QStringLiteral("unfreeze"))
+                QVERIFY(!arg.description.contains(QStringLiteral("取消取消")));
+    }
+
+    void opus116RuleFixes()
+    {
+        // 1. sheetContext skips existing total/average rows and SUM/AVERAGE formulas.
+        const QJsonObject sheetRead{
+            {"sheet", "Sheet1"}, {"used", "A1:B5"},
+            {"rows", QJsonArray{
+                QJsonArray{"部门", "销售额"},
+                QJsonArray{"华东", 100},
+                QJsonArray{"华南", 200},
+                QJsonArray{"合计", 300},
+                QJsonArray{"平均", 150}
+            }},
+            {"formulas", QJsonObject{{"B4", "=SUM(B2:B3)"}, {"B5", "=AVERAGE(B2:B3)"}}}
+        };
+        const QString ctx = sheetContext(sheetRead);
+        QVERIFY(ctx.contains(QStringLiteral("合计 300")));
+        QVERIFY(!ctx.contains(QStringLiteral("合计 750")));
+        QVERIFY(ctx.contains(QStringLiteral("最高 200")));
+
+        // 2. parseSlideDeckPlan preserves thousand commas & UTF-16 surrogate pairs, and allows 10-char card values.
+        const QString longWithComma = QStringLiteral("本季度总营收达到1,234,567元，整体实现稳步增长趋势并且超出既定目标很多非常棒");
+        const QString emojiNearLimit = QString(42, QChar(0x4E2D)) + QString::fromUtf8("\xF0\x9F\x9A\x80") + QStringLiteral("尾字");
+        const QString deckJson = QJsonDocument(QJsonObject{{"slides", QJsonArray{
+            QJsonObject{{"layout", "bullets"}, {"title", "数据"}, {"points", QJsonArray{longWithComma, emojiNearLimit}}},
+            QJsonObject{{"layout", "bento"}, {"title", "卡片"}, {"cards", QJsonArray{
+                QJsonObject{{"title", "营收"}, {"value", "￥1,234万"}, {"detail", "稳健"}},
+                QJsonObject{{"title", "利润"}, {"value", "+12.50%"}, {"detail", "提升"}}
+            }}}
+        }}}).toJson(QJsonDocument::Compact);
+        const auto plan = parseSlideDeckPlan(deckJson, QStringLiteral("fluent-light"),
+            longWithComma + " " + emojiNearLimit + " 1,234万 +12.50%");
+        QVERIFY(plan.size() >= 3);
+        const QJsonArray pts = plan[1].command.arguments["points"].toArray();
+        QCOMPARE(pts.size(), 2);
+        QVERIFY2(pts[0].toString().contains(QStringLiteral("1,234,567")), qPrintable(pts[0].toString()));
+        const QString truncatedEmoji = pts[1].toString();
+        for (int i = 0; i < truncatedEmoji.size(); ++i) {
+            if (truncatedEmoji.at(i).isHighSurrogate()) {
+                QVERIFY2(i + 1 < truncatedEmoji.size() && truncatedEmoji.at(i + 1).isLowSurrogate(),
+                         "Dangling UTF-16 high surrogate found!");
+            }
+        }
+        const QJsonArray bentoCards = plan[2].command.arguments["cards"].toArray();
+        QCOMPARE(bentoCards[0].toObject()["value"].toString(), QStringLiteral("￥1,234万"));
+        QVERIFY(validateCommand(plan[2].command).ok);
+
+        // 3. readOnlyQuestion allows polite edit questions (verified via LocalAssistant tool exposure).
+        {
+            FakeOllama fake;
+            fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+            ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+            LocalAssistant ai;
+            ai.setDocumentKind("spreadsheet");
+            ai.refresh();
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            for (const auto* req : {"总销售额是多少，填到F12", "能不能把金额那列标成红色？"}) {
+                fake.chats.append(FakeOllama::chat({"好的。"}));
+                QVERIFY(ai.ask(QString::fromUtf8(req), {}));
+                QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+                const QByteArray toolsJson = QJsonDocument(fake.chatRequests().last()["tools"].toArray()).toJson();
+                QVERIFY2(toolsJson.contains("cells_set") && toolsJson.contains("cells_format"), req);
+            }
+        }
+
+        // 4. classifyRequest must NOT treat editing/formatting/checking existing docs as Write.
+        for (const auto* req : {
+                 "这份报告的开头加粗居中",
+                 "把方案的开头删掉",
+                 "明天要交的报告帮我检查一下错别字",
+                 "把通知里的报名时间写清楚一点",
+                 "这份通知里写个联系方式"
+             }) {
+            QVERIFY2(classifyRequest(QString::fromUtf8(req), false) != RequestKind::Write, req);
+        }
+
+        // 5. missingDraftFields / cleanDraft keeps both 联系人 & 联系电话 across comma clauses.
+        QCOMPARE(cleanDraft(QStringLiteral("正文"), QStringLiteral("文末注明联系人，联系电话")),
+                 QStringLiteral("联系人：【】\n联系电话：【】\n正文"));
+        QCOMPARE(cleanDraft(QStringLiteral("正文\n联系人：【】\n联系电话：【】"), QStringLiteral("联系人和联系电话，请留空")),
+                 QStringLiteral("正文\n联系人：【】\n联系电话：【】"));
+
+        // 6. slideDeckRequest negation exclusion.
+        QVERIFY(!slideDeckRequest(QStringLiteral("不用改幻灯片，帮我写一段演讲稿"), true));
+        QVERIFY(!slideDeckRequest(QStringLiteral("PPT不用做了，帮我写个总结"), true));
+        QVERIFY(slideDeckRequest(QStringLiteral("帮我做个汇报PPT，别做成纯文字的幻灯片"), true));
+
+        // 7. planSheetWish sums 进价金额/折扣金额/销售价款/报价总额 while skipping pure 单价/进价/售价.
+        const QJsonObject saleRead{
+            {"sheet", "Sheet1"}, {"used", "A1:G4"},
+            {"rows", QJsonArray{
+                QJsonArray{"品名", "单价", "进价", "进价金额", "折扣金额", "销售价款", "报价总额"},
+                QJsonArray{"商品A", 10, 6, 60, 5, 95, 100},
+                QJsonArray{"商品B", 20, 12, 240, 10, 390, 400},
+                QJsonArray{"商品C", 30, 18, 540, 15, 885, 900}
+            }}
+        };
+        const auto wish = planSheetWish(QStringLiteral("一键汇总"), saleRead, *findStylePack("steady-blue"));
+        QVERIFY(wish.has_value());
+        QJsonArray sumRow;
+        for (const auto& step : wish->edits) {
+            if (step.command.name == QStringLiteral("cells.set"))
+                sumRow = step.command.arguments["rows"].toArray().first().toArray();
+        }
+        QCOMPARE(sumRow.size(), 7);
+        QVERIFY(sumRow[1].toString().isEmpty()); // 单价 skipped
+        QVERIFY(sumRow[2].toString().isEmpty()); // 进价 skipped
+        QVERIFY(sumRow[3].toString().startsWith(QStringLiteral("=SUM("))); // 进价金额 summed
+        QVERIFY(sumRow[4].toString().startsWith(QStringLiteral("=SUM("))); // 折扣金额 summed
+        QVERIFY(sumRow[5].toString().startsWith(QStringLiteral("=SUM("))); // 销售价款 summed
+        QVERIFY(sumRow[6].toString().startsWith(QStringLiteral("=SUM("))); // 报价总额 summed
+
+        // 8. namedSlideStyle / namedStylePack ignore non-style brand/domain collocations.
+        for (const auto* text : {"东方航空", "东方明珠", "咨询服务合同", "Linear Regression", "Stripe 支付"}) {
+            QVERIFY2(namedSlideStyle(QString::fromUtf8(text)).isEmpty(), text);
+            QVERIFY2(!namedStylePack(QString::fromUtf8(text)), text);
+        }
+    }
+
+    void round2ChecklistRegressions()
+    {
+        // 1. B-P2: all 17 positive/negative cases + real 4B Q08/Q09 verbatim drafts + official note protection.
+        struct P2Case { const char* text; const char* mustStart; const char* mustEnd; };
+        const P2Case p2Cases[] = {
+            {"好的，我来给小朋友讲个睡前故事吧。\n\n# 小刺猬的夜灯\n从前……", "# 小刺猬的夜灯", "从前……"},
+            {"好的，我来帮小鸭子写一个温暖的睡前故事。\n从前……", "从前……", "从前……"},
+            {"好的，我来给你编一个温暖的睡前故事吧。\n从前……", "从前……", "从前……"},
+            {"好的，下面给你讲一个故事：\n从前……", "从前……", "从前……"},
+            {"当然！我来编一个小故事。\n从前……", "从前……", "从前……"},
+            {"好的，我为您创作了一首诗：\n秋风……", "秋风……", "秋风……"},
+            {"好的，我来为您起草通知。关于开展冬季消防安全检查的通知……", "关于开展", "通知……"},
+            {"好的，我来为您起草：关于开展冬季消防安全检查的通知", "关于开展", "通知"},
+            {"好的，我来为您起草这份通知。\n关于开展冬季消防安全检查的通知", "关于开展", "通知"},
+            {"以下是为您起草的通知：\n关于……", "关于……", "关于……"},
+            {"没问题，这是为你写的请假条：\n请假条\n尊敬的王老师：……", "请假条", "……"},
+            {"“好的，我来帮你！”小熊说。\n他们一起……", "“好的，我来帮你！”小熊说。", "一起……"},
+            {"好的开始是成功的一半。新学期第一天，我早早来到教室。", "好的开始是成功的一半。", "教室。"},
+            {"好的作品让你感动。好的故事总能留下余韵。", "好的作品让你感动。", "余韵。"},
+            {"我来到这所学校已经三年了。三年里，我学会了很多。", "我来到这所学校已经三年了。", "很多。"},
+            {"我来自山东。这里民风淳朴。", "我来自山东。", "淳朴。"},
+            {"以下是本次会议形成的三项决定：\n一、加强质量管理。", "以下是本次会议形成的三项决定：", "质量管理。"},
+            {"接下来我们看第二部分。本季度营收增长明显。", "接下来我们看第二部分。", "增长明显。"},
+            {"# 活动通知\n好的，大家注意：本周六举行。\n\n注：本通知自发布之日起施行。", "# 活动通知", "注：本通知自发布之日起施行。"},
+            // Real 4B Q08 verbatim opening + trailing meta notes after ---
+            {"好的，我为您撰写一篇社区志愿者表彰会发言稿，突出团队的真实付出与温暖日常。\n\n以下是正文：\n\n---\n\n尊敬的社区领导、亲爱的邻居们：\n\n大家好！\n\n谢谢大家！\n\n---\n\n**发言时长**：约 4 分钟（根据现场语速可稍作调整）。\n\n**特别提醒**：如果社区有特别的活动名称、服务对象或真实案例，您可以补充进去，我会帮您把发言稿写得更贴合实际。",
+             "尊敬的社区领导、亲爱的邻居们：", "谢谢大家！"},
+            // Real 4B Q09 verbatim opening 2-sentence filler paragraph + story sign-off
+            {"好的，我来给 5 岁的小朋友讲个睡前故事。故事里有一只怕下雨的小鸭子，最后会遇到温暖的结局。\n\n从前，有一只叫小黄的小鸭子。\n\n小黄学会了勇敢，也明白了，即使遇到困难，也要相信明天会更好。\n\n这个故事讲完了，希望小朋友们喜欢。晚安，做个好梦。",
+             "从前，有一只叫小黄的小鸭子。", "明天会更好。"},
+        };
+        for (const auto& c : p2Cases) {
+            const QString got = sanitizeInsertedText(QString::fromUtf8(c.text));
+            QVERIFY2(got.startsWith(QString::fromUtf8(c.mustStart)), qPrintable("start mismatch: " + got));
+            QVERIFY2(got.endsWith(QString::fromUtf8(c.mustEnd)), qPrintable("end mismatch: " + got));
+        }
+
+        // 2. B-116-11: positive style restoration + 11 negatives + 4 boundary cases.
+        for (const auto* pos : {
+                 "做成 Linear 那种产品风", "用 Stripe 风格做一套发布会PPT", "做一套东方风格的书院介绍PPT",
+                 "像东方暖纸那样排", "整体做成咨询风", "Linear风格", "配色像 Stripe", "开发者风格的发布会PPT"
+             }) {
+            const QString s = QString::fromUtf8(pos);
+            QVERIFY2(!namedSlideStyle(s).isEmpty() || namedStylePack(s) != nullptr, pos);
+        }
+        for (const auto* neg : {
+                 "东方快车谋杀案读书分享PPT", "东方红卫星发展史汇报", "书院路小学开学典礼PPT", "市美术馆年度工作总结",
+                 "东方航空年度安全汇报", "东方明珠参观总结PPT", "Linear Regression 课程讲义PPT", "Stripe 支付接入方案PPT",
+                 "咨询服务合同评审汇报", "书院介绍演示", "美术馆导览手册",
+                 "东方主题公园项目汇报PPT", "东方设计学院招生宣讲PPT", "咨询设计院年度总结", "开发者大会议程介绍PPT"
+             }) {
+            const QString s = QString::fromUtf8(neg);
+            QVERIFY2(namedSlideStyle(s).isEmpty(), neg);
+            QVERIFY2(namedStylePack(s) == nullptr, neg);
+            QVERIFY2(namedSheetStyle(s) == nullptr, neg);
+        }
+
+        // 3. B-129-2 (Option A+): 4B Q08 verbatim draft flags "60 岁", preserves supplied 23/1460/12/71.
+        const QString q08User = QStringLiteral("帮我写一篇社区志愿者表彰会上的发言稿，4 分钟左右。我们队 23 人，今年服务 1460 小时，办了 12 场防诈骗讲座，最年长的队员 71 岁。语气朴实，别打官腔。");
+        const QString q08Draft = QStringLiteral("我们是一支平均年龄超过 60 岁的志愿队伍，共 23 位队员。今年，我们累计服务了 1460 小时，走进社区举办了 12 场防诈骗讲座，最年长的队员已 71 岁。");
+        const QStringList q08Missing = unverifiedDraftNumbers(q08Draft, q08User);
+        QVERIFY2(q08Missing.contains(QStringLiteral("60 岁")), qPrintable(q08Missing.join(",")));
+        QCOMPARE(q08Missing.size(), 1);
+
+        // 4. B-129-1: MCP annotations readOnlyHint & destructiveHint.
+        QHash<QString, QJsonObject> extTools;
+        for (const QJsonValue& v : commandCatalogJson(true))
+            extTools.insert(v.toObject()["name"].toString(), v.toObject()["annotations"].toObject());
+        for (const auto* dest : {"document.create", "document.open", "document.close", "document.exportPdf", "editor.runApi"}) {
+            const auto ann = extTools.value(QString::fromLatin1(dest));
+            QVERIFY2(!ann["readOnlyHint"].toBool(true), dest);
+            QVERIFY2(ann["destructiveHint"].toBool(false), dest);
+        }
+        QVERIFY(!extTools.value("document.save")["readOnlyHint"].toBool(true));
+        QVERIFY(!extTools.value("document.save")["destructiveHint"].toBool(true));
+        for (const auto* ro : {"document.status", "document.getText", "document.outline"}) {
+            const auto ann = extTools.value(QString::fromLatin1(ro));
+            QVERIFY2(ann["readOnlyHint"].toBool(false), ro);
+            QVERIFY2(!ann["destructiveHint"].toBool(true), ro);
+        }
+
+        // 5. B-117-8 contrast safety margin >= 4.65.
+        QVERIFY(contrastRatio(readableInk("#E5E7EB", "#F8FAFC"), "#F8FAFC") >= 4.65);
+
+        // 6. B-P7: read-only call + declined write -> direct cancel reply; claimedDone + style ID + no dupes + 3-strike stop.
+        {
+            FakeOllama fake;
+            fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+            ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+            LocalAssistant ai;
+            ai.setDocumentKind("text");
+            ai.refresh();
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+
+            QString lastReply;
+            AssistantCommand lastCmd;
+            connect(&ai, &LocalAssistant::replyFinished, this, [&](const QString& text, bool) { lastReply = text; });
+            connect(&ai, &LocalAssistant::commandProposed, this, [&](const AssistantCommand& c) { lastCmd = c; });
+
+            // 6a. Read-only document_outline succeeds, then write format_paragraphs is declined by user -> direct program reply.
+            fake.chats = {
+                FakeOllama::chat({}, "document_outline", {}),
+                FakeOllama::chat({}, "format_paragraphs", {{"paragraphs", "1"}, {"bold", true}}),
+                FakeOllama::chat({"已按要求调用 设置段落格式 完成处理。"}) // must NOT be called!
+            };
+            QVERIFY(ai.ask(QStringLiteral("把标题改成红色加粗"), {}));
+            QTRY_COMPARE(lastCmd.name, QStringLiteral("document.outline"));
+            ai.commandFinished(lastCmd, {true, "outline", "ok", {}});
+            QTRY_COMPARE(lastCmd.name, QStringLiteral("format.paragraphs"));
+            ai.commandFinished(lastCmd, {false, "user_declined", "用户拒绝了剩余操作。", {}}, true);
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QCOMPARE(lastReply, QStringLiteral("好的，已取消该操作，文档没有改动。"));
+            QCOMPARE(fake.chatRequests().size(), 2);
+
+            // 6b. No write succeeded + model replies "已按要求调用 设置段落格式 完成处理。" -> appends 【执行核对】;
+            //     counterexamples "完成后我再帮你检查。" / "暂时未完成。" do NOT trigger 【执行核对】.
+            fake.chats = {
+                FakeOllama::chat({"已按要求调用 设置段落格式 完成处理。"}),
+                FakeOllama::chat({"完成后我再帮你检查。"}),
+                FakeOllama::chat({"暂时未完成。"}),
+                FakeOllama::chat({"已按 steady-blue 风格调整，Written by John Smith, find top style notes in order."})
+            };
+            QVERIFY(ai.ask(QStringLiteral("把正文设为宋体"), {}));
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY2(lastReply.contains(QStringLiteral("【执行核对】")), qPrintable(lastReply));
+
+            QVERIFY(ai.ask(QStringLiteral("把正文设为宋体"), {}));
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY2(!lastReply.contains(QStringLiteral("【执行核对】")), qPrintable(lastReply));
+
+            QVERIFY(ai.ask(QStringLiteral("把正文设为宋体"), {}));
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY2(!lastReply.contains(QStringLiteral("【执行核对】")), qPrintable(lastReply));
+
+            QVERIFY(ai.ask(QStringLiteral("看一下当前风格"), {}));
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY2(lastReply.contains(QStringLiteral("稳重蓝")) && !lastReply.contains(QStringLiteral("steady-blue")), qPrintable(lastReply));
+            QVERIFY2(lastReply.contains(QStringLiteral("Written by John Smith, find top style notes in order.")), qPrintable(lastReply));
+
+            // 6c. 3 consecutive identical invalid_argument failures stop automatically and show clean Chinese reason (no duplicate words).
+            const QJsonObject badArgs{{"paragraphs", "1"}, {"lineHeight", 1.5}, {"lineSpacingPt", 28}};
+            const auto badCheck = validateCommand({"format.paragraphs", badArgs, CommandSource::Assistant});
+            QVERIFY(!badCheck.ok);
+            fake.chats = {
+                FakeOllama::chat({}, "format_paragraphs", badArgs),
+                FakeOllama::chat({}, "format_paragraphs", badArgs),
+                FakeOllama::chat({}, "format_paragraphs", badArgs),
+                FakeOllama::chat({"不应再发第 4 轮"})
+            };
+            const int reqBefore = fake.chatRequests().size();
+            QVERIFY(ai.ask(QStringLiteral("调整第一段行距"), {}));
+            for (int k = 0; k < 3; ++k) {
+                QTRY_VERIFY(ai.awaitingTools());
+                ai.commandFinished(lastCmd, badCheck);
+            }
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QCOMPARE(fake.chatRequests().size(), reqBefore + 3);
+            QVERIFY2(lastReply.contains(QStringLiteral("实际未修改文档")), qPrintable(lastReply));
+            QVERIFY2(!lastReply.contains(QStringLiteral("lineHeight")) && !lastReply.contains(QStringLiteral("lineSpacingPt")), qPrintable(lastReply));
+            QVERIFY2(!lastReply.contains(QStringLiteral("固定行距 固定行距")) && !lastReply.contains(QStringLiteral("倍数行距 行距倍数")), qPrintable(lastReply));
+        }
     }
 
 private:

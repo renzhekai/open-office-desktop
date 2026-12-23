@@ -1,3 +1,9 @@
+#include "engine/editor_command_contract.h"
+#include <QJsonDocument>
+#include <limits>
+#include "assistant/document_style.h"
+#include "assistant/assistant_commands.h"
+#include <QProcess>
 #include "engine/office_engine.h"
 #include "engine/onlyoffice_engine_adapter.h"
 
@@ -32,6 +38,212 @@ private slots:
     void cleanup()
     {
         temporaryDirectory_.reset();
+    }
+
+    void slideDesign_data()
+    {
+        QTest::addColumn<QString>("background");
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("dark") << QString("#080C12") << true;
+        QTest::newRow("light") << QString("#FDFEFC") << false;
+        QTest::newRow("mid") << QString("#777777") << false;
+    }
+
+    void slideDesign()
+    {
+        QFETCH(QString, background);
+        QFETCH(bool, dark);
+        const QJsonObject atoms{{"backgroundColor", background}, {"primaryColor", "#416371"}, {"accentColor", "#AD7654"},
+                                {"surfaceColor", "#FAF0E6"}, {"textColor", background}, {"headingFont", "微软雅黑"}, {"bodyFont", "宋体"}};
+        QJsonObject args{{"title", "排版说明"}};
+        QVERIFY(!usesStyledSlide(args));
+        for (auto it = atoms.begin(); it != atoms.end(); ++it) {
+            QVERIFY(usesStyledSlide({{it.key(), it.value()}}));
+            args[it.key()] = it.value();
+        }
+        QVERIFY(validateCommand({"slide.add", args}).ok);
+        const auto v = openoffice::slideDesign(args);
+        QCOMPARE(v.canvas, background);
+        QCOMPARE(v.dark, dark);
+        QCOMPARE(v.primary, "#416371");
+        QCOMPARE(v.accent, "#AD7654");
+        QCOMPARE(v.cardBg, "#FAF0E6");
+        QCOMPARE(v.headingFont, "Microsoft YaHei");
+        QCOMPARE(v.bodyFont, "SimSun");
+        for (const auto& ink : {v.ink, v.bodyInk, v.muted, v.highlight}) QVERIFY(contrastRatio(ink, background) >= 4.5);
+        for (const auto& ink : {v.onPrimary, v.onPrimaryMuted}) QVERIFY(contrastRatio(ink, v.primary) >= 4.5);
+        QVERIFY(contrastRatio(v.pillText, v.pillBg) >= 4.5);
+        QVERIFY(!v.cardHeader.isEmpty() && !v.border.isEmpty());
+        args["style"] = "keynote-swiss";
+        args["textColor"] = dark ? "#FFEECC" : "#000000";
+        QCOMPARE(openoffice::slideDesign(args).bodyInk, args["textColor"].toString());
+        QVERIFY(usesStyledSlide({{"layout", "cover"}}));
+        QVERIFY(usesStyledSlide({{"style", "keynote-swiss"}}));
+    }
+
+    void adapterSchemaContract()
+    {
+        using namespace editor_contract;
+        QHash<QString, QJsonObject> schemas;
+        for (const auto& value : commandCatalogJson(true)) {
+            const auto tool = value.toObject();
+            schemas.insert(tool["name"].toString(), tool["inputSchema"].toObject());
+        }
+        for (const auto& name : editorCommandNames()) QVERIFY2(findCommand(name), qPrintable(name));
+        for (const auto& spec : commandCatalog()) {
+            if (!editorCommandNames().contains(spec.name)) continue;
+            const auto schema = schemas.value(spec.name);
+            const auto properties = schema["properties"].toObject();
+            QCOMPARE(properties.size(), spec.arguments.size());
+            const auto& tables = editorCommandArguments();
+            const auto row = tables.constFind(spec.name);
+            if (row != tables.cend()) QCOMPARE(row->size(), properties.size());
+            for (const auto& arg : spec.arguments) {
+                const auto field = properties[arg.name].toObject();
+                const auto label = spec.name + "." + arg.name;
+                QVERIFY2(!field.isEmpty(), qPrintable(label));
+                QCOMPARE(schema["required"].toArray().contains(arg.name), arg.required);
+                if (arg.name == "fontSize") QCOMPARE(field["multipleOf"].toDouble(), 0.5);
+                if (row == tables.cend()) continue; // 该命令直接复核共享契约，无独立参数表
+                const auto it = std::find_if(row->cbegin(), row->cend(), [&](const auto& item) {
+                    return QLatin1String(item.name) == arg.name;
+                });
+                QVERIFY2(it != row->cend(), qPrintable(label));
+                QCOMPARE(it->required, arg.required);
+                if (it->kind == 'p') {
+                    QCOMPARE(field["oneOf"].toArray().size(), 2);
+                    QCOMPARE(field["oneOf"].toArray().first().toObject()["maxItems"].toInt(), it->maximum);
+                    continue;
+                }
+                const QString expected = it->kind == 'd' ? "number" : it->kind == 'i' ? "integer" :
+                    it->kind == 'b' ? "boolean" : it->kind == 'g' || it->kind == 'l' ? "array" : "string";
+                QVERIFY2(field["type"] == expected, qPrintable(label));
+                if (expected == "number" || expected == "integer") {
+                    QVERIFY2(field["minimum"].toDouble() == it->minimum && field["maximum"].toInt() == it->maximum,
+                             qPrintable(label));
+                }
+                if (expected == "array") QCOMPARE(field["maxItems"].toInt(), it->maximum);
+                if (expected == "string" && it->maxLength) QVERIFY2(field["maxLength"].toInt() == it->maxLength, qPrintable(label));
+                if (!it->choices.isEmpty()) QCOMPARE(field["enum"].toArray(), QJsonArray::fromStringList(it->choices));
+            }
+        }
+    }
+
+    void adapterFormattingBoundaries()
+    {
+        using namespace editor_contract;
+        const auto check = [](const QString& name, QJsonObject args, bool ok, const QString& parameter) {
+            const auto shared = validateCommand({name, args});
+            const auto error = validateEditorArguments(name, args);
+            QVERIFY2(shared.ok == ok, qPrintable(name + shared.message));
+            QVERIFY2(error.isEmpty() == ok, qPrintable(name + error));
+            if (!ok) {
+                QVERIFY2(shared.message.contains(parameter), qPrintable(shared.message));
+                QVERIFY2(error.contains(parameter), qPrintable(error));
+            }
+        };
+        const QMap<QString,QJsonObject> commands{
+            {"format.paragraphs", {{"paragraphs","1"}}}, {"format.selection", {}},
+            {"text.insert", {{"text","插入时直接给固定行距 28 磅和五号字。\n第二行。"}}},
+            {"format.text", {{"find","第二段，测五号字。"}}}, {"format.cells", {{"table",1}}}, {"cells.format", {{"range","A1"}}}};
+        for (auto it = commands.cbegin(); it != commands.cend(); ++it) {
+            auto args = it.value();
+            for (double pt : {6.,7.5,10.5,72.,10.3,72.5,std::numeric_limits<double>::quiet_NaN()}) {
+                args["fontSize"] = pt;
+                check(it.key(), args, pt == 6 || pt == 7.5 || pt == 10.5 || pt == 72, "fontSize");
+            }
+            if (it.key() != "format.paragraphs" && it.key() != "format.selection" && it.key() != "text.insert") continue;
+            args = it.value();
+            for (int pt : {6,28,240,300}) {
+                args["lineSpacingPt"] = pt;
+                check(it.key(), args, pt <= 240, "lineSpacingPt");
+            }
+            args["lineSpacingPt"] = 28;
+            args["fontSize"] = 10.5;
+            check(it.key(), args, true, {});
+            args["lineHeight"] = 1.5;
+            check(it.key(), args, false, "lineHeight");
+            QVERIFY(validateEditorArguments(it.key(), args).contains("lineSpacingPt"));
+        }
+        check("format.paragraphs", {{"fontSize",10.5}}, false, "paragraphs");
+        check("format.text", {{"find","第二段，测五号字。"},{"lineSpacingPt",28}}, false, "lineSpacingPt");
+        QVERIFY(!engineValueValid(fontSize(), 10.3));
+        QVERIFY(!engineValueValid(fontSize(), std::numeric_limits<double>::quiet_NaN()));
+    }
+
+    void executeNativeScripts_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        for (const auto* key : {"word", "tableEnd", "pageLabels", "darkTech", "darkKeynote", "businessBlue",
+                                "warmEditorial", "emeraldClean", "custom"})
+            QTest::newRow(key) << QString::fromLatin1(key);
+    }
+
+    void executeNativeScripts()
+    {
+        QFETCH(QString, scenario);
+        QProcess node;
+        node.start("node", {PROJECT_SOURCE_DIR "/tests/native/adapter_regression.js", scenario});
+        QVERIFY(node.waitForStarted());
+        node.write(QJsonDocument(QJsonObject{{"steady",slideStyleFor("steady-blue").toJson()},
+                                             {"dark",slideStyleFor("darkKeynote").toJson()}}).toJson());
+        node.closeWriteChannel();
+        QVERIFY(node.waitForFinished(15000));
+        const auto error = node.readAllStandardError();
+        QVERIFY2(node.exitStatus() == QProcess::NormalExit && node.exitCode() == 0, error.constData());
+    }
+
+    void nativeDesignScripts()
+    {
+        QFile file(QStringLiteral(PROJECT_SOURCE_DIR "/app/engine/onlyoffice_engine_adapter_native.cpp"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto source = file.readAll().replace("\r\n", "\n");
+        const auto section = [&](const QByteArray& start, const QByteArray& end) {
+            const auto begin = source.indexOf(start);
+            const auto stop = source.indexOf(end, begin + start.size());
+            return begin < 0 || stop < 0 ? QByteArray() : source.mid(begin, stop - begin);
+        };
+        // 直接执行原生适配器内嵌脚本，记录对编辑器接口的调用。
+        const auto page = section("var a=args,doc=B.GetDocument(),sections=", ")JS\"");
+        QVERIFY(page.contains("pageColor(a.pageBackground)"));
+        QByteArray js = "const assert=require('node:assert/strict');\n";
+        js += section("var rgb=function(hex)", "\n") + "\n";
+        js += section("function pageColor(hex)", ")JS\"") + "\n";
+        js += section("function luminance(hex)", "function shape(role") + "\n";
+        js += R"JS(
+const painted=[], doc={GetFinalSection:()=>({}),SetPageColor:c=>painted.push(c)};
+const B={GetDocument:()=>doc,CreateRGBColor:(...c)=>c};
+let redraws=0;
+const logic={setBackgroundColor:(...c)=>painted.push(c),Redraw:()=>++redraws};
+const has=v=>v!=null,edit=f=>f();
+function setup(args){
+)JS";
+        js += page;
+        js += R"JS(
+}
+setup({pageBackground:'#F9FAFB'});setup({pageBackground:'none'});
+assert.deepEqual(painted,[[249,250,251],[null,null]]);
+assert.equal(redraws,2);
+assert.equal(readable('#000000','#000000'),'#FFFFFF');
+assert.equal(readable('#FFFFFF','#FFFFFF'),'#000000');
+assert.equal(readable('#123456','#FFFFFF'),'#123456');
+const args={colors:['#173859','#DDEEFF'],styleColors:['#FFFFFF']};
+)JS";
+        js += section("var palette=args.colors||", "\n") + "\n";
+        js += R"JS(
+const fills=[],sectors=[],C={CreateRGBColor:(...c)=>c,CreateSolidFill:c=>c};
+const chart={SetSeriesFill:(c,i)=>fills[i]=c,SetDataPointFill:(c,s,k)=>sectors[k]=c};
+const round=true,series=2,inRows=false,all={r1:0,r2:3};
+)JS";
+        js += section("if(typeof C.CreateSolidFill==='function'&&typeof C.CreateRGBColor==='function'){", "// No title given:");
+        js += "\nassert.deepEqual(fills,[[23,56,89],[221,238,255]]);assert.deepEqual(sectors,[fills[0],fills[1],fills[0]]);";
+        QProcess node;
+        node.start("node", {"-"});
+        QVERIFY(node.waitForStarted());
+        node.write(js);
+        node.closeWriteChannel();
+        QVERIFY(node.waitForFinished(15000));
+        QVERIFY2(node.exitCode() == 0, node.readAllStandardError().constData());
     }
 
     void unavailableEngineAdvertisesNoCapabilities()
@@ -267,6 +479,23 @@ private slots:
         QCOMPARE(parsePageRanges(QStringLiteral("1,a"), 9), Ranges{});            // anything unreadable: nothing
         QCOMPARE(parsePageRanges(QStringLiteral("1-2-3"), 9), Ranges{});
         QCOMPARE(parsePageRanges(QString(), 9), Ranges{});
+    }
+
+    void partBContrastAndCommandContract()
+    {
+        // WCAG >= 4.5:1 calibration including light shape fill under dark theme.
+        QVERIFY(contrastRatio("#CBD5E1", "#F1F5F9") < 2.0);
+        const QString fixedOnLightShape = readableInk("#CBD5E1", "#F1F5F9");
+        QVERIFY2(contrastRatio(fixedOnLightShape, "#F1F5F9") >= 4.5, qPrintable(fixedOnLightShape));
+        const QString fixedOnDarkSlide = readableInk("#1E293B", "#0F172A");
+        QVERIFY2(contrastRatio(fixedOnDarkSlide, "#0F172A") >= 4.5, qPrintable(fixedOnDarkSlide));
+
+        // Half-point fontSize and exact lineSpacingPt accepted across Word commands.
+        QVERIFY(validateCommand({"format.paragraphs", {{"paragraphs", "all"}, {"fontSize", 10.5}, {"lineSpacingPt", 28}}}).ok);
+        QVERIFY(validateCommand({"format.selection", {{"fontSize", 10.5}, {"lineSpacingPt", 28}}}).ok);
+        QVERIFY(validateCommand({"text.insert", {{"text", "正文"}, {"fontSize", 10.5}, {"lineSpacingPt", 28}}}).ok);
+        QVERIFY(validateCommand({"document.applyStyle", {{"style", "official-classic"}}}).ok);
+        QVERIFY(validateCommand({"document.convertChinese", {{"direction", "traditional"}}}).ok);
     }
 
 private:

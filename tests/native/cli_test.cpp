@@ -1,10 +1,14 @@
 #include "cli/cli.h"
 #include "assistant/assistant_commands.h"
+#include "assistant/document_style.h"
 #include "assistant/chinese_guard.h"
 #include <QtTest>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QNetworkProxy>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 using namespace openoffice;
 using namespace openoffice::cli;
@@ -81,6 +85,44 @@ private slots:
             QVERIFY(invoke({"read",path,"--max-chars","4"})["text"].toString().size()<=4);
         }
     }
+    void convertOpenPresentation()
+    {
+        const auto src = temp.filePath("经营概览.pptx");
+        const auto dest = temp.filePath("经营概览.pdf");
+        QVERIFY(QFile::copy(QString(FIXTURES)+"/text-shape.pptx",src));
+#ifdef Q_OS_WIN
+        const auto writer = CreateFileW(reinterpret_cast<LPCWSTR>(src.utf16()), GENERIC_READ | GENERIC_WRITE,
+                                        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(writer != INVALID_HANDLE_VALUE);
+        const auto release = qScopeGuard([&] { CloseHandle(writer); });
+#endif
+        QCOMPARE(status({"convert",src,dest}),0);
+        QFile pdf(dest);
+        QVERIFY(pdf.open(QIODevice::ReadOnly));
+        QCOMPARE(pdf.read(5), QByteArray("%PDF-"));
+    }
+
+#ifdef Q_OS_WIN
+    void lockedPresentationReportsOccupancy()
+    {
+        const auto src = temp.filePath("重点工作.pptx");
+        QVERIFY(QFile::copy(QString(FIXTURES)+"/text-shape.pptx",src));
+        const auto writer = CreateFileW(reinterpret_cast<LPCWSTR>(src.utf16()), GENERIC_WRITE,
+                                        0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(writer != INVALID_HANDLE_VALUE);
+        const auto release = qScopeGuard([&] { CloseHandle(writer); });
+        const auto dest = temp.filePath("重点工作.pdf");
+        try {
+            invoke({"convert",src,dest});
+            QFAIL("被独占的文件不应转换成功");
+        } catch (const Error& e) {
+            QCOMPARE(e.status,3);
+            QVERIFY2(e.message.contains("占用") && e.message.contains("保存并关闭"),qPrintable(e.message));
+        }
+        QVERIFY(!QFileInfo::exists(dest));
+    }
+#endif
+
     void x2t()
     {
         const QString source=QString(FIXTURES)+"/text-table.docx";
@@ -151,6 +193,53 @@ private slots:
         QVERIFY(example["code"].toString().contains("doc.GetElement"));
         QVERIFY(validateCommand({"editor.runApi", example, CommandSource::External}).ok);
     }
+    void designToolSchemas()
+    {
+        const auto properties = [this](const QString& name) {
+            return invoke({"tool-help", name})["inputSchema"].toObject()["properties"].toObject();
+        };
+        const auto word = properties("text.insert"), slide = properties("slide.add");
+        for (const auto& schema : {word, slide}) {
+            QCOMPARE(schema["headingFont"].toObject()["maxLength"].toInt(), 80);
+            for (const auto* key : {"primaryColor", "accentColor", "textColor"})
+                QCOMPARE(schema[QLatin1String(key)].toObject()["pattern"].toString(), "^#[0-9A-Fa-f]{6}$");
+        }
+        QCOMPARE(word["masthead"].toObject()["type"].toString(), "boolean");
+        QCOMPARE(word["mastheadLabel"].toObject()["maxLength"].toInt(), 48);
+        QCOMPARE(word["tableStyle"].toObject()["enum"].toArray(), (QJsonArray{"solid", "tint", "line", "clean"}));
+        QVERIFY(word.contains("tintColor") && word.contains("calloutColor") && word.contains("pageBackground"));
+        QCOMPARE(slide["bodyFont"].toObject()["maxLength"].toInt(), 80);
+        QVERIFY(slide.contains("backgroundColor") && slide.contains("surfaceColor"));
+        QVERIFY(properties("page.setup")["pageBackground"].toObject()["pattern"].toString().contains("none"));
+        const auto colors = properties("chart.add")["colors"].toObject();
+        QCOMPARE(colors["maxItems"].toInt(), 12);
+        QCOMPARE(colors["items"].toObject()["pattern"].toString(), "^#[0-9A-Fa-f]{6}$");
+    }
+
+    void wordToolSchema()
+    {
+        const auto properties = [this](QString name) {
+            return invoke({"tool-help",name})["inputSchema"].toObject()["properties"].toObject();
+        };
+        const auto insert = properties("text.insert");
+        const auto styles = properties("document.applyStyle")["style"].toObject()["enum"].toArray();
+        QCOMPARE(styles.size(),builtinStylePacks().size());
+        for (const auto& pack : builtinStylePacks()) QVERIFY(styles.contains(pack.id));
+        auto options = styles;
+        options.prepend("none");
+        QCOMPARE(insert["style"].toObject()["enum"].toArray(),options);
+        QCOMPARE(insert["font"].toObject()["maxLength"].toInt(),80);
+        QCOMPARE(insert["fontSize"].toObject()["type"].toString(),"number");
+        QCOMPARE(insert["lineSpacingPt"].toObject()["type"].toString(),"number");
+        QVERIFY(insert["position"].toObject()["enum"].toArray().contains("replaceDocument"));
+        const auto para = properties("format.paragraphs");
+        QCOMPARE(para["includeTables"].toObject()["type"].toString(),"boolean");
+        QCOMPARE(para["fontSize"].toObject()["type"].toString(),"number");
+        QCOMPARE(para["lineSpacingPt"].toObject()["type"].toString(),"number");
+        const auto sel = properties("format.selection");
+        QCOMPARE(sel["fontSize"].toObject()["type"].toString(),"number");
+        QCOMPARE(sel["lineSpacingPt"].toObject()["type"].toString(),"number");
+    }
     void catalog()
     {
         const auto tools=run({"tools"},RUNTIME).toArray();
@@ -159,9 +248,24 @@ private slots:
             auto name=t.toObject()["name"].toString();
             auto help=invoke({"tool-help",name});
             QVERIFY(help["inputSchema"].isObject());
-            // 具有必填嵌套数组的命令使用 JSON Schema 提供的完整示例。
-            auto examples=help["inputSchema"].toObject()["examples"].toArray();
-            if (examples.isEmpty()) examples.append(help["example"]);
+            // B-129-1: 校验外部命令的只读与破坏性注解，防止会丢数据或写盘的工具被标成只读。
+            const auto props = help["inputSchema"].toObject()["properties"].toObject();
+            const auto ann = help["annotations"].toObject();
+            if (props.contains("discardChanges") || props.contains("overwrite")) {
+                QVERIFY2(!ann["readOnlyHint"].toBool(true), qPrintable(name + " must not be readOnly"));
+                QVERIFY2(ann["destructiveHint"].toBool(false), qPrintable(name + " must be destructive"));
+            }
+            if (name == "document.save")
+                QVERIFY2(!ann["readOnlyHint"].toBool(true), "document.save must not be readOnly");
+            if (name == "document.status" || name == "document.getText" || name == "document.outline") {
+                QVERIFY2(ann["readOnlyHint"].toBool(false), qPrintable(name + " must be readOnly"));
+                QVERIFY2(!ann["destructiveHint"].toBool(true), qPrintable(name + " must not be destructive"));
+            }
+            // tool-help 返回的 example 必须 100% 通过 validateCommand()。
+            const auto primaryValid = validateCommand({name, help["example"].toObject(), CommandSource::External});
+            QVERIFY2(primaryValid.ok, qPrintable("example " + name + " " + primaryValid.message));
+            // 具有必填嵌套数组的命令同时核验 JSON Schema 提供的全部 examples。
+            const auto examples=help["inputSchema"].toObject()["examples"].toArray();
             for (const auto& example : examples) {
                 auto valid=validateCommand({name,example.toObject(),CommandSource::External});
                 QVERIFY2(valid.ok,qPrintable(name+" "+valid.message));

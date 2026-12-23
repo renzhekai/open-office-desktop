@@ -11,7 +11,10 @@ namespace openoffice {
 // tables) or a reply bubble (headings become bold lines at the bubble's size).
 enum class MarkdownTarget { Document, Bubble };
 
+struct AssistantCommand;
+QString insertionHtml(const AssistantCommand& command, QJsonObject layout = {});
 struct DocumentStyle; // document_style.h
+QString plainTextToHtml(QString text, const QJsonObject& format, const DocumentStyle* style = nullptr);
 
 // Converts the Markdown a model writes into the small HTML subset the editor's
 // paste understands: headings, paragraphs, bold/italic/strike/code, ordered and
@@ -34,6 +37,8 @@ QString cleanRewrite(const QString& text);
 
 // Drops <think>…</think> reasoning that some models put into the answer.
 QString stripThinking(const QString& text);
+// Cleans leaked tool-protocol tags/tails and conversational opening filler before writing into a document.
+QString sanitizeInsertedText(const QString& text);
 // The tables in a Markdown text, each made regular as markdownToHtml writes it: rows of
 // cells (the first row is the header), every row as wide as the widest; lines of nothing
 // but pipes are dropped, and the separator may come before or after the header.

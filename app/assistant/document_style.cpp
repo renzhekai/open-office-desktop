@@ -1,4 +1,5 @@
 #include "document_style.h"
+#include "system_fonts.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -426,6 +427,139 @@ SlideVisualStyle slideStyleFor(const QString& id)
     if (const auto* pack = findStylePack(id)) return slideStyleFor(*pack);
     return {"#1B437E", "#2563EB", "#F7F9FC", "#FFFFFF", "#EBF2FF", "#E2E8F0", "#161E2E", "#5A667A",
             "#FFFFFF", "#DBEAFE", font, font, "light", "fluent", "#EBF2FF", "#0F9D73", "#E07024", "#E2E8F0"};
+}
+
+static QString blend(const QString& base, const QString& shade, double weight)
+{
+    const auto a = fromHex(base), b = fromHex(shade);
+    const auto channel = [weight](int x, int y) { return qRound(x + (y - x) * weight); };
+    return hex({channel(a.red, b.red), channel(a.green, b.green), channel(a.blue, b.blue)});
+}
+
+static bool darkBackground(const QString& bg)
+{
+    return contrastRatio("#FFFFFF", bg) > contrastRatio("#000000", bg);
+}
+
+QString readableInk(const QString& ink, const QString& background)
+{
+    if (!ink.isEmpty() && contrastRatio(ink, background) >= 4.65) return ink;
+    const QString target = darkBackground(background) ? "#FFFFFF" : "#000000";
+    for (int step = 1; step < 20; ++step) {
+        const auto candidate = blend(ink, target, step / 20.0);
+        if (contrastRatio(candidate, background) >= 4.65) return candidate;
+    }
+    return target;
+}
+
+static QString installedFamily(const QString& name, const QString& fallback)
+{
+    if (name.isEmpty()) return fallback;
+    const auto font = resolveSystemFont(name);
+    return font.installed ? font.canonicalFamily : fallback;
+}
+
+static bool slideAtoms(const QJsonObject& args)
+{
+    for (const auto* key : {"backgroundColor", "primaryColor", "accentColor", "surfaceColor", "textColor", "headingFont", "bodyFont"})
+        if (args.contains(QLatin1String(key))) return true;
+    return false;
+}
+
+bool usesStyledSlide(const QJsonObject& args)
+{
+    return args.contains("layout") || args.contains("style") || args.contains("replaceBlank")
+        || args.contains("pageLabel") || slideAtoms(args);
+}
+
+SlideVisualStyle slideDesign(const QJsonObject& args)
+{
+    const auto id = args["style"].toString();
+    const auto canvas = args["backgroundColor"].toString("#FFFFFF");
+    auto v = slideStyleFor(id.isEmpty() ? (darkBackground(canvas) ? "keynote-swiss" : "fluent-light") : id);
+    if (!id.isEmpty() && !slideAtoms(args)) return v;
+    if (id.isEmpty()) {
+        v.canvas = canvas;
+        v.coverStyle = "fluent";
+        v.primary = darkBackground(canvas) ? "#B5C8E1" : "#243852";
+        v.accent = darkBackground(canvas) ? "#91C9CE" : "#326869";
+    }
+    v.canvas = args["backgroundColor"].toString(v.canvas);
+    v.dark = darkBackground(v.canvas);
+    v.themeMode = v.dark ? "dark" : "light";
+    v.primary = args["primaryColor"].toString(v.primary);
+    v.accent = args["accentColor"].toString(v.accent);
+    v.headingFont = installedFamily(args["headingFont"].toString(), v.headingFont);
+    v.bodyFont = installedFamily(args["bodyFont"].toString(), v.bodyFont);
+    v.ink = readableInk(args["textColor"].toString(v.ink), v.canvas);
+    v.bodyInk = readableInk(args["textColor"].toString(v.bodyInk.isEmpty() ? v.ink : v.bodyInk), v.canvas);
+    v.muted = readableInk(blend(v.canvas, v.bodyInk, .68), v.canvas);
+    v.cardBg = args["surfaceColor"].toString(args.contains("backgroundColor") || id.isEmpty()
+        ? blend(v.canvas, v.ink, .06) : v.cardBg);
+    v.border = blend(v.canvas, v.ink, .23);
+    v.cardHeader = blend(v.cardBg, v.primary, .13);
+    v.cardElevated = v.cardHeader;
+    v.chartGrid = v.border;
+    v.pillBg = blend(v.cardBg, v.accent, .16);
+    v.pillText = readableInk(v.accent, v.pillBg);
+    v.highlight = readableInk(v.primary, v.canvas);
+    v.onPrimary = darkBackground(v.primary) ? "#FFFFFF" : "#000000";
+    v.onPrimaryMuted = readableInk(blend(v.primary, v.onPrimary, .79), v.primary);
+    return v;
+}
+
+bool hasWordDesign(const QJsonObject& args)
+{
+    for (const auto* key : {"headingFont", "primaryColor", "accentColor", "tintColor", "textColor",
+                            "masthead", "calloutColor", "tableStyle", "pageBackground"})
+        if (args.contains(QLatin1String(key))) return true;
+    return false;
+}
+
+DocumentStyle wordBase(const DocumentStyle* style, const QJsonObject& args)
+{
+    DocumentStyle result = style ? *style : DocumentStyle{};
+    auto& pack = result.pack;
+    if (!style) {
+        pack.hue = 215;
+        pack.chroma = .28;
+        result.palette = paletteFor(pack.hue, pack.chroma);
+        pack.bodyFont = pack.headingFont = "Microsoft YaHei";
+        pack.spaceAfter = 6;
+        pack.headingRule = true;
+        pack.emphasis = "accent";
+        pack.banded = true;
+    }
+    pack.tableHeader = args["tableStyle"].toString(pack.tableHeader);
+    if (pack.tableHeader == "clean" || args["tableStyle"] == "line") pack.banded = false;
+    return result;
+}
+
+WordVisualStyle wordDesign(const DocumentStyle& style, const QJsonObject& args)
+{
+    auto word = wordStyleFor(style);
+    if (!hasWordDesign(args)) return word;
+    if (args.contains("masthead")) {
+        if (args["masthead"].toBool()) {
+            if (word.eyebrow.isEmpty()) word.eyebrow = "专刊";
+            word.label = args["mastheadLabel"].toString(word.label);
+        } else word.eyebrow.clear();
+    }
+    if (!style.pack.id.isEmpty() && !args.contains("primaryColor") && !args.contains("accentColor")
+        && !args.contains("textColor") && !args.contains("tintColor") && !args.contains("pageBackground")) return word;
+    auto& p = word.palette;
+    word.pageBackground = args["pageBackground"].toString(word.pageBackground);
+    const auto bg = word.pageBackground.isEmpty() ? QString("#FFFFFF") : hex(fromHex(word.pageBackground));
+    p.primary = args["primaryColor"].toString(p.primary);
+    p.accent = args["accentColor"].toString(args.contains("primaryColor") ? blend(p.primary, bg, .18) : p.accent);
+    p.text = readableInk(args["textColor"].toString(p.text), bg);
+    p.ink = readableInk(p.primary, bg);
+    p.rule = args.contains("accentColor") ? p.accent : blend(p.ink, bg, .23);
+    p.tint = args["tintColor"].toString(blend(bg, p.primary, .07));
+    p.tintStrong = blend(p.tint, p.primary, .09);
+    p.border = blend(bg, p.ink, .30);
+    word.chartColors = {p.accent, p.primary, p.ink};
+    return word;
 }
 
 QJsonObject SlideVisualStyle::toJson() const
