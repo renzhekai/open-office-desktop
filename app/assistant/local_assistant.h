@@ -97,7 +97,9 @@ public:
     // Gets the chosen model ready ahead of the first question.
     void warmUp();
     bool awaitingTools() const { return !m_pendingTools.isEmpty(); }
+    bool turnWroteDocument() const;
     quint64 batchId() const { return m_batchId; }
+    static QStringList missingFormatHints(const QString& request, const QList<AssistantCommand>& commands);
     // 按提案顺序消费，最后一条回执到达后才继续请求模型。
     void commandFinished(const AssistantCommand& command, const CommandOutcome& outcome, bool userDecision = false);
     void commandDeclined(const AssistantCommand& command);
@@ -207,6 +209,7 @@ private:
         bool ok = false;
         QString code;
         QString message;
+        QJsonObject arguments;
     };
     struct ClampNote {
         QString rawValue;

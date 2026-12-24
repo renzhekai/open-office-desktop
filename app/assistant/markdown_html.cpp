@@ -935,8 +935,9 @@ QString markdownToHtml(const QString& markdown, MarkdownTarget target, const Doc
     return html;
 }
 
-QString sanitizeInsertedText(const QString& text)
+QString sanitizeInsertedText(const QString& text, QString* strippedNotice)
 {
+    if (strippedNotice) strippedNotice->clear();
     QString result = stripThinking(text);
     result.replace(QStringLiteral("\r\n"), QStringLiteral("\n")).replace(QLatin1Char('\r'), QLatin1Char('\n'));
     static const QRegularExpression toolBlocks(
@@ -952,63 +953,81 @@ QString sanitizeInsertedText(const QString& text)
         if (strayJsonTail.match(result).hasMatch() && !result.trimmed().startsWith(QLatin1Char('{')))
             result.remove(strayJsonTail);
     }
-    result = result.trimmed();
+    const QString cleanBase = result.trimmed();
+    result = cleanBase;
+
+    // B-P2（第 138 条）：拿不准就保留用户正文。
+    // 1) 开头句分两种：有“好的/当然”应答时放宽；无应答时必须命中“您/你+写作动词+冒号”或明确交付固定句式，不再删“这里是/为您/给您”正文开头。
     static const QRegularExpression end(R"([。！？：!?:\n])");
     static const QRegularExpression ack(QStringLiteral("^(?:好的|好呀|好啦|好哒|当然(?:可以)?|没问题|行|收到|明白)[。！!：:]?$"));
-    static const QRegularExpression affirmOpener(QStringLiteral("^(?:好的|好呀|好啦|好哒|当然|没问题|行|收到|明白)[，,！!]\\s*"));
-    static const QRegularExpression affirmTail(QStringLiteral(
-        "(?:我来|我为您|我为你|我给您|我给你|这是|这里|下面|以下|接下来|为您|为你|给您|给你|帮您|帮你|"
-        "给.{1,10}(?:讲|编|写|做|起草|准备|创作|整理)|帮.{1,10}(?:讲|编|写|做|起草|准备|创作|整理|克服))"));
-    static const QRegularExpression selfActionOpener(QStringLiteral(
-        "^我来(?:给|帮|为|替|向|带|写|讲|编|起草|拟定|草拟|撰写|准备|创作|整理|提供|润色|改写|生成)"));
-    static const QRegularExpression directDeliveryOpener(QStringLiteral(
-        "^(?:这是为[您你]|这里[是为]|为您|为你|给您|给你|草稿如下|正文如下|内容如下|修改后的内容如下|润色后的内容如下)"));
-    static const QRegularExpression leadInOpener(QStringLiteral("^(?:以下|下面|接下来)"));
-    static const QRegularExpression leadInDelivery(QStringLiteral(
-        "(?:为您|为你|给您|给你|如下|正文|草稿|版本|内容|修改后|润色后|起草|撰写|整理|您要的|你要的|发言稿|通知|请假条|故事|报告|讲个|讲一个)"));
+    static const QRegularExpression affirmOpener(QStringLiteral("^(?:好的|好呀|好啦|好哒|当然(?:可以)?|没问题|收到|明白)[，,！!]\\s*"));
+    static const QRegularExpression afterAck(QStringLiteral(
+        "^(?:我来|我(?:为|给|帮|替)|(?:这(?:份|篇|封|个|首|段|则).{0,12})?(?:已)?(?:根据|按照?)(?:了)?[您你]|(?:这|这里|以下|下面)(?:是|为).{1,30}[：:]$|"
+        "(?:下面|接下来)?(?:为|给|帮).{1,10}(?:写|撰|起草|草拟|拟定|编|创作|准备|整理|生成|润色|改写|修改|讲|做|克服|完成)|"
+        "(?:这|以下|下面)是.{0,10}(?:为|给)[您你])"));
+    static const QList<QRegularExpression> bareOpeners{
+        QRegularExpression(QStringLiteral("^(?:以下|下面|这|这里)(?:就)?(?:是|为).{0,16}(?:为|给|帮)[您你].{0,16}(?:写|撰|起草|草拟|拟定|编|创作|准备|整理|生成|润色|改写|修改|讲|做|克服|完成).{0,20}[：:]$")),
+        QRegularExpression(QStringLiteral("^我(?:来|已|已经)?(?:为|给|帮|替)[您你].{0,20}(?:写|撰|起草|草拟|拟定|编|创作|准备|整理|生成|润色|改写|修改|讲|做|克服|完成).{0,24}[：:]$")),
+        QRegularExpression(QStringLiteral("^这是[您你](?:想)?(?:要|需要)的.{1,16}[：:]$")),
+        QRegularExpression(QStringLiteral("^(?:以下|下面|这)是(?:一|这)(?:份|篇|封|个|首|段|则).{0,30}供(?:[您你])?参考.{0,4}[：:。]$")),
+        QRegularExpression(QStringLiteral("^(?:已)?(?:根据|按照?)[您你](?:提供)?的.{0,10}[，,].{0,8}(?:写|撰|起草|草拟|拟定|编|创作|准备|整理|生成|润色|改写|修改|讲|做|克服|完成).{0,20}[：:。]$")),
+        QRegularExpression(QStringLiteral("^(?:以下|下面)(?:是|为)(?:正文|全文|草稿|初稿)(?:内容)?[：:]$")),
+        QRegularExpression(QStringLiteral("^(?:草稿|正文|内容|修改后的内容|润色后的内容)如下[：:]$")),
+    };
+    const auto matchesBare = [](const QString& sentence) {
+        for (const auto& rx : bareOpeners)
+            if (rx.match(sentence).hasMatch()) return true;
+        return false;
+    };
     static const QRegularExpression quoteOrHeading(QStringLiteral("^[“「『\"'#]"));
+    static const QRegularExpression stubIntro(QStringLiteral("(?:故事|这篇|这份|这封|全文|本文|内容|风格|语气|字数|篇幅)"));
     static const QRegularExpression keepStub(QStringLiteral("^(?:#|[-*+]\\s|\\d+[.、)）]|尊敬的|各位|亲爱的|[“「『\"'])"));
     static const QRegularExpression leadingRule(QStringLiteral("^[-*_]{3,}\\s*\\n+"));
 
+    QStringList strippedOpeners;
+    bool acked = false;
     bool strippedOpener = false;
     for (int i = 0; i < 3; ++i) {
         if (quoteOrHeading.match(result).hasMatch()) break;
-        const auto at = result.indexOf(end);
-        if (at < 0 || at >= 65) break;
-        const QChar sep = result.at(at);
-        const auto first = result.left(at + 1).trimmed();
-        bool isFiller = ack.match(first).hasMatch();
-        if (!isFiller) {
-            if (const auto am = affirmOpener.match(first); am.hasMatch()) {
-                const QString tail = first.mid(am.capturedEnd());
-                isFiller = affirmTail.match(tail).hasMatch();
-            } else if (selfActionOpener.match(first).hasMatch() || directDeliveryOpener.match(first).hasMatch()) {
-                isFiller = true;
-            } else if (const auto lm = leadInOpener.match(first); lm.hasMatch()) {
-                const QString tail = first.mid(lm.capturedEnd());
-                isFiller = (first.endsWith(QChar(0xFF1A)) || first.endsWith(QLatin1Char(':')))
-                    && leadInDelivery.match(tail).hasMatch();
-            }
-        }
-        if (!isFiller) break;
-        QString rest = result.mid(at + 1);
+        const auto m = end.match(result);
+        if (!m.hasMatch() || m.capturedStart() >= 65) break;
+        const QString first = result.left(m.capturedEnd()).trimmed();
+        const QString rest = result.mid(m.capturedEnd());
         const QString restTrimmed = rest.trimmed();
         if (restTrimmed.isEmpty()) break;
+        const auto am = affirmOpener.match(first);
+        const QString body = am.hasMatch() ? first.mid(am.capturedEnd()) : first;
+        bool hit = false;
+        if (ack.match(first).hasMatch()) {
+            hit = true;
+            acked = true;
+        } else if (am.hasMatch() || acked) {
+            hit = afterAck.match(body).hasMatch() || matchesBare(body);
+        } else {
+            hit = matchesBare(first);
+        }
+        if (!hit) break;
+        if (am.hasMatch()) acked = true;
         strippedOpener = true;
-        // If the filler sentence was followed on the SAME paragraph by a short framing sentence
-        // and then a blank line before the real body (e.g. 4B Q09), drop the remaining framing stub too.
-        if (sep != QLatin1Char('\n')) {
+        strippedOpeners << first;
+        if (m.captured() != QStringLiteral("\n")) {
             const auto paraBreak = rest.indexOf(QStringLiteral("\n\n"));
             if (paraBreak > 0) {
                 const QString stub = rest.left(paraBreak).trimmed();
                 const QString afterStub = rest.mid(paraBreak + 2).trimmed();
-                if (!stub.isEmpty() && stub.size() <= 65 && !keepStub.match(stub).hasMatch() && !afterStub.isEmpty()) {
+                if (!stub.isEmpty() && stub.size() <= 65 && stubIntro.match(stub).hasMatch()
+                    && !keepStub.match(stub).hasMatch() && !afterStub.isEmpty()) {
+                    strippedOpeners << stub;
                     result = afterStub;
                     continue;
                 }
             }
         }
         result = restTrimmed;
+    }
+    if (ack.match(result).hasMatch()) {
+        if (strippedNotice) strippedNotice->clear();
+        return cleanBase;
     }
     if (strippedOpener) {
         while (leadingRule.match(result).hasMatch()) {
@@ -1018,29 +1037,42 @@ QString sanitizeInsertedText(const QString& text)
         }
     }
 
-    // Strip trailing assistant meta-notes (e.g. duration/tips after `---`, offers to edit, story sign-offs)
-    // while keeping genuine official document clauses like "注：本通知自发布之日起施行。".
+    // 2) 文末附注清洗：不再把“温馨提示/特别提醒/注/备注/提示”及正文里的“如需请假请告知班主任”当附注删掉。
     static const QRegularExpression ruleLine(QStringLiteral("^[-*_]{3,}$"));
-    static const QRegularExpression explicitMetaNote(QStringLiteral(
-        "^(?:[（(]\\s*)?(?:\\*\\*)?(?:发言时长|演讲时长|预计时长|朗读时长|字数统计|总字数|全文约|特别提醒|温馨提示|写作说明|修改说明|改写说明|使用建议)(?:\\*\\*)?\\s*[：:]"));
-    static const QRegularExpression genericNoteHead(QStringLiteral(
-        "^(?:[（(]\\s*)?(?:\\*\\*)?(?:注|备注|说明|提示)(?:\\*\\*)?\\s*[：:]"));
-    static const QRegularExpression userAddressed(QStringLiteral(
-        "(?:您|你|以上|本稿|如需|告诉我|告知|帮您|帮你|可自行|可根据|可按需|请根据|供参考|可稍作调整)"));
-    static const QRegularExpression closingOffer(QStringLiteral(
-        "(?:如需|如果您需要|如果你需要|您可以补充|你可以补充|如有需要|如果有需要|如果还想|若需).{0,55}(?:告诉我|告知|帮您|帮你|调整|修改|补充|优化)"));
-    static const QRegularExpression storySignOff(QStringLiteral(
-        "^(?:这个故事讲完了|故事讲完了|希望小朋友们?喜欢|祝小朋友).{0,45}$"));
+    static const QRegularExpression metaNote(QStringLiteral(
+        "^(?:[（(]\\s*)?(?:\\*\\*)?(?:发言时长|演讲时长|预计时长|朗读时长|字数统计|总字数|全文约|写作说明|修改说明|改写说明|使用建议)(?:\\*\\*)?\\s*[：:]?"));
+    static const QRegularExpression assistantVoice(QStringLiteral(
+        "^(?:[（(]\\s*)?(?:以上(?:是|内容|为)|如需|如果(?:您|需要|有)|如有|若需|需要我|希望(?:这|本)(?:份|篇|封|个|首)|您可以|您也可以)"
+        "(?=.{0,110}(?:告诉我|跟我说|我(?:可以|会|能|再)?(?:为|帮|给)[您你]|需要我|对[您你]有(?:所)?帮助))"
+        "(?=.*(?:修改|调整|补充|润色|完善|优化|改动|语气|字数|风格|措辞|版本|内容|稿|帮助))"));
+    static const QRegularExpression afterRuleNote(QStringLiteral(
+        "(?:告诉我|我(?:可以|会|能)?(?:为|帮|给)[您你]|[您你]可以.{0,16}(?:补充|修改|调整|替换)|供[您你]?参考|稍作调整)"));
+    static const QRegularExpression closingAsk(QStringLiteral(
+        "^(?:还)?需要我.{0,24}(?:修改|调整|补充|润色|完善|优化|改动|语气|字数|风格|措辞|版本|内容|稿).{0,16}(?:吗)?[？?]$"));
+    static const QRegularExpression storySignOff(QStringLiteral("^(?:这个)?故事讲完(?:了|啦).{0,45}$"));
 
     QStringList paras = result.split(QRegularExpression(QStringLiteral("\\n\\s*\\n")), Qt::SkipEmptyParts);
+    const QString beforeTrailing = paras.join(QStringLiteral("\n\n")).trimmed();
+    QStringList strippedTrailers;
+    int lastRule = -1;
+    for (int i = 0; i < paras.size(); ++i)
+        if (ruleLine.match(paras.at(i).trimmed()).hasMatch()) lastRule = i;
+    if (lastRule > 0 && lastRule < paras.size() - 1) {
+        QStringList tail;
+        for (int i = lastRule + 1; i < paras.size(); ++i) tail << paras.at(i).trimmed();
+        const bool allNotes = tail.size() <= 4 && std::all_of(tail.cbegin(), tail.cend(), [](const QString& p) {
+            return p.size() <= 200 && (metaNote.match(p).hasMatch() || afterRuleNote.match(p).hasMatch());
+        });
+        if (allNotes) {
+            strippedTrailers << tail;
+            paras = paras.mid(0, lastRule);
+        }
+    }
     while (paras.size() > 1) {
         const QString tail = paras.last().trimmed();
-        const bool afterRule = paras.size() >= 3 && ruleLine.match(paras.at(paras.size() - 2).trimmed()).hasMatch();
-        bool drop = explicitMetaNote.match(tail).hasMatch()
-            || (genericNoteHead.match(tail).hasMatch() && (afterRule || userAddressed.match(tail).hasMatch()))
-            || (tail.size() <= 120 && closingOffer.match(tail).hasMatch())
-            || storySignOff.match(tail).hasMatch();
-        if (drop) {
+        if (metaNote.match(tail).hasMatch() || (tail.size() <= 120 && assistantVoice.match(tail).hasMatch())
+            || closingAsk.match(tail).hasMatch() || storySignOff.match(tail).hasMatch()) {
+            strippedTrailers.prepend(tail);
             paras.removeLast();
             while (paras.size() > 1 && ruleLine.match(paras.last().trimmed()).hasMatch())
                 paras.removeLast();
@@ -1048,7 +1080,24 @@ QString sanitizeInsertedText(const QString& text)
         }
         break;
     }
-    return paras.join(QStringLiteral("\n\n")).trimmed();
+    QString finalText = paras.join(QStringLiteral("\n\n")).trimmed();
+    if (finalText.isEmpty()) {
+        finalText = beforeTrailing;
+        strippedTrailers.clear();
+    }
+    if (strippedNotice) {
+        QStringList notes;
+        if (!strippedOpeners.isEmpty()) {
+            const QString s = strippedOpeners.join(QStringLiteral(" ")).simplified();
+            notes << QStringLiteral("已去掉开头的说明：%1").arg(s.size() > 50 ? s.left(50) + QStringLiteral("…") : s);
+        }
+        if (!strippedTrailers.isEmpty()) {
+            const QString s = strippedTrailers.join(QStringLiteral(" ")).simplified();
+            notes << QStringLiteral("已去掉文末附注：%1").arg(s.size() > 50 ? s.left(50) + QStringLiteral("…") : s);
+        }
+        *strippedNotice = notes.join(QStringLiteral("；"));
+    }
+    return finalText;
 }
 
 QString cleanRewrite(const QString& text)

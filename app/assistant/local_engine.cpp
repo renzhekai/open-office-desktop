@@ -204,7 +204,8 @@ void LocalEngine::launch(bool tryGpu)
             program.clear(); // no usable card after all
         } else {
             m_tryCpuOnFailure = !serverProgram(QStringLiteral("cpu")).isEmpty();
-            arguments << QStringLiteral("--device") << device << QStringLiteral("-ngl") << QStringLiteral("99");
+            // 不再硬写 -ngl 99，交给 --fit on 与 --fit-ctx 16384：12GB+ 仍全载显卡与大上下文，4GB/6GB 自动溢出到内存且保底 16384。
+            arguments << QStringLiteral("--device") << device << QStringLiteral("--fit-ctx") << QStringLiteral("16384");
             m_deviceText = QStringLiteral("显卡 ") + card.name;
         }
     }
@@ -215,7 +216,8 @@ void LocalEngine::launch(bool tryGpu)
             return;
         }
         const int threads = qMax(2, QThread::idealThreadCount() / 2); // leave room for the office suite
-        arguments << QStringLiteral("-ngl") << QStringLiteral("0") << QStringLiteral("-c") << QStringLiteral("8192")
+        // Word 空白文档工具定义即超 10,354 token，CPU 模式须至少 16384 上下文。
+        arguments << QStringLiteral("-ngl") << QStringLiteral("0") << QStringLiteral("-c") << QStringLiteral("16384")
                   << QStringLiteral("-t") << QString::number(threads);
         m_deviceText = QStringLiteral("处理器");
     }
@@ -225,6 +227,7 @@ void LocalEngine::launch(bool tryGpu)
     arguments << QStringLiteral("-m") << QDir::toNativeSeparators(m_modelPath) << QStringLiteral("--host") << QStringLiteral("127.0.0.1")
               << QStringLiteral("--port") << QString::number(port) << QStringLiteral("--api-key") << m_key
               << QStringLiteral("--offline") << QStringLiteral("-np") << QStringLiteral("1")
+              << QStringLiteral("--cache-ram") << QStringLiteral("512") // 限制跨对话缓存内存上限，避免多对话涨至十余 GB
               << QStringLiteral("--reasoning-budget") << QStringLiteral("1024") // a reasoning phase stays short
               << QStringLiteral("--fit") << QStringLiteral("on");
 

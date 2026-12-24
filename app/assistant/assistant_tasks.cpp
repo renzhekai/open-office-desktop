@@ -1520,15 +1520,16 @@ QStringList sheetsNamedIn(const QString& request, const QJsonObject& read)
     return named;
 }
 
-// 多义词仅在单独指定或紧邻风格语境时有效，避免把机构、作品名当成风格。
+// 多义词仅在单独指定或紧邻风格语境时有效，避免把机构、作品名、风险/风电/像素等普通词当成风格。
 static bool styleCue(const QString& text, const QString& word)
 {
-    static const QString strongCue = QStringLiteral("风格|风|样式|配色|色调|质感|美学|暖纸|极简|投行|麦肯锡|像");
+    static const QString strongCue = QStringLiteral(
+        "风格|风(?=$|[，。！？、\\s的]|PPT|ppt|幻灯|演示|文档|表格|排版|版式)|样式|配色|色调|质感|美学|暖纸|极简|投行|麦肯锡");
     static const QString weakCue = QStringLiteral("(?:主题|设计|排版|模板|出版)(?:风格|风|样式)");
     static const QString cue = strongCue + QStringLiteral("|") + weakCue;
     static const QString mid = QStringLiteral("(?:的|(?:那种|那样|一样的|式的|般的)[\\p{Han}A-Za-z0-9]{0,6})?");
     return QRegularExpression(
-               QStringLiteral("^(?:%1)$|(?:%1)\\s*%3(?:%2)|(?:%2)\\s*(?:为|是|用|像|的|：|:)?\\s*(?:%1)")
+               QStringLiteral("^(?:%1)$|(?:%1)\\s*%3(?:%2)|(?:风格|样式|配色|色调|质感)\\s*(?:为|是|用|像|的|：|:)?\\s*(?:%1)|像\\s*(?:%1)[^，。]{0,6}(?:一样|那样|那种)")
                    .arg(word, cue, mid),
                QRegularExpression::CaseInsensitiveOption)
         .match(text.trimmed())
@@ -1541,13 +1542,13 @@ QString namedSlideStyle(const QString& text)
     choice.remove(QRegularExpression("(?:不要|不用|不需要|避免|别用)(?:用|选|采用)?\\s*(?:深色发布会|深色|暗色|暗黑|深邃|发布会|Keynote|Linear|Stripe|Vercel|咨询|投行|东方|暖纸)(?:风格|风)?", QRegularExpression::CaseInsensitiveOption));
     for (const auto& id : slideStyleIds())
         if (choice.contains(id, Qt::CaseInsensitive)) return id;
-    // 品牌和主题线索优先于泛指的发布会、暗色。
+    // 品牌和主题线索优先于泛指的发布会、暗色；经用户确认，“董事会/高管/策展”不再自动套风格。
     const auto matches = [&](const QString& pattern) {
         return choice.contains(QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption));
     };
     if (styleCue(choice, "Linear|Stripe|开发者|极客") || matches("Vercel|开发者发布会")) return "linear-stripe";
-    if (styleCue(choice, "东方") || matches("宋韵|宣纸|暖纸|国风|策展")) return "oriental-paper";
-    if (styleCue(choice, "咨询") || matches("投行|麦肯锡|高管|董事会|白底极简")) return "exec-consulting";
+    if (styleCue(choice, "东方") || matches("宋韵|宣纸|暖纸|国风")) return "oriental-paper";
+    if (styleCue(choice, "咨询") || matches("投行|麦肯锡|白底极简")) return "exec-consulting";
     if (matches("Fluent|浅色科技|简约商务")) return "fluent-light";
     if (matches("深海蓝|深邃|暗色|发布会|Keynote|深色科技|深色发布|暗黑风|深色风|极夜|瑞士极简")) return "keynote-swiss";
     for (const auto& id : slideStyleIds())
@@ -3884,19 +3885,20 @@ const StylePack* namedStylePack(const QString& text)
 {
     if (isQuestion(text) || text.contains(phrase(
         "怎么|如何|不要(?:改|换|套用|使用|调整|统一)?(?:风格|样式|排版|格式|版式|字体)|别改(?:风格|样式|排版|格式|版式|字体)?"))) return nullptr;
+    static const QString windEnd = QStringLiteral("风(?=$|[，。！？、\\s的格]|PPT|ppt|幻灯|演示|文档|表格|排版|版式)");
     static const QList<QPair<QRegularExpression, QString>> names{
-        {phrase("苹果极简|苹果瑞士|瑞士极简|极夜瑞士|瑞士风|keynote-swiss"), "keynote-swiss"},
-        {phrase("(?i:Vercel)|现代产品风|产品专刊|linear-stripe"), "linear-stripe"},
-        {phrase("投行咨询|投行风|咨询极简|麦肯锡|董事会|exec-consulting"), "exec-consulting"},
+        {QRegularExpression(QStringLiteral("苹果极简|苹果瑞士|瑞士极简|极夜瑞士|瑞士%1|keynote-swiss").arg(windEnd)), "keynote-swiss"},
+        {QRegularExpression(QStringLiteral("(?i:Vercel)|现代产品%1|产品专刊|linear-stripe").arg(windEnd)), "linear-stripe"},
+        {QRegularExpression(QStringLiteral("投行咨询|投行%1|咨询极简|麦肯锡|exec-consulting").arg(windEnd)), "exec-consulting"},
         {phrase("东方暖纸|东方雅致|现代东方|东方出版|暖纸出版|宣纸|oriental-paper"), "oriental-paper"},
-        {phrase("正式公文|红头公文|公文风|像公文"), "official-classic"},
-        {phrase("学术论文|论文风|期刊风|三线表风|academic-paper"), "academic-paper"},
-        {phrase("商务报告|高管风|专业稳重|稳重蓝"), "steady-blue"},
-        {phrase("咨询风|极简灰蓝|白皮书风"), "slate-minimal"},
-        {phrase("科技风|科技青"), "tech-teal"},
-        {phrase("暖棕|信笺风"), "warm-letter"},
+        {QRegularExpression(QStringLiteral("正式公文|红头公文|公文%1|像公文").arg(windEnd)), "official-classic"},
+        {QRegularExpression(QStringLiteral("学术论文|论文%1|期刊%1|三线表%1|academic-paper").arg(windEnd)), "academic-paper"},
+        {QRegularExpression(QStringLiteral("商务报告|高管%1|专业稳重|稳重蓝").arg(windEnd)), "steady-blue"},
+        {QRegularExpression(QStringLiteral("咨询%1|极简灰蓝|白皮书%1").arg(windEnd)), "slate-minimal"},
+        {QRegularExpression(QStringLiteral("科技%1|科技青").arg(windEnd)), "tech-teal"},
+        {QRegularExpression(QStringLiteral("暖棕|信笺%1").arg(windEnd)), "warm-letter"},
         {phrase("活力橙|明快"), "vivid-orange"},
-        {phrase("财税松绿|财务风"), "finance-pine"}
+        {QRegularExpression(QStringLiteral("财税松绿|财务%1").arg(windEnd)), "finance-pine"}
     };
     for (const auto& [pattern, id] : names)
         if (pattern.match(text).hasMatch()) return findStylePack(id);

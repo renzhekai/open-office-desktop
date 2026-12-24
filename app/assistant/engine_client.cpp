@@ -62,6 +62,7 @@ QString errorFrom(const QByteArray& body, QNetworkReply* reply, const QString& s
 {
     const QJsonObject object = QJsonDocument::fromJson(body).object();
     const QJsonValue error = object.value(QStringLiteral("error"));
+    const QString errorType = error.isObject() ? error.toObject().value(QStringLiteral("type")).toString() : QString();
     const QString message = error.isObject() ? error.toObject().value(QStringLiteral("message")).toString() : error.toString();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (!service.isEmpty()) {
@@ -80,6 +81,10 @@ QString errorFrom(const QByteArray& body, QNetworkReply* reply, const QString& s
         QString text = service + QStringLiteral("：") + (meaning.isEmpty() ? reply->errorString() : meaning);
         if (!message.isEmpty()) text += QStringLiteral("（") + message.left(200) + QStringLiteral("）");
         return text;
+    }
+    if (errorType == QStringLiteral("exceed_context_size_error")
+        || message.contains(QStringLiteral("exceeds the available context size"), Qt::CaseInsensitive)) {
+        return QStringLiteral("这份文档加上问题太长，超过了模型一次能读的长度。请选中一部分内容再问，或者新开对话。");
     }
     if (!message.isEmpty()) return QStringLiteral("内置引擎返回错误：") + message;
     switch (reply->error()) {

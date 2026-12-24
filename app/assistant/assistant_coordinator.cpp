@@ -645,8 +645,9 @@ void AssistantCoordinator::runQuickAction(const QString& id)
     m_host.whenReady(beginTask, spec->output == TaskOutput::Corrections);
 }
 
-static AssistantCommand prepareProposal(const AssistantCommand& proposed, const QString& material)
+static AssistantCommand prepareProposal(const AssistantCommand& proposed, const QString& material, QString* strippedNotice = nullptr)
 {
+    if (strippedNotice) strippedNotice->clear();
     AssistantCommand command = proposed;
     if (command.name == "slide.add")
         command.arguments = groundedSlide(command.arguments, material);
@@ -659,12 +660,12 @@ static AssistantCommand prepareProposal(const AssistantCommand& proposed, const 
         command.arguments.insert(QStringLiteral("rows"), rows);
     }
     if (command.name == QStringLiteral("selection.replace")) {
-        const QString cleaned = sanitizeInsertedText(command.arguments.value(QStringLiteral("text")).toString());
+        const QString cleaned = sanitizeInsertedText(command.arguments.value(QStringLiteral("text")).toString(), strippedNotice);
         if (!cleaned.isEmpty()) command.arguments.insert(QStringLiteral("text"), cleaned);
     }
     if (command.name == QStringLiteral("text.insert")) {
         // Clean leaked model protocol fragments & conversational filler before converting/inserting.
-        const QString text = sanitizeInsertedText(command.arguments.value(QStringLiteral("text")).toString());
+        const QString text = sanitizeInsertedText(command.arguments.value(QStringLiteral("text")).toString(), strippedNotice);
         command.arguments.insert(QStringLiteral("text"), text);
         // A table written as HTML (small models do), or as Markdown marked "plain": the program
         // makes it a Markdown table, so it goes in as a table and is checked after inserting,
@@ -716,28 +717,38 @@ QString AssistantCoordinator::groundMaterial() const
 void AssistantCoordinator::showConfirmation(const AssistantCommand& command, const Actions& actions)
 {
     const auto* spec = findCommand(command.name);
+    const bool noDoc = m_localAi->documentKind().isEmpty();
+    const QString strippedNote = !m_steps.isEmpty() ? m_steps.first().strippedNotice : QString();
+    const QStringList missingFmt = LocalAssistant::missingFormatHints(m_localAi->lastRequest(), {command});
     QString preview;
     const QString text = command.arguments.value(QStringLiteral("text")).toString();
     const QString shown = text.size() > 300 ? text.left(300) + QStringLiteral("…") : text;
     if (command.name == "text.insert") {
         const auto position = command.arguments.value("position").toString();
-        const auto where = insertionTarget(command.arguments);
+        const auto where = noDoc ? QStringLiteral("将新建空白文字文档并写入以下内容") : insertionTarget(command.arguments);
         const auto rendered = insertionHtml(command);
         QString warning;
+        if (!strippedNote.isEmpty())
+            warning += QStringLiteral("<p style=\"color:#64748B;font-size:12px\">%1</p>").arg(strippedNote.toHtmlEscaped());
         const QStringList freshNumbers = unverifiedDraftNumbers(text, groundMaterial());
         if (!freshNumbers.isEmpty()) {
             QStringList listed = freshNumbers.mid(0, 6);
             if (freshNumbers.size() > 6) listed << QStringLiteral("等 %1 项").arg(freshNumbers.size());
-            warning = QStringLiteral("<p style=\"color:#B45309;font-size:12px\">提示：草稿含原文未提供的新数字（%1），请核对后再确认写入。</p>")
+            warning += QStringLiteral("<p style=\"color:#B45309;font-size:12px\">提示：草稿含原文未提供的新数字（%1），请核对后再确认写入。</p>")
                 .arg(listed.join(QStringLiteral("、")).toHtmlEscaped());
         }
         QString html = "<p>" + where + "</p>" + warning + (rendered.isEmpty() ? plainTextToHtml(text, {}) : rendered);
-        m_host.card(position == "replaceDocument" ? QString("助手想要替换全文") : "助手想要" + spec->title, html, actions, true, true);
+        const QString cardTitle = noDoc ? QStringLiteral("新建文档并写入")
+            : position == "replaceDocument" ? QStringLiteral("助手想要替换全文") : QStringLiteral("助手想要") + spec->title;
+        m_host.card(cardTitle, html, actions, true, true);
         return;
     }
     if (command.name == QStringLiteral("cells.set") || command.name == QStringLiteral("slide.add")) {
         // What goes in, as it will look: the cells as a table, the slide as a title and its points.
-        QString html = QStringLiteral("<p>") + describeCommand(command).toHtmlEscaped() + QStringLiteral("</p>");
+        const QString lead = noDoc
+            ? (command.name == QStringLiteral("cells.set") ? QStringLiteral("将新建电子表格并写入：") : QStringLiteral("将新建演示文稿并添加："))
+            : QString();
+        QString html = QStringLiteral("<p>") + lead + describeCommand(command).toHtmlEscaped() + QStringLiteral("</p>");
         if (command.name == QStringLiteral("cells.set")) {
             html += QStringLiteral("<table border=\"1\" cellspacing=\"0\" cellpadding=\"3\">");
             const QJsonArray rows = command.arguments.value(QStringLiteral("rows")).toArray();
@@ -764,13 +775,17 @@ void AssistantCoordinator::showConfirmation(const AssistantCommand& command, con
                 html += QStringLiteral("</ul>");
             }
         }
-        m_host.card(QStringLiteral("助手想要") + spec->title, html, actions, true, true);
+        const QString cardTitle = noDoc
+            ? (command.name == QStringLiteral("cells.set") ? QStringLiteral("新建表格并写入") : QStringLiteral("新建演示并写入"))
+            : QStringLiteral("助手想要") + spec->title;
+        m_host.card(cardTitle, html, actions, true, true);
         return;
     }
     if (command.name == QStringLiteral("selection.replace")) {
         preview = command.arguments.contains("paragraph")
             ? QString("把第 %1 段改为：\n").arg(command.arguments.value("paragraph").toInt()) + shown
             : QStringLiteral("把选中的文字改为：\n") + shown;
+        if (!strippedNote.isEmpty()) preview = strippedNote + QStringLiteral("\n") + preview;
     } else if (command.name == QStringLiteral("document.replaceText")) {
         preview = QStringLiteral("把文档中所有“") + command.arguments.value(QStringLiteral("find")).toString()
             + QStringLiteral("”改为“") + command.arguments.value(QStringLiteral("replace")).toString() + QStringLiteral("”。");
@@ -779,6 +794,8 @@ void AssistantCoordinator::showConfirmation(const AssistantCommand& command, con
         preview = describeCommand(command);
         if (preview.isEmpty()) preview = spec->description;
     }
+    if (!missingFmt.isEmpty())
+        preview += QStringLiteral("\n提示：您还要求了 %1，这一步没有包含。").arg(missingFmt.join(QStringLiteral("、")));
     showCard(QStringLiteral("助手想要") + spec->title, preview, actions);
 }
 
@@ -786,6 +803,35 @@ void AssistantCoordinator::showConfirmation(const AssistantCommand& command, con
 void AssistantCoordinator::handleProposedCommand(const AssistantCommand& command)
 {
     handleProposedCommands({command});
+}
+
+void AssistantCoordinator::rebindDocument()
+{
+    m_document = documentKey();
+    m_conversation = m_host.conversationId();
+    m_bound = true;
+}
+
+static QSet<int> parsedParagraphRange(const QString& spec)
+{
+    QSet<int> result;
+    const QString trimmed = spec.trimmed();
+    if (trimmed.isEmpty() || trimmed == QStringLiteral("all")) return result;
+    for (const QString& part : trimmed.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const auto bounds = part.trimmed().split(QLatin1Char('-'));
+        if (bounds.size() == 1) {
+            bool ok = false;
+            const int n = bounds[0].trimmed().toInt(&ok);
+            if (ok && n > 0) result.insert(n);
+        } else if (bounds.size() == 2) {
+            bool ok1 = false, ok2 = false;
+            const int a = bounds[0].trimmed().toInt(&ok1);
+            const int b = bounds[1].trimmed().toInt(&ok2);
+            if (ok1 && ok2 && a > 0 && b >= a && b - a <= 500)
+                for (int i = a; i <= b; ++i) result.insert(i);
+        }
+    }
+    return result;
 }
 
 void AssistantCoordinator::handleProposedCommands(const QList<AssistantCommand>& commands)
@@ -802,8 +848,33 @@ void AssistantCoordinator::handleProposedCommands(const QList<AssistantCommand>&
     const auto material = m_localAi->lastRequest() + "\n" + m_slideMaterial;
     const bool beautify = m_beautifyTurn || m_localAi->lastRequest().startsWith(QStringLiteral("美化排版"))
         || wholeDocumentStyleRequest(m_localAi->lastRequest());
-    for (const auto& proposal : commands) {
-        auto command = prepareProposal(proposal, material);
+    // B-134-7：同一批计划里先插目录后设标题会导致目录为空，程序把 document.insertToc 挪到所有排版/正文写入之后再执行。
+    QList<AssistantCommand> ordered = commands;
+    QList<AssistantCommand> deferredTocs;
+    bool hasLaterContentOrStyle = false;
+    for (int i = 0; i < ordered.size(); ++i) {
+        if (ordered.at(i).name == QStringLiteral("document.insertToc")) {
+            for (int j = i + 1; j < ordered.size(); ++j) {
+                const QString& later = ordered.at(j).name;
+                if (later == QStringLiteral("format.paragraphs") || later == QStringLiteral("document.applyStyle")
+                    || later == QStringLiteral("text.insert") || later == QStringLiteral("selection.replace")) {
+                    hasLaterContentOrStyle = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (hasLaterContentOrStyle) {
+        QList<AssistantCommand> front;
+        for (const auto& cmd : ordered) {
+            if (cmd.name == QStringLiteral("document.insertToc")) deferredTocs.append(cmd);
+            else front.append(cmd);
+        }
+        ordered = front + deferredTocs;
+    }
+    for (const auto& proposal : ordered) {
+        QString strippedNotice;
+        auto command = prepareProposal(proposal, material, &strippedNotice);
         if (m_justCreatedDocument && command.name == QStringLiteral("document.create")) {
             const QString reqKind = command.arguments.value(QStringLiteral("kind")).toString();
             const QString curKind = m_localAi->documentKind();
@@ -811,7 +882,7 @@ void AssistantCoordinator::handleProposedCommands(const QList<AssistantCommand>&
                 m_justCreatedDocument = false;
                 CommandOutcome already{true, QStringLiteral("already_created"),
                     QStringLiteral("空白文档已经新建并打开，请直接将内容写入当前文档，不要重复新建。"), {}};
-                m_steps.append({command, already, false, {}, {}, true});
+                m_steps.append({command, already, false, {}, {}, true, {}});
                 continue;
             }
         }
@@ -844,7 +915,7 @@ void AssistantCoordinator::handleProposedCommands(const QList<AssistantCommand>&
         const auto* spec = findCommand(command.name);
         if (check.ok) normalizeFonts(command.arguments);
         const bool write = check.ok && spec && !spec->readOnly;
-        m_steps.append({command, check, write, adjustNotes.join(QStringLiteral("，")), clampedParams, false});
+        m_steps.append({command, check, write, adjustNotes.join(QStringLiteral("，")), clampedParams, false, strippedNotice});
     }
     advance();
 }
@@ -879,11 +950,42 @@ void AssistantCoordinator::advance()
     const auto decline = [this] { cancelRemaining("user_declined", "用户拒绝了剩余操作。"); };
     if (m_mode == Mode::Preview) {
         QStringList plan;
+        QList<AssistantCommand> writeCmds;
+        QList<QPair<int, QSet<int>>> paraRanges;
         for (const auto& item : std::as_const(m_steps)) {
             if (!item.write) continue;
-            plan << QString("%1. %2").arg(plan.size() + 1).arg(planDescription(item.command));
+            const int idx = plan.size() + 1;
+            QString line = QString("%1. %2").arg(idx).arg(planDescription(item.command));
+            if (!item.strippedNotice.isEmpty()) line += QStringLiteral("（%1）").arg(item.strippedNotice);
+            plan << line;
+            writeCmds << item.command;
+            if (item.command.name == QStringLiteral("format.paragraphs")) {
+                const auto set = parsedParagraphRange(item.command.arguments.value(QStringLiteral("paragraphs")).toString());
+                if (!set.isEmpty()) paraRanges.append({idx, set});
+            }
         }
         if (plan.size() >= 2) {
+            // B-134-6：同一批里两步覆盖同一段时在计划卡上标出。
+            QStringList notes;
+            for (int i = 0; i < paraRanges.size(); ++i) {
+                for (int j = i + 1; j < paraRanges.size(); ++j) {
+                    QList<int> overlap;
+                    for (int p : paraRanges.at(i).second)
+                        if (paraRanges.at(j).second.contains(p)) overlap << p;
+                    if (!overlap.isEmpty()) {
+                        std::sort(overlap.begin(), overlap.end());
+                        QStringList nums;
+                        for (int k = 0; k < overlap.size() && k < 5; ++k) nums << QString::number(overlap.at(k));
+                        notes << QStringLiteral("提示：第 %1 步与第 %2 步均涉及第 %3 段，后一步将覆盖前一步的部分格式。")
+                            .arg(paraRanges.at(i).first).arg(paraRanges.at(j).first)
+                            .arg(nums.join(QStringLiteral("、")) + (overlap.size() > 5 ? QStringLiteral(" 等") : QString()));
+                    }
+                }
+            }
+            const QStringList missingFmt = LocalAssistant::missingFormatHints(m_localAi->lastRequest(), writeCmds);
+            if (!missingFmt.isEmpty())
+                notes << QStringLiteral("提示：您还要求了 %1，当前计划尚未包含。").arg(missingFmt.join(QStringLiteral("、")));
+            if (!notes.isEmpty()) plan << notes;
             showCard("修改计划", plan.join('\n'), {
                 {"全部执行", choice([this] { m_mode = Mode::All; advance(); })},
                 {"逐条执行", choice([this] { m_mode = Mode::Step; advance(); })},

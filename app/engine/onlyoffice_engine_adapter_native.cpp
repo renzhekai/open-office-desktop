@@ -570,15 +570,38 @@ edit(function(){
 
 const char* const kTocScript = R"JS(
 var doc=B.GetDocument(),levels=+args.levels||3;
+var ps=kinds('paragraph');
+var hasHeadingStyle=function(p){
+  var props=p.GetParaPr&&p.GetParaPr(),lvl=props&&props.GetOutlineLvl&&props.GetOutlineLvl();
+  var st=props&&props.GetStyle&&props.GetStyle(),nm=st&&st.GetName&&st.GetName();
+  return (lvl>=1&&lvl<=9)||/^(heading|标题)\s*[1-9]$/i.test(nm||'');
+};
+var looksSubheading=function(p){
+  var t=String(p.GetText&&p.GetText()||'').trim();
+  return t.length>0&&t.length<=25&&!/[。！？；;]$/.test(t)
+    &&/^(?:[一二三四五六七八九十]+[、.．]|（[一二三四五六七八九十]+）|\([一二三四五六七八九十]+\)|第[一二三四五六七八九十0-9]+[章节条部分]|\d+\.\d+\s)/.test(t);
+};
+var headingCount=0,candidates=[];
+for(var i=0;i<ps.length;i++){
+  if(hasHeadingStyle(ps[i]))headingCount++;
+  else if(looksSubheading(ps[i]))candidates.push(ps[i]);
+}
+if(headingCount===0&&candidates.length===0){reply(false,'no_headings',null);return;}
 edit(function(){
+  if(headingCount===0&&candidates.length>0){
+    var h2=doc.GetStyle('Heading 2');
+    if(h2)for(var k=0;k<candidates.length;k++)candidates[k].SetStyle(h2);
+  }
   logic.RemoveSelection();
   if(args.position!=='cursor')logic.MoveCursorToStartPos(false);
   // 此版本的 Builder 未提供 GetTablesOfContents，改用编辑器的原生目录操作。
   var options=new Asc.CTableOfContentsPr();
   options.put_OutlineRange(1,levels);
-  logic.AddTableOfContents(args.title||'',options);
+  var rawTitle=String(args.title||'').trim();
+  var tocTitle=(!rawTitle||(rawTitle.length>10&&!/目录|contents/i.test(rawTitle)))?'目录':rawTitle;
+  logic.AddTableOfContents(tocTitle,options);
   if(!logic.GetTableOfContents())throw new Error('未能插入目录');
-  return {levels:levels};
+  return {levels:levels,autoPromoted:headingCount===0?candidates.length:0};
 },'toc_inserted');
 )JS";
 
@@ -699,14 +722,30 @@ edit(function(){
   var sides=['Top','Bottom','Left','Right'],allBorders=(has(a.borderColor)||has(a.borderWidthPt))&&
     !sides.some(function(side){return has(a['border'+side]);});
   var color=rgb(a.borderColor||'#000000'),size=Math.round((a.borderWidthPt||1)*8);
-  var protect=String(a.paragraphs).trim()==='all'&&a.style==='normal',changed=0;
+  var allScope=String(a.paragraphs).trim()==='all';
+  var protectAllNormal=allScope&&a.style==='normal';
+  var isHeadingPara=function(p){
+    var props=p.GetParaPr(),level=props.GetOutlineLvl&&props.GetOutlineLvl();
+    var old=props.GetStyle&&props.GetStyle(),nm=old&&old.GetName&&old.GetName();
+    if((level>=1&&level<=9)||/^(heading|标题)\s*[1-9]$/i.test(nm||''))return true;
+    var t=String(p.GetText&&p.GetText()||'').trim();
+    return t.length>0&&t.length<=25&&!/[。！？；;]$/.test(t)
+      &&/^(?:[一二三四五六七八九十]+[、.．]|（[一二三四五六七八九十]+）|\([一二三四五六七八九十]+\)|第[一二三四五六七八九十0-9]+[章节条部分]|\d+\.\d+\s)/.test(t);
+  };
+  // B-134-6：非“全文”且包含正文与小标题混合的多段正文排版（如首行缩进/行距/正文字体且非加粗非设标题）自动跳过小标题，避免模型数错段落号把小标题盖成正文。
+  var bodyLike=!allScope&&idx.length>=2&&(!has(a.style)||a.style==='normal')&&!bool(a.bold)
+    &&(has(a.firstLineIndentChars)||a.style==='normal'||(!has(a.align)&&(has(a.lineHeight)||has(a.lineSpacingPt)||has(a.font))));
+  var hasNonHeading=false;
+  if(bodyLike){for(var chk=0;chk<idx.length;chk++)if(!isHeadingPara(ps[idx[chk]])){hasNonHeading=true;break;}}
+  var protectMixedHeadings=bodyLike&&hasNonHeading,changed=0,skippedHeadings=0;
   for(var i=0;i<idx.length;i++){
     var p=ps[idx[i]];
-    if(protect){
+    if(protectAllNormal){
       var props=p.GetParaPr(),level=props.GetOutlineLvl&&props.GetOutlineLvl();
       var old=props.GetStyle&&props.GetStyle(),name=old&&old.GetName&&old.GetName();
       if((level>=1&&level<=9)||/^(heading|标题)\s*[1-9]$/i.test(name||''))continue;
     }
+    if(protectMixedHeadings&&isHeadingPara(p)){skippedHeadings++;continue;}
     changed++;
     if(style)p.SetStyle(style);
     if(a.listType)p.SetNumbering(lvl);
@@ -729,7 +768,7 @@ edit(function(){
     if(has(a.letterSpacingPt))p.SetSpacing(Math.round(a.letterSpacingPt*20));
   }
   eachCell(tables,function(cell){formatCell(cell,a);});
-  return{paragraphs:changed,tables:tables.length};},'formatted');
+  return{paragraphs:changed,tables:tables.length,skippedHeadings:skippedHeadings};},'formatted');
 )JS";
 
 // 单次编辑，只修改原有段落和表格的属性，保留文字、域和图片。
@@ -833,7 +872,7 @@ const char* const kEditHelpers = R"JS(
 var rgb=function(hex){var h=String(hex).replace('#','');return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)];};
 var bool=function(v){return v===true||v==='true';};
 var has=function(v){return v!==undefined&&v!==null&&v!=='';};
-var edit=function(change,code){var settled=false,finish=function(ok,c,v){if(settled)return;settled=true;reply(ok,c,v);};
+var edit=function(change,code,afterEval){var settled=false,finish=function(ok,c,v){if(settled)return;settled=true;reply(ok,c,v);};
   var guard=setTimeout(function(){finish(false,'editor_locked',null);},10000);
   api.runBuilderScript(function(){var value=null,error=null,details=null;api._beforeEvalCommand();
     try{value=change();}catch(e){details=e&&e.apiDetails;
@@ -843,7 +882,10 @@ var edit=function(change,code){var settled=false,finish=function(ok,c,v){if(sett
     var end=function(){api.onEndBuilderScript(function(){clearTimeout(guard);
       if(error)finish(false,'edit_failed',details?Object.assign({error:error},details):error);
       else if(value&&value.refused)finish(false,value.refused,value);
-      else finish(true,value&&value.code?value.code:code,value);});};
+      else{
+        if(typeof afterEval==='function'){try{var post=afterEval(value);if(post){if(post.refused){finish(false,post.refused,post);return;}value=post;}}catch(ignored){}}
+        finish(true,value&&value.code?value.code:code,value);
+      }});};
     if(!AscCommon.History.Is_LastPointEmpty())api._afterEvalCommand(end);else end();},'');};
 )JS";
 
@@ -908,19 +950,49 @@ const char* const kCellsSetScript = R"JS(
 var start=cellAt(args.start);if(!start){reply(false,'bad_address',{start:args.start});return;}
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
 var why={'-309':'reference','-300':'parentheses','-308':'parentheses','-301':'operator','-307':'operand','-302':'arguments','-303':'arguments'};
+var definedSet={};
+try{var dn=api.wbModel&&api.wbModel.DefinedNames&&api.wbModel.DefinedNames.Names;
+  if(Array.isArray(dn))for(var di=0;di<dn.length;di++)if(dn[di]&&dn[di].Name)definedSet[String(dn[di].Name).toLowerCase()]=1;}catch(x){}
+var sheetSet={};
+try{for(var si=0;si<api.wbModel.getWorksheetCount();si++)sheetSet[String(api.wbModel.getWorksheet(si).getName()).toLowerCase()]=1;}catch(x){}
+var formulaCells=[];
 for(var fr=0;fr<args.rows.length;fr++){var cellsOf=args.rows[fr]||[];for(var fc=0;fc<cellsOf.length;fc++){var text=cellsOf[fc];
   if(typeof text!=='string'||text.charAt(0)!=='='||text.length<2)continue;
   var at=name(start.r+fr,start.c+fc),parsed=null,result=null;
+  // B-134-2 写入前拦截未定义中文/裸名称（如 =收入*0.42、=预算-实际），排除字符串字面量、工作表名前缀与已定义名称。
+  var bare=text.slice(1).replace(/"(?:""|[^"])*"/g,'').replace(/'(?:''|[^'])*'!/g,'');
+  var cjkMatch=/([^\s+\-*/^=<>(),:&!%]+[\u4E00-\u9FFF][^\s+\-*/^=<>(),:&!%]*)/.exec(bare);
+  if(cjkMatch){
+    var tok=cjkMatch[1],afterIdx=cjkMatch.index+tok.length;
+    var isSheetRef=(afterIdx<bare.length&&bare.charAt(afterIdx)==='!')&&!!sheetSet[tok.toLowerCase()];
+    if(!isSheetRef&&!definedSet[tok.toLowerCase()]){
+      reply(false,'bad_formula',{cell:at,formula:text.slice(0,200),why:'name',name:tok});return;
+    }
+  }
   try{parsed=new AscCommonExcel.parserFormula(text.slice(1),null,sh.worksheet);result=new AscCommonExcel.ParseResult([]);}catch(x){parsed=null;}
   if(!parsed)continue;
   if(!parsed.parse(false,null,result)){reply(false,'bad_formula',{cell:at,formula:text.slice(0,200),why:why[String(result.error)]||'syntax'});return;}
   var unknown=(parsed.outStack||[]).filter(function(e){return e instanceof AscCommonExcel.cUnknownFunction;});
-  if(unknown.length){reply(false,'bad_formula',{cell:at,formula:text.slice(0,200),why:'function',function:String(unknown[0].name)});return;}}}
+  if(unknown.length){reply(false,'bad_formula',{cell:at,formula:text.slice(0,200),why:'function',function:String(unknown[0].name)});return;}
+  formulaCells.push({r:start.r+fr,c:start.c+fc,cell:at,formula:text.slice(0,200)});}}
 edit(function(){if(has(args.sheet))sh.SetActive();var n=0,f=0,width=0;
   for(var r=0;r<args.rows.length;r++){var row=args.rows[r]||[];width=Math.max(width,row.length);
     for(var c=0;c<row.length;c++){var v=row[c];if(v===null||v===undefined)continue;v=String(v);
       sh.GetRangeByNumber(start.r+r,start.c+c).SetValue(v);n++;if(v.charAt(0)==='=')f++;}}
-  return {sheet:sh.GetName(),cells:n,formulas:f,start:name(start.r,start.c),end:name(start.r+args.rows.length-1,start.c+Math.max(width,1)-1)};},'cells_set');
+  return {sheet:sh.GetName(),cells:n,formulas:f,start:name(start.r,start.c),end:name(start.r+args.rows.length-1,start.c+Math.max(width,1)-1)};},'cells_set',
+  function(res){
+    if(!formulaCells.length)return res;
+    var ws=sh.worksheet,errCount=0,firstErr=null,div0Count=0,firstDiv0=null;
+    for(var i=0;i<formulaCells.length;i++){
+      var fc=formulaCells[i],v=valueAt(ws,fc.r,fc.c).trim();
+      if(/^#(NAME\?|REF!|VALUE!|N\/A)$/.test(v)){errCount++;if(!firstErr)firstErr={cell:fc.cell,formula:fc.formula,error:v};}
+      else if(v==='#DIV/0!'){div0Count++;if(!firstDiv0)firstDiv0=fc.cell;}
+    }
+    if(errCount>0)return {refused:'formula_error',sheet:res.sheet,cells:res.cells,formulas:res.formulas,
+      errorCount:errCount,firstCell:firstErr.cell,firstFormula:firstErr.formula,firstError:firstErr.error};
+    if(div0Count>0){res.div0Count=div0Count;res.firstDiv0=firstDiv0;}
+    return res;
+  });
 )JS";
 
 // Borders: ApiRange.SetBorders only adds lines (a "None" side is skipped when it is merged into
@@ -1109,6 +1181,12 @@ var types={column:'ColumnClustered',bar:'BarClustered',line:'LineMarkers',pie:'P
 var kind=has(args.type)?args.type:'column',type=types[kind];if(!type){reply(false,'bad_chart_type',{type:args.type});return;}
 var all={r1:1e9,c1:1e9,r2:-1,c2:-1};areas.forEach(function(b){all.r1=Math.min(all.r1,b.r1);all.c1=Math.min(all.c1,b.c1);all.r2=Math.max(all.r2,b.r2);all.c2=Math.max(all.c2,b.c2);});
 if(all.r2===all.r1&&all.c2===all.c1){reply(false,'too_few_cells',{range:args.range});return;}
+// B-134-2：图表数据区没有有效数值（空白或全是公式错误）时拒绝插空图。
+var validNums=0;
+for(var ai=0;ai<areas.length;ai++){var ab=areas[ai];
+  for(var rr=ab.r1;rr<=ab.r2&&validNums===0;rr++)for(var cc=ab.c1;cc<=ab.c2;cc++){
+    var cv=valueAt(ws,rr,cc).trim();if(numeric(cv)&&cv.charAt(0)!=='#'){validNums++;break;}}}
+if(validNums===0){reply(false,'chart_no_data',{range:args.range});return;}
 var quote="'"+ws.getName().replace(/'/g,"''")+"'!",abs=function(b){return '$'+letterOf(b.c1)+'$'+(b.r1+1)+':$'+letterOf(b.c2)+'$'+(b.r2+1);};
 var ref=areas.map(function(b){return quote+abs(b);}).join(',');
 var inRows=areas.length===1&&(all.c2-all.c1)>(all.r2-all.r1);
@@ -2400,9 +2478,29 @@ edit(function(){
     } else if (name == QStringLiteral("cells.conditionalFormat")) {
         body = officeScript(kSheetHelpers, R"JS(
 var sh=sheetOf(args.sheet);if(!sh){reply(false,'no_sheet',{sheet:args.sheet});return;}
+var box=area(args.range);if(!box){reply(false,'bad_address',{range:args.range});return;}
 edit(function(){if(has(args.sheet))sh.SetActive();var fc=sh.GetRange(args.range).GetFormatConditions(),cond=null;
  var ops={greaterThan:'xlGreater',lessThan:'xlLess',between:'xlBetween',equal:'xlEqual',notEqual:'xlNotEqual',greaterOrEqual:'xlGreaterEqual',lessOrEqual:'xlLessEqual'};
- if(ops[args.rule])cond=fc.Add('xlCellValue',ops[args.rule],args.value,args.value2);
+ if(bool(args.wholeRow)&&args.rule!=='colorScale'&&args.rule!=='dataBar'){
+   var ws=sh.worksheet,ci=-1;
+   if(has(args.column))ci=columnIn(ws,{r1:Math.max(0,box.r1-1),c1:box.c1,r2:box.r2,c2:box.c2},args.column);
+   if(ci<0||ci<box.c1||ci>box.c2){
+     ci=box.c1;
+     for(var cc=box.c2;cc>=box.c1;cc--){var foundNum=false;for(var rr=box.r1;rr<=box.r2;rr++)if(numeric(valueAt(ws,rr,cc))){foundNum=true;break;}if(foundNum){ci=cc;break;}}
+   }
+   var L=letterOf(ci),r1=box.r1+1,r2=box.r2+1,ref='$'+L+r1,expr='';
+   var lit=function(v){return numeric(String(v))?String(v):'"'+String(v).replace(/"/g,'""')+'"';};
+   if(args.rule==='greaterThan')expr='='+ref+'>'+args.value;
+   else if(args.rule==='lessThan')expr='='+ref+'<'+args.value;
+   else if(args.rule==='greaterOrEqual')expr='='+ref+'>='+args.value;
+   else if(args.rule==='lessOrEqual')expr='='+ref+'<='+args.value;
+   else if(args.rule==='equal')expr='='+ref+'='+lit(args.value);
+   else if(args.rule==='notEqual')expr='='+ref+'<>'+lit(args.value);
+   else if(args.rule==='between')expr='=AND('+ref+'>='+args.value+','+ref+'<='+args.value2+')';
+   else if(args.rule==='textContains')expr='=ISNUMBER(SEARCH("'+String(args.value).replace(/"/g,'""')+'",'+ref+'))';
+   else if(args.rule==='top10'){var k=Math.max(1,+args.value||1);expr=k===1?'='+ref+'=MAX($'+L+'$'+r1+':$'+L+'$'+r2+')':'='+ref+'>=LARGE($'+L+'$'+r1+':$'+L+'$'+r2+','+k+')';}
+   if(expr)cond=fc.Add('xlExpression',undefined,expr);
+ }else if(ops[args.rule])cond=fc.Add('xlCellValue',ops[args.rule],args.value,args.value2);
  else if(args.rule==='textContains')cond=fc.Add('xlTextString',undefined,args.value);
  else if(args.rule==='top10'){cond=fc.AddTop10();if(has(args.value)&&cond&&typeof cond.SetRank==='function')cond.SetRank(+args.value);}
  else if(args.rule==='colorScale')fc.AddColorScale(args.value==='2'?2:3);else {var bar=fc.AddDatabar();if(bar&&args.fillColor)bar.SetBarColor(color(args.fillColor));}
@@ -2799,18 +2897,26 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
     if (code == "header_footer") return "已更新页眉页脚设置，可以撤销。";
     if (code == "rule_inserted") return "已插入水平分割线，可以撤销。";
     if (code == "break_inserted") return "已插入分隔符，可以撤销。";
-    if (code == "toc_inserted") return "已插入自动目录，可以撤销。";
+    if (code == "no_headings") return "文档中尚无标题样式段落，无法生成有效目录，请先将小标题设为标题样式。";
+    if (code == "toc_inserted") {
+        const int promoted = value["autoPromoted"].toInt();
+        return promoted > 0
+            ? QString("已自动识别 %1 个小标题并插入自动目录，可以撤销。").arg(promoted)
+            : QStringLiteral("已插入自动目录，可以撤销。");
+    }
     if (code == "width_mismatch") return QString("第 %1 行有 %2 列，与指定的列宽数量不符。").arg(value["row"].toInt()).arg(value["columns"].toInt());
     if (code == QStringLiteral("formatted")) {
         if (value.contains(QStringLiteral("cells")))
             return QStringLiteral("已设置 %1 个单元格的格式，可以撤销。").arg(value.value(QStringLiteral("cells")).toInt());
+        const int skipped = value.value(QStringLiteral("skippedHeadings")).toInt();
+        const QString skipNote = skipped > 0 ? QStringLiteral("（已自动跳过 %1 个小标题）").arg(skipped) : QString();
         if (value.contains("paragraphs") && value["tables"].toInt() > 0) {
             const auto paragraphs = value["paragraphs"].toInt();
             const auto prefix = paragraphs ? QString("%1 段和 ").arg(paragraphs) : QString();
-            return QString("已设置 %1%2 张表格的格式，可以撤销。").arg(prefix).arg(value["tables"].toInt());
+            return QString("已设置 %1%2 张表格的格式%3，可以撤销。").arg(prefix).arg(value["tables"].toInt()).arg(skipNote);
         }
         if (value.contains(QStringLiteral("paragraphs")))
-            return QStringLiteral("已设置 %1 段的格式，可以撤销。").arg(value.value(QStringLiteral("paragraphs")).toInt());
+            return QStringLiteral("已设置 %1 段的格式%2，可以撤销。").arg(value.value(QStringLiteral("paragraphs")).toInt()).arg(skipNote);
         if (value.contains(QStringLiteral("selection"))) return QStringLiteral("已设置选中文字的格式，可以撤销。");
         return QStringLiteral("已设置 %1 处文字的格式，可以撤销。").arg(value.value(QStringLiteral("count")).toInt());
     }
@@ -2818,12 +2924,25 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
     if (code == QStringLiteral("sheet"))
         return QStringLiteral("已读取工作表“%1”（%2）。").arg(value.value(QStringLiteral("sheet")).toString(),
                                                          value.value(QStringLiteral("range")).toString());
+    if (code == QStringLiteral("formula_error")) {
+        return QStringLiteral("写入的 %1 个公式中有 %2 个计算报错（首处 %3：%4 结果为 %5），请改用正确的单元格地址或公式后重试。")
+            .arg(value.value(QStringLiteral("formulas")).toInt())
+            .arg(value.value(QStringLiteral("errorCount")).toInt())
+            .arg(value.value(QStringLiteral("firstCell")).toString(),
+                 value.value(QStringLiteral("firstFormula")).toString(),
+                 value.value(QStringLiteral("firstError")).toString());
+    }
     if (code == QStringLiteral("cells_set")) {
         const int formulas = value.value(QStringLiteral("formulas")).toInt();
-        return QStringLiteral("已写入 %1–%2 的 %3 格%4，可以撤销。").arg(value.value(QStringLiteral("start")).toString(),
+        const int div0 = value.value(QStringLiteral("div0Count")).toInt();
+        const QString div0Note = div0 > 0
+            ? QStringLiteral("（提示：%1 个公式当前显示 #DIV/0!，如 %2，填入除数后会自动恢复）")
+                .arg(div0).arg(value.value(QStringLiteral("firstDiv0")).toString())
+            : QString();
+        return QStringLiteral("已写入 %1–%2 的 %3 格%4%5，可以撤销。").arg(value.value(QStringLiteral("start")).toString(),
                                                                     value.value(QStringLiteral("end")).toString())
             .arg(value.value(QStringLiteral("cells")).toInt())
-            .arg(formulas ? QStringLiteral("（含 %1 个公式）").arg(formulas) : QString());
+            .arg(formulas ? QStringLiteral("（含 %1 个公式）").arg(formulas) : QString(), div0Note);
     }
     if (code == QStringLiteral("slides"))
         return QStringLiteral("已读取 %1 页幻灯片（现在在第 %2 页）。").arg(value.value(QStringLiteral("count")).toInt())
@@ -2895,7 +3014,9 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
         const QString why = value.value(QStringLiteral("why")).toString();
         const QString reason = why == QStringLiteral("function")
             ? QStringLiteral("没有“%1”这个函数，函数名要用英文，例如 SUM、AVERAGE").arg(value.value(QStringLiteral("function")).toString())
-            : reasons.value(why, QStringLiteral("写法不对"));
+            : why == QStringLiteral("name")
+                ? QStringLiteral("公式里的“%1”不是单元格地址，请改用单元格地址，例如 =B2*0.42").arg(value.value(QStringLiteral("name")).toString())
+                : reasons.value(why, QStringLiteral("写法不对"));
         return QStringLiteral("公式写得不对，一格也没有写：%1 的 %2（%3）。").arg(value.value(QStringLiteral("cell")).toString(),
                                                                          value.value(QStringLiteral("formula")).toString(), reason);
     }
@@ -2912,6 +3033,8 @@ QString commandMessage(const QString& code, const QJsonObject& value, const QStr
     if (code == QStringLiteral("cannot_dedupe")) return QStringLiteral("没能删除重复的行（范围里可能有合并的单元格或表格）。");
     if (code == QStringLiteral("bad_chart_type")) return QStringLiteral("不认识这种图表。");
     if (code == QStringLiteral("too_few_cells")) return QStringLiteral("做图表至少要两格以上的数据。");
+    if (code == QStringLiteral("chart_no_data"))
+        return QStringLiteral("图表数据区域 %1 中没有有效数值（可能为空或全是公式错误），未插入图表。").arg(value.value(QStringLiteral("range")).toString());
     if (code == "chart_space") return "无法确认图表有足够的空白空间，请调整工作表布局。";
     if (code == QStringLiteral("no_chart")) return QStringLiteral("没能插入图表（数据可能不合适）。");
     if (code == QStringLiteral("not_added")) return QStringLiteral("没能新建工作表。");
@@ -3165,6 +3288,18 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
     int incomingViewId = -1;
     bool incomingModified = false;
     QHash<int, QPointer<EditorHost>> retiring; // Destroyed views awaiting DESTROYWINDOW.
+    struct StagedXlsx { QString tempPath; QString targetPath; };
+    QHash<int, StagedXlsx> stagedXlsx; // B-134-8: temp xlsx with reserved fills per viewId
+    QStringList stagedCleanup;
+    void releaseStagedForView(int id)
+    {
+        if (stagedXlsx.contains(id)) stagedCleanup << stagedXlsx.take(id).tempPath;
+        QStringList remaining;
+        for (const QString& f : std::as_const(stagedCleanup)) {
+            if (QFile::exists(f) && !QFile::remove(f)) remaining << f;
+        }
+        stagedCleanup = remaining;
+    }
     QTimer* timer = nullptr;
     QFile eventLog;
     std::vector<QByteArray> argumentStorage;
@@ -3313,6 +3448,11 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
         if (!pending.active) return;
         timer->stop();
         const Pending completed = pending;
+        if (result.ok && completed.operation == EngineOperation::Save && completed.kind == DocumentKind::Spreadsheet
+            && result.code != QStringLiteral("unchanged") && !actualPath.isEmpty()) {
+            // B-134-8：若原文件缺少 styles.xml 导致首条用户底色落入保留位 1，自动补齐 gray125 并顺移 fillId。
+            ensureXlsxReservedFills(actualPath);
+        }
         log(result.ok ? "operation_completed" : "operation_failed");
         pending = {};
         emit owner->operationFinished(completed.id, completed.operation, std::move(result), actualPath,
@@ -3694,6 +3834,10 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
         QString actual;
         if (pending.operation == EngineOperation::Open) {
             actual = loaded ? canonicalFile(QString::fromStdWString(loaded->GetLocalFilePath())) : QString();
+            const int loadedId = loaded ? loaded->GetId() : -1;
+            const auto stagedIt = stagedXlsx.constFind(loadedId);
+            if (stagedIt != stagedXlsx.constEnd() && samePath(actual, canonicalFile(stagedIt->tempPath)))
+                actual = stagedIt->targetPath;
             if (!samePath(actual, pending.path)) {
                 const EngineResult failed = refused("open_path_unconfirmed", QStringLiteral("引擎就绪事件未确认请求的文档路径。"));
                 if (replacing) abandonIncoming(failed);
@@ -3818,6 +3962,7 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
         switch (event.type) {
         case ASC_MENU_EVENT_TYPE_CEF_DESTROYWINDOW:
             if (QPointer<EditorHost> view = retiring.take(event.viewId)) view->deleteLater();
+            releaseStagedForView(event.viewId);
             log("retired_view_destroyed", event.type, event.viewId);
             break;
         case ASC_MENU_EVENT_TYPE_CEF_LOCALFILE_SAVE:
@@ -3872,6 +4017,7 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
                 incomingHost->detachNativePointer();
                 incomingHost->deleteLater();
             }
+            releaseStagedForView(event.viewId);
             incomingHost = nullptr;
             incomingViewId = -1;
             incomingModified = false;
@@ -3996,8 +4142,19 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
                     fault(refused("save_path_unconfirmed", QStringLiteral("引擎未确认保存到所选路径，会话已停止新的保存请求。")));
                 } else {
                     currentPath = actual;
+                    // 保存已直接写入用户真实路径，旧临时副本可待视图释放时清理。
+                    releaseStagedForView(event.viewId);
                     finish({true, QStringLiteral("saved"), QStringLiteral("引擎已确认保存。")}, actual);
                     emit owner->capabilitiesChanged();
+                }
+            } else if (!pending.active && !event.flag && stagedXlsx.contains(event.viewId)) {
+                // 用户在编辑器内直接按 Ctrl+S 保存了临时副本：把已补齐样式表的新文件内容写回原路径。
+                const StagedXlsx s = stagedXlsx.value(event.viewId);
+                const QString tmp = s.targetPath + QStringLiteral(".oo_sync.tmp");
+                QFile::remove(tmp);
+                if (QFile::copy(s.tempPath, tmp)) {
+                    QFile::remove(s.targetPath);
+                    if (!QFile::rename(tmp, s.targetPath)) QFile::remove(tmp);
                 }
             }
             break;
@@ -4023,6 +4180,7 @@ struct NativeAdapter::Native final : CAscCefMenuEventListener {
             break;
         case ASC_MENU_EVENT_TYPE_CEF_DESTROYWINDOW:
             if (host) host->detachNativePointer();
+            releaseStagedForView(event.viewId);
             setSlideshow(false);
             finishExport("native_view_closed", QStringLiteral("编辑器在导出完成前关闭。"));
             if (host) host->deleteLater();
@@ -4243,8 +4401,18 @@ EngineResult NativeAdapter::requestOpen(quint64 requestId, const QString& path,
         state.loadRequested = true;
     }
     state.show(target); // CEF needs a visible, sized parent while the document loads.
-    state.whenFontsReady(requestId, [view = QPointer<EditorHost>(target), canonical, format] {
-        if (auto* editor = Native::editorOf(view)) editor->OpenLocalFile(canonical.toStdWString(), format, L"lang=zh-CN");
+    QString openPath = canonical;
+    if (kind == DocumentKind::Spreadsheet) {
+        const QString baseDir = state.eventLog.fileName().isEmpty()
+            ? QDir::tempPath() : QFileInfo(state.eventLog.fileName()).absolutePath();
+        const QString staged = stageXlsxWithReservedFills(canonical, QDir(baseDir).filePath(QStringLiteral("staged-xlsx")));
+        if (!staged.isEmpty()) {
+            openPath = staged;
+            state.stagedXlsx.insert(target->GetCefView()->GetId(), {staged, canonical});
+        }
+    }
+    state.whenFontsReady(requestId, [view = QPointer<EditorHost>(target), openPath, format] {
+        if (auto* editor = Native::editorOf(view)) editor->OpenLocalFile(openPath.toStdWString(), format, L"lang=zh-CN");
     });
     emit capabilitiesChanged();
     return accepted;
@@ -4286,6 +4454,7 @@ EngineResult NativeAdapter::requestSave(quint64 requestId, const QString& path)
     }
     EngineResult accepted = state.begin(requestId, EngineOperation::Save, target, false, state.currentKind);
     if (!accepted.ok) return accepted;
+    const bool stagedSameFile = sameFile && state.stagedXlsx.contains(state.viewId);
     if (sameFile && !state.currentModified()) {
         // The renderer ignores a save request without changes and reports
         // nothing; the file on disk already is this document.
@@ -4294,12 +4463,11 @@ EngineResult NativeAdapter::requestSave(quint64 requestId, const QString& path)
                 native_->finish({true, QStringLiteral("unchanged"), QStringLiteral("文档没有新的修改，无需再次写入。")},
                                 native_->currentPath);
         }, Qt::QueuedConnection);
-    } else if (sameFile) {
+    } else if (sameFile && !stagedSameFile) {
         state.editor()->Apply(new CAscMenuEvent(ASC_MENU_EVENT_TYPE_CEF_SAVE));
     } else {
-        // First save of a new document, or Save As: the editor's own Save As
-        // route also works without changes; it asks for the destination with
-        // LOCALFILE_SAVE, answered in handleSaveDialog().
+        // First save of a new document, Save As, or first save of a staged styles-less .xlsx:
+        // routes through LOCALFILE_SAVE -> handleSaveDialog() so the editor writes directly to target.
         Native::sendEditorCommand(state.editor(), L"file:saveas");
     }
     return accepted;
@@ -4580,6 +4748,9 @@ void NativeAdapter::shutdownNative()
     state.application.reset();
     if (state.manager) state.manager->SetEventListener(&droppedEventSink());
     state.manager.reset();
+    for (const auto& s : std::as_const(state.stagedXlsx)) state.stagedCleanup << s.tempPath;
+    state.stagedXlsx.clear();
+    state.releaseStagedForView(-1);
     state.initialized = false;
     state.log("shutdown_completed");
     emit capabilitiesChanged();

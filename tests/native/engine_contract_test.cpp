@@ -11,6 +11,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <QtCore/private/qzipreader_p.h>
+#include <QtCore/private/qzipwriter_p.h>
 #include <QtTest>
 #include <QWidget>
 
@@ -496,6 +498,71 @@ const round=true,series=2,inRows=false,all={r1:0,r2:3};
         QVERIFY(validateCommand({"text.insert", {{"text", "正文"}, {"fontSize", 10.5}, {"lineSpacingPt", 28}}}).ok);
         QVERIFY(validateCommand({"document.applyStyle", {{"style", "official-classic"}}}).ok);
         QVERIFY(validateCommand({"document.convertChinese", {{"direction", "traditional"}}}).ok);
+    }
+
+    void xlsxReservedFillsGuard()
+    {
+        const QString path = temporaryDirectory_->filePath(QStringLiteral("missing-gray125.xlsx"));
+        const QByteArray brokenStyles =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+            "<fills count=\"2\">"
+            "<fill><patternFill patternType=\"none\"/></fill>"
+            "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF1E3A8A\"/></patternFill></fill>"
+            "</fills>"
+            "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
+            "<cellXfs count=\"2\">"
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>"
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"1\" borderId=\"0\" applyFill=\"1\"/>"
+            "</cellXfs></styleSheet>";
+        {
+            QZipWriter writer(path);
+            writer.addFile(QStringLiteral("xl/styles.xml"), brokenStyles);
+            writer.addFile(QStringLiteral("xl/workbook.xml"), QByteArray("<workbook/>"));
+            writer.close();
+        }
+        QVERIFY(ensureXlsxReservedFills(path));
+        QZipReader reader(path);
+        const QString fixed = QString::fromUtf8(reader.fileData(QStringLiteral("xl/styles.xml")));
+        reader.close();
+        QVERIFY2(fixed.contains(QStringLiteral("<fills count=\"3\">")), qPrintable(fixed));
+        const qsizetype iNone = fixed.indexOf(QStringLiteral("patternType=\"none\""));
+        const qsizetype iGray = fixed.indexOf(QStringLiteral("patternType=\"gray125\""));
+        const qsizetype iSolid = fixed.indexOf(QStringLiteral("patternType=\"solid\""));
+        QVERIFY2(iNone >= 0 && iGray > iNone && iSolid > iGray, qPrintable(fixed));
+        QVERIFY2(fixed.contains(QStringLiteral("fillId=\"2\"")) && !fixed.contains(QStringLiteral("fillId=\"1\"")), qPrintable(fixed));
+        // Second call must be an idempotent no-op!
+        QVERIFY(!ensureXlsxReservedFills(path));
+
+        // stageXlsxWithReservedFills: compliant workbook returns empty (no staging overhead);
+        // styles-less workbook stages a compliant copy without mutating the original!
+        const QString stageDir = temporaryDirectory_->filePath(QStringLiteral("staged"));
+        QVERIFY(stageXlsxWithReservedFills(path, stageDir).isEmpty());
+
+        const QString noStyles = temporaryDirectory_->filePath(QStringLiteral("no-styles.xlsx"));
+        {
+            QZipWriter w(noStyles);
+            w.addFile(QStringLiteral("[Content_Types].xml"),
+                      "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"></Types>");
+            w.addFile(QStringLiteral("xl/_rels/workbook.xml.rels"),
+                      "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>");
+            w.addFile(QStringLiteral("xl/workbook.xml"), "<workbook/>");
+            w.close();
+        }
+        const QString staged = stageXlsxWithReservedFills(noStyles, stageDir);
+        QVERIFY2(!staged.isEmpty() && QFileInfo::exists(staged), qPrintable(staged));
+        QZipReader origReader(noStyles);
+        QVERIFY(origReader.fileData(QStringLiteral("xl/styles.xml")).isEmpty()); // 原文件未被改动
+        origReader.close();
+        QZipReader stagedReader(staged);
+        const QString stagedStyles = QString::fromUtf8(stagedReader.fileData(QStringLiteral("xl/styles.xml")));
+        const QString stagedCt = QString::fromUtf8(stagedReader.fileData(QStringLiteral("[Content_Types].xml")));
+        const QString stagedRels = QString::fromUtf8(stagedReader.fileData(QStringLiteral("xl/_rels/workbook.xml.rels")));
+        stagedReader.close();
+        QVERIFY2(stagedStyles.contains(QStringLiteral("patternType=\"none\""))
+                     && stagedStyles.contains(QStringLiteral("patternType=\"gray125\"")), qPrintable(stagedStyles));
+        QVERIFY2(stagedCt.contains(QStringLiteral("/xl/styles.xml")), qPrintable(stagedCt));
+        QVERIFY2(stagedRels.contains(QStringLiteral("relationships/styles")), qPrintable(stagedRels));
     }
 
 private:

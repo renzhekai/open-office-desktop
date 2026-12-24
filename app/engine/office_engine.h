@@ -86,6 +86,12 @@ DocumentKind classifyFileName(const QString& path);
 // Page ranges such as "1-3, 5" (1-based, inclusive), clipped to pageCount. Empty when
 // the text names no page inside the document or is malformed.
 QList<QPair<int, int>> parsePageRanges(const QString& text, int pageCount);
+// B-134-8：确保 .xlsx 样式表保留 ECMA-376 规定的前两个填充（0=none, 1=gray125），
+// 防止原本缺少 styles.xml 的外部表格首次设底色后在 Excel 中显示为灰色网点。
+bool ensureXlsxReservedFills(const QString& path);
+// 若外部 .xlsx 缺少 styles.xml 或缺少保留填充位 0/1，在 stagingDir 生成已补齐样式表的临时副本供打开，
+// 不改动原文件；若原文件已合规，返回空字符串。
+QString stageXlsxWithReservedFills(const QString& sourcePath, const QString& stagingDir);
 
 // A session owned by the application, not a launcher for another office app.
 // An implementation must advertise only operations it can actually perform.

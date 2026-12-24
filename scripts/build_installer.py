@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from gold_runtime import gold_files
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "build" / "full-source-run-agent-v5"  # --source overrides
+SOURCE = ROOT / "build" / "full-source-run-agent-v6"  # --source overrides
 MANIFESTS = ROOT / "build" / "installer-manifests"
 CRT = Path(r"D:\Microsoft Visual Studio\18\Community\VC\Redist\MSVC\14.51.36231\x64\Microsoft.VC145.CRT")
 CRT_FILES = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll"]

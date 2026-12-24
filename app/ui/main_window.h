@@ -386,6 +386,15 @@ private:
     QString m_pendingDraftAfterCreate;
     QString m_pendingPlaceDraft;
     QString m_pendingPlaceMaterial;
+    struct PendingHomeCommand {
+        bool active = false;
+        AssistantCommand command;
+        CommandDone done;
+        bool quiet = false;
+        QJsonObject bodyFormat;
+        bool replaceAll = false;
+    };
+    PendingHomeCommand m_pendingHomeCommand;
     QHash<int, int> m_untitledCounts; // Per DocumentKind, like Word's 文档1/文档2.
     DocumentKind m_openedKind;
     SaveDestinationChooser m_saveDestinationChooser;

@@ -1,6 +1,6 @@
 # Open Office AI 接手文档（持续维护）
 
-最后更新于 2026-12-23，Antigravity 主控，第 132 条：R10 双模型（`4B-R10` / `8B-R10`）100% 校验拉回、全量评测、生产晋升并清理淘汰 1.7B，`v5` 真机实测与新版瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261223-win64.exe`（`344.6 MiB`，`test_ok: true`，`6,543/6,543` 载荷一致、`cef_initialized: false`、卸载 0 残留）全检通过，默认打包源切至 `build/full-source-run-agent-v5`；`8B-R10` 达成 Blind-20 `14/20 (+50 pp)` 与 80 题双模式 **`76/80 (95.0%)`** 历史新高，`4B-R10` 达成 Blind-20 `13/20 (+45 pp)`、`tool_call 21/21`（80 题 `69/80` no-think / `68/80` think），Colab 实证 0 活跃会话，已提交推送（d80e260）、发布 0.1.0-dev-20261223（ll_uploaded_intact: true）并清理 dist/ 旧包。上一条，第 131 条：第二轮全部 7 项评估与修复（B-P7/B-P2/B-117-5/B-129-1/B-129-2/B-117-7/B-116-11 + B-117-8 余量 4.65）+ 移除内置 1.7B 档（方案 A，旧配置自动迁至 4B）全部落地，100% 干净重编 `part-b2-r2-no1p7b-r2` 0 告警、CTest 4/4 全绿、装配 `build/full-source-run-agent-v5` 并通过无头真机穿透与 CLI 注解核验；Colab 上 `4b-r10`（`best_eval_loss=0.5864`）与 `8b-r10`（`checkpoint-300` 无缝续训，`best_eval_loss=0.3758`）均已 100% 训完分片落盘至 Drive，待 `gdrive` 恢复后拉回终评、晋升、出精简安装包并发布。上一条，第 130 条（零代码修改）：问题总清单的第二轮清单补上 7 项的建议修复方式，并写明修复方须先逐条评估。上一条，第 129 条：验收第 128 条修复的 `build/full-source-run-agent-v4`，19 项里 14 项通过、5 项部分修复，新发现 2 个，报告 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\retest\第129条v4验收报告.md`。上一条，第 128 条（Antigravity 主控 + Codex（`gpt-6.3-astra high`））：Part B-2 1～9 档程序修复全量落地、干净重编 0 告警、CTest **317/317 全绿**、装配 `build/full-source-run-agent-v4` 并经真机无头 `OpenOffice.exe` 穿透验证全过（B-P6 XML 精确落盘、B-117-8 10 版式×6 主题 516/516 run ≥ 4.5、B-125-1/2、B-116-9/10 全过，欢迎测试员复测）；`1.7b-r10` 已落盘（Blind-20 `15/20`），`4b-r10 → 8b-r10` 仍在 Colab A100 后台训练中。上一次更新：2026-12-20，Claude Code，第 127 条（只测试、零代码修改）：独立复核第 123 条修复，`agent-v3` 自第 125 条后无新改动，284/284 属实但测不到真机问题，B-P6、B-117-8 仍未修好。上一次更新：2026-12-19，Claude Code（测试员），第 126 条（零代码修改）：用户安排由 Gemini 操控 Codex 修复第 125 条复测没通过的问题，修复清单见问题总清单的“给修复方的说明”。上一条，第 125 条：复测第 123 条修复的 20 项，13 项通过、5 项部分修复、2 项未修好（B-P6、B-117-8）；新发现 4 个问题，问题总清单增加到 81 个。
+最后更新于 2026-12-24，Antigravity 主控，第 139 条：第三轮 AI 助手全部 14 项程序修复落地（含 `B-138-1` 低配 16,384 上下文、`B-134-4` `--cache-ram 512`、`B-P2` 清洗保护、`B-134-1` 替换全文二次确认、`B-117-7` 首页一键建文写入、`B-134-8` 打开时无损补齐 `.xlsx` 保留填充及 `B-116-11` 移除董事会/高管/策展自动触发），100% 干净重编 `part-b2-r3-final-8` 0 告警、CTest 323/323 全绿，装配 `build/full-source-run-agent-v6` 并通过 Part 1–4 全量真机/低配验收，产出并首跑隔离试装通过新版瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261224-win64.exe`（`347.0 MiB`，`test_ok: true`）。上一条，2026-12-23，Claude Code（测试员），第 138 条（零代码修改）：AI 助手没修好的 15 个问题都写了建议修复方式；新发现 B-138-1（P1，没有独显或显存小的电脑，Word 里助手完全不能用）；用户决定不出修正版。上一条，第 137 条（零代码修改）：未修的引擎问题都补齐了修复方式和验证方法，更正 3 处描述；测试员以后只指出问题和给建议。上一条，第 136 条（零代码修改）：22 个新问题已并进引擎 Fix-4 修复计划（33 项、6 批），等用户确认后开始改代码。上一条，第 135 条（零代码修改）：自研引擎深度测试，新发现 22 个问题（P0 3 个：X-11、X-12、W-21）。报告 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\engine\第135条自研引擎深度测试报告.md`。上一条，第 134 条（零代码修改）：`v5` 和 R10 4B、8B 验收，第二轮 7 项里 3 项通过、3 项部分修复、1 项未修好（B-117-7），新发现 9 个问题；三个会丢用户内容的 P1（B-P2、B-134-1、B-117-7）都在已发布版本里。报告 `D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\v5\第134条v5与R10验收报告.md`。上一条，2026-12-23，Claude Code（测试员），第 133 条（零代码修改）：自研引擎 Fix-1～3 复测，35 项里 32 项通过、3 项部分修复，新发现 5 个问题（含 P0 W-17：带批注的文档另存后 Word 打不开），报告 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\engine\第133条自研引擎复测报告.md`。上一条，2026-12-23，Antigravity 主控，第 132 条：R10 双模型（`4B-R10` / `8B-R10`）100% 校验拉回、全量评测、生产晋升并清理淘汰 1.7B，`v5` 真机实测与新版瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261223-win64.exe`（`344.6 MiB`，`test_ok: true`，`6,543/6,543` 载荷一致、`cef_initialized: false`、卸载 0 残留）全检通过，默认打包源切至 `build/full-source-run-agent-v5`；`8B-R10` 达成 Blind-20 `14/20 (+50 pp)` 与 80 题双模式 **`76/80 (95.0%)`** 历史新高，`4B-R10` 达成 Blind-20 `13/20 (+45 pp)`、`tool_call 21/21`（80 题 `69/80` no-think / `68/80` think），Colab 实证 0 活跃会话，已提交推送（d80e260）、发布 0.1.0-dev-20261223（ll_uploaded_intact: true）并清理 dist/ 旧包。上一条，第 131 条：第二轮全部 7 项评估与修复（B-P7/B-P2/B-117-5/B-129-1/B-129-2/B-117-7/B-116-11 + B-117-8 余量 4.65）+ 移除内置 1.7B 档（方案 A，旧配置自动迁至 4B）全部落地，100% 干净重编 `part-b2-r2-no1p7b-r2` 0 告警、CTest 4/4 全绿、装配 `build/full-source-run-agent-v5` 并通过无头真机穿透与 CLI 注解核验；Colab 上 `4b-r10`（`best_eval_loss=0.5864`）与 `8b-r10`（`checkpoint-300` 无缝续训，`best_eval_loss=0.3758`）均已 100% 训完分片落盘至 Drive，待 `gdrive` 恢复后拉回终评、晋升、出精简安装包并发布。上一条，第 130 条（零代码修改）：问题总清单的第二轮清单补上 7 项的建议修复方式，并写明修复方须先逐条评估。上一条，第 129 条：验收第 128 条修复的 `build/full-source-run-agent-v4`，19 项里 14 项通过、5 项部分修复，新发现 2 个，报告 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\retest\第129条v4验收报告.md`。上一条，第 128 条（Antigravity 主控 + Codex（`gpt-6.3-astra high`））：Part B-2 1～9 档程序修复全量落地、干净重编 0 告警、CTest **317/317 全绿**、装配 `build/full-source-run-agent-v4` 并经真机无头 `OpenOffice.exe` 穿透验证全过（B-P6 XML 精确落盘、B-117-8 10 版式×6 主题 516/516 run ≥ 4.5、B-125-1/2、B-116-9/10 全过，欢迎测试员复测）；`1.7b-r10` 已落盘（Blind-20 `15/20`），`4b-r10 → 8b-r10` 仍在 Colab A100 后台训练中。上一次更新：2026-12-20，Claude Code，第 127 条（只测试、零代码修改）：独立复核第 123 条修复，`agent-v3` 自第 125 条后无新改动，284/284 属实但测不到真机问题，B-P6、B-117-8 仍未修好。上一次更新：2026-12-19，Claude Code（测试员），第 126 条（零代码修改）：用户安排由 Gemini 操控 Codex 修复第 125 条复测没通过的问题，修复清单见问题总清单的“给修复方的说明”。上一条，第 125 条：复测第 123 条修复的 20 项，13 项通过、5 项部分修复、2 项未修好（B-P6、B-117-8）；新发现 4 个问题，问题总清单增加到 81 个。
 项目根目录：`D:\open office`  
 初版：2026-11-03T04:53:07Z 由 Codex 生成，依据当时读取的项目文件和用户指令。此后由接手智能体持续维护，初版校验记录的适用范围见第 11 节。
 
@@ -16,6 +16,20 @@
 - **项目根目录还有一份 `交接文档.md`（用户全局规则，2026-11-09 起）：** 按固定八项（用户要求、项目要求、当前进度、已完成、正在进行、未完成/待办、接手要点和坑、更新日志）写的简明版。每轮结束前和本文一起更新；本文保留详细历史。
 
 ## 0. 当前速览
+
+2026-12-24，Antigravity 主控，第 139 条。**第三轮 AI 助手全部 14 项程序修复落地、`v6` 干净重编与全项真机/低配验收通过、新版瘦身安装包 `OpenOffice-Setup-0.1.0-dev-20261224-win64.exe` 首跑隔离试装全绿（待紧接提交推送与发布）**。① 逐条评估并全部落地 Claude Code 第 134/138 条指出的 14 项程序问题（`B-138-1`、`B-134-4`、`B-P2`、`B-134-1`、`B-117-7`、`B-134-3`、`B-134-2`、`B-P7`+`B-117-6`、`B-134-5`、`B-134-6`、`B-134-7`、`B-116-11`、`B-134-8`、`B-134-9`），其中 `B-116-11` 按用户拍板移除“董事会/高管/策展”自动触发风格包；② 100% 干净重编 `part-b2-r3-final-8` **0 编译告警**、CTest **4/4 共 323/323 全绿**（`41+105+161+16`），装配 `build/full-source-run-agent-v6`（`host_sha256: 2fdffca3...24e6`，保留 `v4`/`v5` 不动）；③ 真机与低配全量验收（Part 1–4）全项通过：模拟 4GB-4B / 6GB-8B 均稳定 `n_ctx=16384`（`16.9 / 15.9 tok/s`）、真实 CPU Word 16,384 上下文 `120.5s` 正常中文答复、12GB 4B/8B `--cache-ram 512` 连续 5 对话内存增量仅 `96.8 / 154.5 MiB`（37/37 全载 GPU），`B-134-8`（缺样式表 `.xlsx` 改打开时无损暂存补齐 `none+gray125` 并在保存后产出 `fills=3 / fillId=2`）、`B-134-2`、`B-134-3`、`B-134-6`、`B-134-7`、`B-117-7`（4B 首页一键建文写入）、`B-134-5`（CSS 零误替）、`B-134-1`（写后隐去“替换全文”且 `<50%` 替换弹二次确认）、`B-P7`（实机抓获 4B 漏传字体并追加核对提示）、`B-P2`（8B 家长会通知完整留住末段）、`B-134-9`（8B 多步计划卡 `8.4s` 返回）全过，零残留进程；如实记录 4GB/6GB 显存为 `--fit-target` 模拟而非实体低显存卡、本轮未重训模型；④ `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-agent-v6`，产出并首跑隔离试装通过 `dist/OpenOffice-Setup-0.1.0-dev-20261224-win64.exe`（`363,881,912` 字节 / `347.0 MiB`，SHA-256 `13c2d96b...f765`，`test_ok: true`、`install_match: true`、`6,544/6,544` 载荷匹配、`cef_initialized: false`、`crt_loaded_from_app: true`、卸载 `remaining_files: 0`、`prior_install_unchanged: true`）。
+
+2026-12-23，Claude Code（测试员），第 138 条。**AI 助手没修好的 15 个问题都写了建议修复方式（合成 14 条）**，在 `测试员问题总清单.md` 的“第三轮建议修复方式”，每条有问题、修复方式、评估要点和验收用例，并注明有没有验证过。用户决定不出修正版。验证时新发现 **B-138-1（P1）：没有独显或显存小的电脑，Word 里助手完全不能用**，问什么都只回一句英文报错；原因是上下文太小，放不下 Word 的工具说明。改启动参数就能解决，已实测。
+
+2026-12-23，Claude Code（测试员），第 137 条。**以后测试员只指出问题、写建议的修复方式和建议**，不安排、也不追问谁来修、什么时候修。总清单里未修的引擎问题现在都有修复方式和验证方法；同时更正了 3 处不准确的描述。Antigravity 已逐条回查源码，第 135 条的 22 项都确认属实：19 项全面采纳，W-25、X-22、X-25 部分采纳。引擎代码还没有修改。
+
+2026-12-23，Claude Code（测试员），第 136 条。用户说“并进修复计划”。**第 135 条的 22 个问题已并进引擎分支的 Fix-4 修复计划**：连同原来的 11 项共 33 项、6 批，先做 Fix-4A.1（W-17 + W-22、W-21、X-11、X-12、R-07、保存后自检），目标是不再存出坏文件。计划在 `D:\open office-engine\自研引擎分支交接文档.md` 第 6.1 节。**还没有开始改代码，等用户确认。**
+
+2026-12-23，Claude Code（测试员），第 135 条。用户说“你只需要测试我自制的office引擎有没有问题和bug就行了”，测试范围从此只有自研引擎。**自研引擎深度测试完成（`382c6bd`，测以前没覆盖的功能）：新发现 22 个问题，P0 3 个、P1 11 个、P2 7 个、P3 1 个。**三个 P0 都是“显示已保存，但 Office 打不开”：公式型等 6 种条件格式（X-11）、数据透视表（X-12）、表格单元格里的脚注（W-21）。另外，插入一行后 `SUM(命名区域)` 会悄悄算错（X-13）。撤销重做 8,373 步全部一致。修好会存出坏文件的几条之前，不建议用引擎保存用户的重要文件。由谁修，等用户决定；修复方先按问题总清单 A7.3 逐条评估。报告 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\engine\第135条自研引擎深度测试报告.md`。
+
+2026-12-23，Claude Code（测试员），第 134 条。用户说“测试一下最新改动”。**`v5` 程序和 R10 模型验收完成：第二轮 7 项里 3 项通过、3 项部分修复、1 项未修好；新发现 9 个问题。**R10 的多步执行进步明显，原题 S1、S3、E3 都能一次做完全部步骤。但有三个问题会丢用户的内容，**都在已发布的 `v0.1.0-dev-20261223` 里**：B-P2（插入前清洗把正文整段删掉）、B-134-1（“替换全文”把整篇文档换成一句确认语）、B-117-7（首页说“帮我写……”，稿子进不了文档）。问题总清单增加到 97 个，修复顺序见其中的“第三轮清单”。报告 `D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\v5\第134条v5与R10验收报告.md`。
+
+2026-12-23，Claude Code（测试员），第 133 条。用户说“查看最新自研引擎”。**自研引擎 Fix-1～3（`382c6bd`）复测完成：35 项里 32 项通过、3 项部分修复（W-14、A-04、R-03），新发现 5 个问题。**最要紧的是 **W-17（P0）：带批注的文档在引擎里另存后，Word 打不开**，根因在 `engine/word/docx_codec.cpp:2526`，改一处内容类型就能修。其次是 R-05（P1，5 万行表格每改一格内存涨约 199 MB）和 W-18（P1，导出的 PDF 搜不到“工作”“日”“人”）。问题总清单增加到 88 个。报告 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\engine\第133条自研引擎复测报告.md`。由谁修，等用户决定；修复方要先按问题总清单 A6.3 逐条评估。另外，`v5`（第 131、132 条）和 R10 两档模型，测试员还没有复测。
 
 2026-12-23，Antigravity 主控，第 132 条。**R10 双模型（`4B-R10` / `8B-R10`）校验评测与生产晋升、清理 1.7B、`v5` 真机复核及新版瘦身正式安装包全检通过（已推送 d80e260、发布 0.1.0-dev-20261223 并清理 dist/ 旧包）**。① 浏览器实证 Colab 已断开且`没有正在进行的会话`（0 计费），拉回拼装并通过整文件 SHA-256 精确校验 `4B-R10`（`2,497,288,192 B`，`b1721161...16c5`）与 `8B-R10`（`5,027,791,424 B`，`bfde2f4a...1631`）；② 本地 Vulkan 评测：**`8B-R10`** Blind-20 **`14/20 (70.0%)`**（vs R7 `4/20` **+50.0 pp**）、80 题双模式均为 **`76/80 (95.0%)`**（no-think `68.0` / think `70.9 tok/s`，vs R7 `74/80` **+2.5 pp**，12/14 类满分、0 退步）；**`4B-R10`** Blind-20 **`13/20 (65.0%)`**（vs R7 `4/20` **+45.0 pp**，多工具链与开放式美化全过）、80 题 `69/80 (86.2%, 114.4 tok/s)` no-think / `68/80 (85.0%, 113.3 tok/s)` think（`tool_call 21/21`、`proofread 14/16`，如实记录短文偏短/小四号误报等退步及 `rev_1`/`rev_2` 单轮脚本判负原因）；③ 两档 R10 均晋升至 `dependencies/local-models/finetuned/`，删除淘汰 `1.7B` GGUF 与 `r10_parts/`；`v5` 真机实测 `1.7B→4B` 自动迁移、B-P6 `10.5pt`/`28pt` 真实落盘、B-P7 点“不要” `1.02s` 本地取消回复零参数泄漏、`8B-R10` 多工具批执行生效，零残留进程；④ `scripts/build_installer.py` 默认 `SOURCE` 切至 `build/full-source-run-agent-v5`，产出并隔离复检通过 `dist/OpenOffice-Setup-0.1.0-dev-20261223-win64.exe`（`361,378,202 B`，SHA-256 `346f39af...669d`，`retest-1.json`：`test_ok: true`、`install_match: true`、`6,543/6,543` 载荷匹配、`cef_initialized: false`、`crt_loaded_from_app: true`、卸载 0 残留、`prior_install_unchanged: true`）。
 
@@ -314,6 +328,9 @@
 | 2026-12-20 | “验收最新更改” | 第 129 条：v4 上 19 项里 14 项通过、5 项部分修复，新发现 B-129-1～2；问题总清单增加到 83 个 |
 | 2026-12-20 | “可以将建议修复方式也写进去，写明要求评估” | 第 130 条：第二轮清单补“评估要求”和 7 项“建议修复方式”；更正 B-129-1 范围 |
 | 2026-12-21～23 | 确认 Drive 断点续跑重训 4B+8B，确认第二轮 7 项评估方案（A+/弱 cue/故事尾段/余量 4.65）与移除 1.7B | 第 131 条：7 项修复 + 移除 1.7B 全部落地并干净重编出 `v5`（CTest 4/4 + 无头真机全过）；Colab `4B-R10` 与 `8B-R10` 双双训完落盘至 Drive |
+| 2026-12-20 | “查看最新自研引擎” | 第 133 条（12-23 定稿）：引擎 `382c6bd` 复测，32 项通过、3 项部分修复，新发现 W-17～W-20、R-05；问题总清单增加到 88 个 |
+| 2026-12-23 | “你只需要测试我自制的office引擎有没有问题和bug就行了” | 第 135 条：引擎 `382c6bd` 深度测试，新发现 22 个（P0 3 个、P1 11 个）；由谁修等用户决定 |
+| 2026-12-23 | “不需要出修正版，只需要指出问题以及给出建议的修复方式以及建议” | 第 138 条：B 部分 15 个问题写了建议修复方式，新发现 B-138-1（P1）；不出修正版 |
 
 ## 3. 目录、代码与运行入口
 
@@ -2334,6 +2351,184 @@ python -B scripts/verify_full_source_docx_sample.py
   - `scripts/build_installer.py` 默认 `SOURCE` 切换至 `build/full-source-run-agent-v5`；编译产出 `dist/OpenOffice-Setup-0.1.0-dev-20261223-win64.exe`（`361,378,202` 字节 / `344.6 MiB`，SHA-256 `346f39af975f9c40d3f479b89ddc825b7e5ae43d8f8c0830b6ed1274b695669d`，编译 `64.08s`）。
   - 首跑测试 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261223-win64.json` 文件校验与卸载全过，仅因前序真机测试强杀残留一次恢复触发导致冒烟 `cef_initialized: true`；随即执行隔离复检 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261223-win64-retest-1.json`：**`test_ok: true`、`install_match: true`、`6,543/6,543` 载荷 SHA-256 一致、`cef_initialized: false`、`engine_lazy_loaded: true`、`select_file_enabled: true`、`crt_loaded_from_app: true`、卸载 0 残留、`prior_install_unchanged: true`**。
 - **待办（紧接本条）**：按长期要求显式清单提交推送 `origin/main` → `scripts/publish_release.py` 发布 `v0.1.0-dev-20261223` → 删除 `dist/` 旧版 `20261218` 安装包 → 追加发布记录；随后由测试员 Claude Code 独立复测 `v5` 与 R10 两档模型。
+
+### 第 133 条（2026-12-23，Claude Code 测试员）自研引擎 Fix-1～3 复测（零引擎代码修改）
+
+- **用户要求**：“查看最新自研引擎”（2026-12-20 提出）。测试在 12-20 做完，写文档时中断，12-23 接着写完。
+- **编号说明**：测试时预定记为第 131 条；第 131、132 条先后被 Antigravity 占用，改记第 133 条。脚本名里的 `131` 没有改。
+- **测试对象**：`D:\open office-engine`，提交 `382c6bd`，预览包 `OpenOffice.exe` SHA-256 `d4625eb8…`。12-23 核对过，引擎分支和预览包都没有再变。
+- **做了什么**：
+  1. 用自己的实例和配置目录，把第 122 条的 35 项逐条复测；用后台新开的 Microsoft 365 Word / Excel 打开另存件对照。
+  2. 对 W-17 做拆分实验，定位到一行代码。
+  3. 写报告 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\engine\第133条自研引擎复测报告.md`。定稿前拿原始记录逐条核对，改正了草稿里几处写错的数字和说法。
+  4. 更新问题总清单：A1 表加“状态”列，新增 A6（新问题、遗留、评估要求、修复顺序），总数 83 → 88。
+- **结果**：32 项通过，3 项部分修复（W-14、A-04、R-03），没有“未修好”。引擎交接文档写的“35/35 全部闭环”基本成立，但另有 5 个新问题。
+- **发现的**：
+  1. **W-17（P0）**：带批注的文档在引擎里另存后，Word 报“文件可能已经损坏”。根因是 `engine/word/docx_codec.cpp:2526` 的内容类型写错；只改这一处，Word 就能打开。随包样例 `samples/word-w3-showcase.docx` 本身就打不开。
+  2. **R-05（P1）**：5 万行表格每改一格，内存涨约 199 MB（连改 5 格，596 MB → 1584 MB），撤销栈没有上限。
+  3. **W-18（P1）**：导出的 PDF 文本层里，“工、日、人、一”等字成了康熙部首字符，搜不到。第 122 条就该发现，当时漏了。
+  4. **W-19（P2）**：行高偏小、不压缩标点，200 多页的文档引擎排 254 页，Word 排 360 页。
+  5. **W-20（P3）**：插入目录后，光标停在目录标题里。
+- **没有覆盖**：WPS（本机没装）；界面点击；没在引擎目录构建或跑 CTest（T-01 只读了代码）；批注、修订、公式、图形只测了打开和另存。
+- **留下的**：
+  1. W-17 等 5 个新问题和 3 项遗留由谁修、何时修——等用户决定。修复方先按问题总清单 A6.3 逐条评估，把结论写进引擎交接文档，再实施。
+  2. 第 131、132 条的 `v5`（B 部分 7 项）和 R10 两档模型，测试员还没有复测。
+- **同步**：三份文档用 `retest/update_133.py` 改（主工作区文件不能用 Edit 工具改），改前核对了修改时间，备份在 `retest/backup/*.before133.md` 和 `D:\open office\build\verify\engine\handoff-backup\*.before133.md`。
+
+### 第 134 条（2026-12-23，Claude Code 测试员）`v5` 程序和 R10 4B / 8B 验收（零代码修改）
+
+- **用户要求**：“测试一下最新改动”。中途应用退出过一次，接着做完。
+- **测试对象**：`build/full-source-run-agent-v5`（`OpenOffice.exe` `3efe88b4…`、`openoffice-cli.exe` `4be4431f…`）；4B-R10 `b1721161…`、8B-R10 `bfde2f4a…`。和第 131、132 条写的一致。
+- **做了什么**：
+  1. 重跑单测 320/320。
+  2. 无模型实例逐项测命令层；规则探针分别链接 v5 和 v4 的库，对比出哪些是新回归。
+  3. 4B、8B 走助手面板、按真实按钮，测第二轮 7 项；再跑第 118 条原题 S1、S3、C1、W3（4B 另加 C2、E3）和 B-117-4、B-117-6 的 4 句原话。
+  4. 用自己新开的后台 Excel 只读打开成品副本核对，用完已退出。
+  5. 写报告 `D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\v5\第134条v5与R10验收报告.md`，更新问题总清单（88 → 97 个）。
+- **结果**：
+  - 通过：B-117-5、B-129-1、B-129-2；B-117-4 随 R10 通过。
+  - 部分修复：B-P2、B-P7、B-116-11、B-117-6。
+  - 未修好：B-117-7，由 P2 升为 P1。
+- **发现的**：
+  1. **B-P2（P1，回归）**：最后一段不超过 120 字、含“如需……告知”就整段删。8B 的家长会通知只剩 14 个字，助手说“可直接打印”。
+  2. **B-134-1（P1）**：排版后点“替换全文”，整篇文档变成确认语。
+  3. **B-117-7（P1）**：首页起草 7 次全部失败。
+  4. **B-134-2（P1）**：4B 利润表 41 个公式全是 `#NAME?`，仍说建好了。
+  5. **B-134-3（P1）**：“标红”不带颜色也执行，助手说已完成。
+  6. **B-134-4（P1）**：`llama-server` 内存没有上限，8B 时整机只剩 1.1 GB。这组启动参数不一定是 v5 新加的，没有和 v4 对比。
+  7. B-134-5～9：英文词被换成中文参数名、段落号数错、目录是空的、没有样式表的 xlsx 底色变网点、测试工具等到超时。
+- **进步**：4B 原题 S1、S3、E3 从只做一步变成 3、5、11 步一次做完，等待从 32～73 秒降到 6～12 秒。
+- **说明**：开发自测记录（task-9077、task-9090）里 `b117_7_ok` 都是 false，第 132 条没有写。第 130 条“温馨提示也删掉”是测试员提错的建议，已收回。
+- **没有覆盖**：安装包没有重装；8B 的 E3、C2、美化按钮；全部 PPT 题；25 道新题没有完整跑；纯 CPU 运行；多数题只跑 1～2 次。
+- **留下的**：要不要先出修正版、第三轮由谁修、要不要再训一轮——等用户决定。
+- **同步**：三份文档用 `D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\patch_handoff_134.py` 改，保持原换行，备份在 `D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\handoff_backup_134_*`。
+
+### 第 135 条（2026-12-23，Claude Code 测试员）自研引擎深度测试（零引擎代码修改）
+
+- **用户要求**：“你只需要测试我自制的office引擎有没有问题和bug就行了”。测试范围从此只有自研引擎，不再测 v5、AI 助手和模型。原来接着要做的“复测 v5”已取消（由另一个会话做，第 134 条）。
+- **测试对象**：`D:\open office-engine`，提交 `382c6bd`，和第 133 条是同一个预览包（6,716,928 字节）。引擎分支只有 Antigravity 未提交的交接文档改动，代码没有变。
+- **做了什么**：
+  1. 491 条公式和真实 Excel 逐条对照：433 条一致；58 条不同，其中一部分是 Excel 语言设置等造成的，不算问题。
+  2. 写了一个探针（`D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\engine\f134\probe\eng.cpp`），把引擎的库和头文件复制到自己的目录里编译，直接调用库函数。没有动引擎目录。
+  3. 插删行列、改表名、排序、替换等操作，和真实 Excel 逐格对照。
+  4. 随机编辑后全部撤销、全部重做：Excel 68 组 3,414 步，Word 138 组 4,959 步。
+  5. 真实 Excel 造 27 种功能、真实 Word 造 21 种功能的文件，经引擎往返后再用 Office 打开。
+  6. 主要问题在真实程序里复现，包括用界面自动化点真实的“插入行”按钮。
+- **结果**：新发现 22 个问题（X-11～X-25、W-21～W-25、R-06～R-07），问题总清单 97 → 119 个。撤销重做全部一致；Word 修订、公式、图表、形状、密码保护在真实 Word 里都正确。
+- **发现的**（最要紧的）：
+  1. **X-11（P0）**：`xlsx_codec.cpp:1380` 把不认识的条件格式写成非法的 `cellIs`，Excel 打不开。
+  2. **X-12（P0）**：`workbook.xml` 没写回 `<pivotCaches>`，有透视表的工作簿 Excel 打不开。
+  3. **W-21（P0）**：脚注只存“第几块”，另存时每个单元格都写一遍，Word 打不开；遇到短单元格就存不了。
+  4. **X-13（P1）**：插删行列和改表名时，命名区域、图表、超链接、打印区域不跟着动；整列引用变 `#REF!`。真实程序里 `SUM(金额列)` 从 3330 变成 3097。
+  5. **W-22（P1）**：只修 W-17，新加的批注回复会在 Word 里悄悄消失，两个要一起修。
+- **更正**：第 133 条 W-19 的根因推测不对，采用 Antigravity 核实的四层原因（见问题总清单 W-19 和 A7）。
+- **没有覆盖**：真实打印机、超过 2 万行的结构操作、长时间输入法输入；部分问题只用探针确认，报告里逐条标明。
+- **留下的**：22 个问题由谁修、何时修；R-06 的提示方式、X-19 隐藏表的界面——等用户决定。
+- **报告**：`D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\engine\第135条自研引擎深度测试报告.md`。三份文档用 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\retest\update_135.py` 改。没有提交、没有推送。
+
+### 第 136 条（2026-12-23，Claude Code 测试员）22 个新问题并进引擎 Fix-4 修复计划（零代码修改）
+
+- **用户要求**：“并进修复计划”（第 135 条的 22 个问题）。
+- **做了什么**：
+  1. 读完引擎分支的 Fix-4A / 4B 方案。原有 11 项全部保留，拆成 4A.1、4A.2、4B.1、4B.2，加上 4C、4D，共 33 项、6 批。
+  2. 写进 `D:\open office-engine\自研引擎分支交接文档.md` 第 6.1 节：批次表、8 条绑定和先后关系、每批验收线、等用户决定的 4 件事。只加内容，Antigravity 原有的文字没有改。
+  3. 问题总清单 A6.4、A7.4 和测试报告第 7 节加了指向；X-14、W-22 加了注意事项。
+- **发现的**（合并时用真实 Office 核实）：
+  1. 只做回复去重、不给回复写引用标记，Word 原有的批注回复会从 3 条变成 1 条。W-17、去重、W-22 必须一起改。
+  2. 超级表只原样写回、插行时不更新范围，Excel 打不开。X-14 必须和 X-13 一起做。
+  3. `tableEdit()` 的撤销记录不含批注；修 W-23 时要补，否则撤销后批注回不去（读源码得出）。
+- **没有做**：没有改引擎代码、没有构建、没有派发修复。改过的文档都没有提交。
+- **留下的**：要不要按合并计划开始改代码；R-05 撤销上限；R-06 提醒方式；X-19 隐藏表界面——等用户决定。
+- **同步**：文档用 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\retest\update_136.py` 改，备份在同目录 `backup\*.before136.md`。
+
+### 第 137 条（2026-12-23，Claude Code 测试员）明确分工，补齐修复方式和验证方法（零代码修改）
+
+- **用户要求**：“不需要，只需要指出问题以及给出建议的修复方式以及建议”。这是对“要不要让 Antigravity 开始做 Fix-4A.1”的回答。
+- **做了什么**：
+  1. 记下长期要求：测试员只指出问题、给修复方式和建议，不再询问谁来修、何时开工。
+  2. 逐条检查未修的引擎问题。X-24、X-25、W-24、W-25 补了修复方式和根因位置；W-14、W-19、W-20、A-03、A-04、P-01、X-22、X-24、X-25、W-24、W-25 补了验证方法。写在问题总清单和第 135 条测试报告里。
+- **更正 3 处**：
+  1. 首字下沉不是“变成普通文字”。引擎写回了标记，只缺 `w:wrap="around"`；补上后真实 Word 恢复下沉。
+  2. `DATE(1900,1,1)` 引擎算对了，差的一天是测试员的读取工具造成的。真正不同的是 `YEAR(0)`、`DAY(0)`。
+  3. 合并表格导出 Markdown，文字写进了文件，是表头列数少写，阅读器不显示后面的列。
+- **发现的**：Antigravity 已在引擎分支交接文档第 6.1 节写了 22 项评估，全部确认属实，和测试员的建议没有冲突。本次没有改那份文档。
+- **没有做**：没有改引擎代码、没有构建、没有提交。
+- **留下的**：修好后可以交测试员复测。
+- **同步**：文档用 `D:\open office\.claude\worktrees\eager-diffie-6c8c9c\build\verify\retest\update_137.py` 改，备份在同目录 `backup\*.before137.md`。
+
+### 第 138 条（2026-12-23，Claude Code 测试员）AI 助手第三轮建议修复方式，新发现 B-138-1（零产品代码修改）
+
+- **用户要求**：“不需要出修正版，只需要指出问题以及给出建议的修复方式以及建议”。这是对第 134 条“要不要先出修正版”的回答。
+- **做了什么**：
+  1. 问题总清单的第三轮清单后面，加了“第三轮建议修复方式”（15 个问题，合成 14 条）和“总体建议”（8 条）。每项有问题、修复方式、评估要点、验收用例，并注明已验证还是未验证。
+  2. 先验证建议，再写进文档。已验证：清洗规则（108 句，v5 对 68 句，建议规则对 107 句）、内存上限、条件格式颜色、公式读回、目录顺序、风格词规则、CPU 和小显存的启动参数。
+- **新发现 B-138-1（P1）**：没有独显或显存小的电脑，Word 里助手完全不能用。CPU 模式的上下文写死 8,192，Word 的工具说明要 10,354，问什么都报错。改成 16,384 后真机能回答，第一句约 2 分钟，第二句约 9 秒。模拟 4 GB 卡跑 4B、6 GB 卡跑 8B 也会这样；去掉 `-ngl 99`、加 `--fit-ctx 16384` 后能用。
+- **更正第 134 条的 3 处建议**：
+  1. 省内存不要用 `-c 16384`，只加 `--cache-ram 512`（连开 5 个对话，8.2 GB → 2.7 GB，速度不变）。
+  2. 目录“做完后刷新”，用现有的刷新调用没有效果，要改成最后再插。
+  3. “字数少三成就放弃清洗”只适合文末的删除，短稿会误判。
+- **没有做**：没有改产品代码、没有构建、没有训练、没有提交。小显存没有真机，是模拟的。
+- **留下的**：B-138-1 要在真的低配电脑上确认；B-116-11 的“董事会、高管、策展”要不要自动套风格，仍等用户决定。
+- **证据**：`D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\v5\suggest\`。报告 `D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\v5\第134条v5与R10验收报告.md` 已同步更正。
+- **同步**：文档用 `D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\patch_handoff_138.py` 改，备份在同目录 `handoff_backup_138_*`。
+
+
+### 第 139 条（2026-12-24，Antigravity 主控）第三轮 AI 助手全部 14 项程序修复 + `v6` 干净构建与真机/低配验收 + 新版瘦身安装包全绿
+
+- **用户要求**：2026-12-23～24 审核 Claude Code 第 134/138 条建议（`D:\open office\.claude\worktrees\openoffice-check-334b11\build\verify\v5\fix_suggestions.md`）后回复“可以”，批准一次性落地第三轮 AI 助手全部 14 项程序修复，并确认 `B-116-11` 移除“董事会、高管、策展”自动套风格包；随后按长期规范完成 `v6` 验收、瘦身出包、提交推送、GitHub Release 与清理旧包。
+- **逐条评估结论与最终落地做法（严格按第 130/138 条测试员评估要求逐项记录）**：
+  1. **`B-138-1`【P1】无独显或小显存电脑 Word 助手完全不可用 — 结论：采纳（并补齐低配截断保护）**
+     - `app/assistant/local_engine.cpp`：GPU 模式移除写死的 `-ngl 99`，改为 `--fit-ctx 16384` + `--fit on`（12 GB 显卡保持 37/37 全载 GPU 与 40,960/39,424 上下文，4 GB/6 GB 小显存自动部分溢出到内存并保底 16,384）；CPU 模式由 `-c 8192` 扩至 `-c 16384`（容纳 Word 空白文档 10,354+ token 工具定义）。
+     - `app/assistant/engine_client.cpp`：将 `exceed_context_size_error` 转为清晰的中文提示；`app/assistant/local_assistant.cpp`：`send()` 在 CPU 或 `< 8 GB` 显存环境下自动对 `<<< ... >>>` 内超长文档摘录（`> 6,000` 字）做安全截断并注明省略，防提示词爆 16,384 上限。
+  2. **`B-134-4`【P1】多轮对话内存持续暴涨 — 结论：采纳**
+     - `app/assistant/local_engine.cpp`：GPU 与 CPU 模式统一增加 `--cache-ram 512`，封顶跨对话缓存内存占用（不削弱当前槽位 KV 复用与推理速度）。
+  3. **`B-P2`【P1，含回归】插入前清洗误删正文 — 结论：采纳（采纳测试员验证通过的新规则并补 1 处留出句 + 透明告知）**
+     - `app/assistant/markdown_html.h/.cpp`：全面移植并核验 Claude Code `sanitize_proposed.py` 规则——删除任意位置 `closingOffer`、取消删除“温馨提示/特别提醒/注/备注/提示”、取消裸“这里是/为您/给您”开头匹配，同步扩展 `afterAck` 兼容“好的，这篇演讲稿按您的要求写得比较口语化：”，在 108 句测试集上 0 误删正文；新增可选出参 `QString* strippedNotice`。
+     - `app/assistant/assistant_coordinator.h/.cpp`：若清洗去掉了开头客套或文末附注，在确认卡/计划卡上明确展示“已去掉开头的说明：……” / “已去掉文末附注：……”，遵守“程序改动必对用户可见”。
+  4. **`B-134-1`【P1】“替换全文”将整篇文档换成确认语 — 结论：采纳（三层防护全做）**
+     - `app/assistant/local_assistant.h/.cpp`：新增 `turnWroteDocument()`（仅当本轮存在 `write && ok` 的真实写入命令时为真）。
+     - `app/ui/main_window.cpp`：`replyFinished` 在 `turnWroteDocument()` 为真时绝不显示“插入文档 / 替换全文”；`usableDraft()` 排除“已按/已将/已为/已完成/已设/已改……”类确认语开头；`placeDraft(..., replace=true)` 在覆盖前先通过 `document.getText` 核对当前文档长度，若当前文档 `≥ 40` 字且新稿不足原文一半，弹出非阻塞「确认替换全文」二次确认卡（“确认替换 / 取消”）。
+  5. **`B-117-7`【P1】首页起草落地路径 — 结论：采纳（一键直达单文档闭环）**
+     - `app/assistant/assistant_coordinator.h/.cpp` + `app/ui/main_window.h/.cpp`：未打开文档时，对 `text.insert` / `cells.set` / `slide.add` 在确认卡提示“将新建空白文字文档/表格/演示并写入以下内容”；点击“执行”后由 `MainWindow::runAssistantCommand` 暂存 `m_pendingHomeCommand` 并创建目标空白文档，在 `handleOperationFinished(Create)` 成功后原地绑定当前对话（**不再调用 `startConversation()` 清空会话**）并调用 `rebindDocument()` 立即执行暂存写入，把真实回执返还 `LocalAssistant::commandFinished()`，实现 **1 次点击、1 份文档、零丢稿**；若建文失败保留原稿并提供“新建文档并写入”重试。
+  6. **`B-134-3`【P1】条件格式“标红”缺色仍执行 & 整行标色 — 结论：采纳**
+     - `app/assistant/assistant_commands.cpp` + `app/cli/mcp_client.cpp`：`cells.conditionalFormat` 对非 `colorScale`/`dataBar` 规则强制校验至少传 `fillColor`/`textColor`/`bold` 之一（否则返 `missing_argument`）；新增 `wholeRow`（`bool`）与 `column` 参数；升级 `describeCommand()`（降低浅色色差阈值使 `#FCE8E6` 准确描述为“浅红底 `#FCE8E6`”+“深红字 `#C00000`”+“按 D 列整行标色”）；同步更新 CLI 示例。
+     - `app/engine/onlyoffice_engine_adapter_native.cpp`：实现 `wholeRow` 整行 `xlExpression` 绝对列相对行公式。
+  7. **`B-134-2`【P1】Excel 坏公式写后报成功 & 空/错数据插图 — 结论：采纳**
+     - `app/engine/onlyoffice_engine_adapter_native.cpp`：`kCellsSetScript` 写前拦截公式内未定义中文裸名（如 `=收入*0.42` → 返 `bad_formula`，提示改用单元格地址如 `=B2*0.42`）；在 `kEditHelpers` 增加 `afterEval` 钩子，写后立即读回求值结果，遇到 `#NAME?`/`#REF!`/`#VALUE!`/`#N/A` 直接失败（`formula_error`），遇到 `#DIV/0!` 附带明确警告；`kChartAddScript` 拒绝空数据或全错误值范围（`chart_no_data`）。
+  8. **`B-P7` + `B-117-6`【P1/P2】模型谎报与漏做要求核对 — 结论：采纳（并避开“行距 28 磅”误报）**
+     - `app/assistant/local_assistant.h/.cpp` + `app/assistant/assistant_coordinator.cpp`：`TurnOutcome` 记录实际执行参数；`claimedDone` 扩充“处理好了/改好了/搞定了”；新增保守规则 `missingFormatHints(request, commands)` 核对用户显式提出的字体、字号（扫描前先剔除“行距 N 磅”防误报）、行距、颜色、缩进与对齐，执行前在确认卡/计划卡提示遗漏，执行后自动追加 `【执行核对】没有执行：……`。
+  9. **`B-134-5`【P2】纯问答/英文正文误替中文参数名 — 结论：采纳**
+     - `app/assistant/local_assistant.cpp`：`readable()` 在 `!isErrorDetail` 时永不替换纯小写英文词（完整保护 CSS `color`/`position`、Python `list`/`tuple` 及英文翻译）；在无工具调用的纯问答轮次跳过驼峰标识符，仅在工具/报错上下文翻译连字符风格 ID（`steady-blue`）、下划线工具名与参数名（`lineSpacingPt`/`fontSize`/`lineHeight`）。
+  10. **`B-134-6`【P2】段落号数错把小标题当正文改 & 批计划范围重叠 — 结论：采纳**
+      - `app/engine/onlyoffice_engine_adapter_native.cpp`：`kFormatParagraphsScript` 在非 `all` 的混合范围（`≥ 2` 段、含至少 1 条真正正文且设置非加粗正文格式）中自动跳过标题样式及 `≤ 25` 字的章/节小标题（`一、`/`（一）`/`第X章/节`/`1.1 `）并在回执中上报 `skippedHeadings`；`app/assistant/assistant_coordinator.cpp` 在多步 `format.paragraphs` 范围重叠时于「修改计划」卡给出提示。
+  11. **`B-134-7`【P2】目录为空 & 标题异常 — 结论：采纳**
+      - `app/assistant/assistant_coordinator.cpp`：`handleProposedCommands()` 自动将 `document.insertToc` 调整至 `format.paragraphs`/`document.applyStyle`/`text.insert`/`selection.replace` 之后执行；`app/engine/onlyoffice_engine_adapter_native.cpp` `kTocScript` 插入前检查标题数量，若为 0 则自动把明确的短章节标题升级为 `Heading 2`（仍为 0 则拒返 `no_headings`），并将空标题或超长（`> 10` 字）非目录名规整为“目录”。
+  12. **`B-116-11`【P2】“咨询风险”等话题词误触发风格包 — 结论：采纳（并按用户确认移除“董事会/高管/策展”）**
+      - `app/assistant/assistant_tasks.cpp`：给 `styleCue()` 与 `namedStylePack()` 所有 `*风` 模式加上右边界断言（放行“现代产品风格”，屏蔽“咨询风险提示培训PPT”），收紧裸“像”为“像…一样/那样/那种”；按用户拍板移除“董事会、高管、策展”自动触发。
+  13. **`B-134-8`【P3】无样式表 `.xlsx` 底色变灰色网点 — 结论：采纳（实机抓获 Windows 文件锁后改为打开时无损暂存方案）**
+      - `CMakeLists.txt`、`app/engine/office_engine.h/.cpp`、`app/engine/onlyoffice_engine_adapter_native.cpp`：新增 `ensureXlsxReservedFills()` 与 `stageXlsxWithReservedFills()`（基于 `Qt6::CorePrivate` `QZipReader`/`QZipWriter`）。初版仅在保存回调补写原文件，在 `v6` 首轮真机测试中暴露 ONLYOFFICE 打开期间持有 Windows 独占写锁导致改原文件失败；随即改为按测试员原建议在 `requestOpen` 仅对缺少 `xl/styles.xml` 或缺 `none+gray125` 的 `.xlsx` 生成临时副本补齐最小合规样式表（99.9% 合规文件零开销、绝不修改未保存原文件），在 `completeLoad` 映射回真实路径，`requestSave` 首次保存走 `file:saveas` 直写原路径（同时兼容编辑器内 `Ctrl+S` 同步写回与视图关闭自动清理临时副本）。
+  14. **`B-134-9`【P3】测试工具遇计划卡等到超时 — 结论：采纳**
+      - `app/ui/mcp_server.cpp`：`waitForAssistant()` 新增识别“全部执行”“逐条执行”“新建文档并写入”三个按钮，计划卡出现后立即返回。
+- **构建、测试、失败重跑记录与最终 `v6` 四件套指纹（如实全记）**：
+  - 增量与回归迭代如实记录：`r3-1` 补正新 UI 测试 4 处桩成员名；`r3-2` 同步 `mcp_client.cpp` 示例与旧单测补全条件格式颜色参数、补全 `B-P2` 留出句与 UI 异步等待；`r3-3` 调低 `colorName()` 浅色阈值识别 `#FCE8E6`；`r3-clean` 抓出 `namedStylePack` 裸 `咨询风` 泄漏并收紧 `windEnd`；`r3-final-2/3` 兼容 `现代产品风格` 与单测桩 `whenReady`/只读过滤；`r3-final-4` 与 `r3-final-6` 各遇 1 次既有用例 `native_ui_test.cpp:805` 离屏 1 帧布局抖动，已改为 `QTRY_COMPARE` 根治；`r3-final-5` 装 `v6` 首跑真机抓出 `B-134-8` Windows 写锁、`r3-final-7` 抓出 `completeLoad` 临时路径映射缺失。
+  - **最终 100% 干净重编 `part-b2-r3-final-8`**（删除 `build/full-source-host` 从零编译）：**0 编译告警**（`BUILD_WARNINGS=0`），CTest **4/4 共 323/323 全绿（0 失败、0 跳过）**：`engine_contract 41/41`、`native_ui 105/105`、`assistant 161/161`、`cli_test 16/16`。
+  - 四件套 SHA-256（`build/full-source/host-evidence/part-b2-r3-final-8/host-files.json`）：
+    - `OpenOffice.exe`：`2FDFFCA3E43D449AEE84C9B673298100152B097A43433113C11D531EF54E24E6`
+    - `openoffice_native_engine.dll`：`2B5D72F88CD50EF45F8D8481417E42A1EF273E8A4C476D721088666D61FCB7CB`
+    - `openoffice-cli.exe`：`DDDFD671481A0D822198568216EB4F70FC8EA24B3A0E30DFC44CE842481D996B`
+    - `openoffice_pdf_tools.dll`：`0536147510C210260AC5EC1B6B6D9DF92FC29CCE8582EA719A1AEDEC72B3A14F`
+  - 装配 **`build/full-source-run-agent-v6`**（`copied: 5,952 / verified_identical: 5,938`，`562` 主题 + 完整中文语言包，保留 `v4`/`v5` 不动）。
+- **最终 `v6` 真机与低配全量验收实测（`verify_v6_r3_qa.py` Part 1–4 全部通过，如实附带边界说明）**：
+  - **Part 1（`B-138-1` & `B-134-4`）**：`4GB-4B`（`--fit-target` 模拟）`n_ctx=16384 / 16.9 tok/s`、`6GB-8B`（`--fit-target` 模拟）`n_ctx=16384 / 15.9 tok/s`；本机 12GB GPU 上 `4B` 37/37 全载 GPU `n_ctx=40960`（15,049 token 提示 `68.3 tok/s`，连开 5 对话 RSS `2631.7 → 2728.5 MiB`，增量仅 **`+96.8 MiB`**），`8B` 37/37 全载 GPU `n_ctx=39424`（15,049 token 提示 `21.5 tok/s`，连开 5 对话 RSS `6277.8 → 6432.3 MiB`，增量仅 **`+154.5 MiB`**）。
+  - **Part 2（真机直接编辑器命令）**：`B-134-8` `sales-regions.xlsx` 设底色并保存后 `xl/styles.xml` 精确输出 `fills count="3"`（`none` + `gray125` + `solid #1E3A8A`）且 `fillId="2"`（`b134_8_ok: true`）；`B-134-2` 拒写 `=收入*0.42`（`bad_formula`）、对 `=1/0` 给 `#DIV/0!` 警告、正常写 `=C2*2`、拒画空区图表（`chart_no_data`）；`B-134-3` 缺色拒返 `missing_argument`、`wholeRow+column="D"` 落盘成功；`B-134-6` 混合范围自动跳过 2 个小标题；`B-134-7` 自动升级 2 个短标题并生成非空目录（标题规整为“目录”）。
+  - **Part 3A（`4B-R10` 真机）**：`B-117-7` 首页说写请假条点 1 次“执行”即自动新建 1 份文字文档并写入 87 字完整请假条（`b117_7_ok: true`）；`B-134-5` 解释 CSS 完整保留 `color` 与 `position`；`B-134-1` 排版后回复卡片 `buttons: []`（无“替换全文/插入文档”），同时 **`B-P7` 实机抓获 `4B-R10` 漏传字体并自动追加 `【执行核对】没有执行：字体（宋体）。`**。
+  - **Part 3B（`8B-R10` 真机）**：`B-P2` 家长会通知 54 字全文完整留住“如需请假，请提前告知班主任。”（`b_p2_ok: true`）；`B-134-9` 多步计划卡 **`8.4s`** 即返回（`timedOut: false`，按钮 `['全部执行', '逐条执行', '不要']`）并点击“全部执行”全部生效。
+  - **Part 4（`B-138-1` 真实 CPU 模式 Word 文档）**：`ai-engine/cpu/llama-server.exe -ngl 0 -c 16384 --cache-ram 512` 挂载真实 Word 文档（工具定义 `10,354+` token），首轮 **`120.5s`** 正常返回中文答复，零 `exceed_context_size_error`。
+  - **如实边界说明**：① 4 GB / 6 GB 显存为本机 RTX 5070 Ti 12 GB 上通过 `--fit-target` 模拟，尚未在实体 4 GB / 6 GB 显卡或实体纯核显机器上二次复测；② 本轮仅修程序护栏，未重新训练 4B/8B 模型（如 Part 3A 中 4B 仍偶漏参数，由 `B-P7` 如实提示用户）；③ 全部真机进程已退出，零残留 `OpenOffice.exe` / `llama-server.exe`。
+- **新版瘦身安装包与首跑隔离试装全检通过**：
+  - `scripts/build_installer.py` 默认 `SOURCE` 切换至 `build/full-source-run-agent-v6`；编译产出 `dist/OpenOffice-Setup-0.1.0-dev-20261224-win64.exe`（`363,881,912` 字节 / `347.0 MiB`，SHA-256 `13c2d96bf096593bda2f434d5a0e044504cf48cfcb0a3162b1a22cb74d3ff765`，编译 `65.86s`）。
+  - 隔离试装证据 `evidence/installer/OpenOffice-Setup-0.1.0-dev-20261224-win64.json` **首跑即全绿**：`test_ok: true`、`install_match: true`、`6,544/6,544` 载荷 SHA-256 一致、`cef_initialized: false`、`engine_lazy_loaded: true`、`select_file_enabled: true`、`crt_loaded_from_app: true`、卸载 `remaining_files: 0`、`prior_install_unchanged: true`。
+- **待办（紧接本条）**：显式清单提交并推送 `origin/main` → `scripts/publish_release.py` 发布 `v0.1.0-dev-20261224` → 删除 `dist/` 旧版 `20261223` 安装包 → 追加发布记录并再次推送。
 
 ## 附录 A：requirements.md 完整原文
 

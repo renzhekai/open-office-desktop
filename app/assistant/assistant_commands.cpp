@@ -412,7 +412,9 @@ QList<CommandSpec> buildCatalog()
          {addressArgument("range", true, "单元格区域"),
           A{"rule", ArgumentType::Choice, true, 0, "条件规则", {"greaterThan", "lessThan", "between", "equal", "notEqual", "greaterOrEqual", "lessOrEqual", "textContains", "top10", "colorScale", "dataBar"}},
           A{"value", ArgumentType::String, false, 100, "条件值"}, A{"value2", ArgumentType::String, false, 100, "第二个条件值"},
-          colorArgument("fillColor", "填充颜色", false), colorArgument("textColor", "文字颜色", false), boolArgument("bold", "加粗"), sheetArgument()},
+          colorArgument("fillColor", "填充颜色", false), colorArgument("textColor", "文字颜色", false), boolArgument("bold", "加粗"),
+          boolArgument("wholeRow", "满足条件时整行标色"), A{"column", ArgumentType::Column, false, 40, "整行标色时按哪一列判断，例如 D"},
+          sheetArgument()},
          CommandTarget::Editor, true, true, QStringLiteral("spreadsheet")},
         {QStringLiteral("cells.sort"), QStringLiteral("排序"),
          QStringLiteral("把 range（不给就是整张表的已用范围）的行按 by 这一列排序：order 为 asc 从小到大（默认），desc 从大到小。"
@@ -1191,9 +1193,15 @@ CommandOutcome validateCommand(const AssistantCommand& command)
     if (command.name == "cells.conditionalFormat") {
         const QString rule = args.value("rule").toString();
         if (rule != "top10" && rule != "colorScale" && rule != "dataBar" && args.value("value").toString().trimmed().isEmpty())
-            return failure("missing_argument", "请提供条件值。 ");
+            return failure("missing_argument", "请提供条件值。");
         if (rule == "between" && args.value("value2").toString().trimmed().isEmpty())
-            return failure("missing_argument", "请提供第二个条件值。 ");
+            return failure("missing_argument", "请提供第二个条件值。");
+        // B-134-3：除色阶和数据条外，必须至少指定 fillColor、textColor 或 bold 之一，避免写入无颜色的空条件格式。
+        if (rule != "colorScale" && rule != "dataBar"
+            && !args.contains("fillColor") && !args.contains("textColor")
+            && !(args.value("bold").toBool() || args.value("bold").toString() == QStringLiteral("true"))) {
+            return failure("missing_argument", "请指定要标成什么颜色（fillColor 或 textColor）或加粗（bold）。");
+        }
     }
     if (command.name == "cells.sort") {
         if (!args.contains("by") && !args.contains("keys")) return failure("missing_argument", "请指定排序列。 ");
@@ -1481,12 +1489,33 @@ QString describeCommand(const AssistantCommand& command)
         QString condition = ruleLabel;
         if (rule == "between")
             condition = QStringLiteral("介于 %1 与 %2 之间").arg(a["value"].toString(), a["value2"].toString());
+        else if (rule == "top10" && !a["value"].toString().isEmpty())
+            condition = QStringLiteral("前 %1 项").arg(a["value"].toString());
         else if (rule != "top10" && rule != "colorScale" && rule != "dataBar" && !a["value"].toString().isEmpty())
             condition = QStringLiteral("%1 %2").arg(ruleLabel, a["value"].toString());
+        const auto colorName = [](const QString& hex, bool fill) -> QString {
+            const QString h = hex.trimmed().toUpper();
+            if (h.size() != 7 || !h.startsWith(QLatin1Char('#'))) return hex;
+            bool ok1 = false, ok2 = false, ok3 = false;
+            const int r = h.mid(1, 2).toInt(&ok1, 16), g = h.mid(3, 2).toInt(&ok2, 16), b = h.mid(5, 2).toInt(&ok3, 16);
+            if (!ok1 || !ok2 || !ok3) return hex;
+            const bool light = (r + g + b) > 540;
+            const int d = light ? 12 : 40;
+            const QString suffix = fill ? QStringLiteral("底") : QStringLiteral("字");
+            if (r >= g + d && r >= b + d) return (light ? QStringLiteral("浅红") : QStringLiteral("深红")) + suffix + QStringLiteral(" ") + h;
+            if (g >= r + d && g >= b + (light ? 8 : 20)) return (light ? QStringLiteral("浅绿") : QStringLiteral("深绿")) + suffix + QStringLiteral(" ") + h;
+            if (b >= r + d && b >= g + (light ? 8 : 15)) return (light ? QStringLiteral("浅蓝") : QStringLiteral("深蓝")) + suffix + QStringLiteral(" ") + h;
+            if (r > 180 && g > 140 && b < 120) return (light ? QStringLiteral("浅黄") : QStringLiteral("橙")) + suffix + QStringLiteral(" ") + h;
+            return (fill ? QStringLiteral("底色 ") : QStringLiteral("文字色 ")) + h;
+        };
         QStringList styleParts;
-        if (a.contains("fillColor")) styleParts << QStringLiteral("底色 ") + a["fillColor"].toString();
-        if (a.contains("textColor")) styleParts << QStringLiteral("文字色 ") + a["textColor"].toString();
+        if (a.contains("fillColor")) styleParts << colorName(a["fillColor"].toString(), true);
+        if (a.contains("textColor")) styleParts << colorName(a["textColor"].toString(), false);
         if (a.value("bold").toBool() || a.value("bold").toString() == QStringLiteral("true")) styleParts << QStringLiteral("加粗");
+        if (a.value("wholeRow").toBool() || a.value("wholeRow").toString() == QStringLiteral("true")) {
+            const QString col = a.value("column").toString().trimmed();
+            styleParts << (col.isEmpty() ? QStringLiteral("整行标色") : QStringLiteral("按 %1 列整行标色").arg(col.toUpper()));
+        }
         return onSheet + QStringLiteral("给 %1 添加条件格式：%2%3")
             .arg(a["range"].toString().toUpper(), condition,
                  styleParts.isEmpty() ? QString() : QStringLiteral("（%1）").arg(styleParts.join(QStringLiteral("、"))));

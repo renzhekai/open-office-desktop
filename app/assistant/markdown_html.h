@@ -38,7 +38,7 @@ QString cleanRewrite(const QString& text);
 // Drops <think>…</think> reasoning that some models put into the answer.
 QString stripThinking(const QString& text);
 // Cleans leaked tool-protocol tags/tails and conversational opening filler before writing into a document.
-QString sanitizeInsertedText(const QString& text);
+QString sanitizeInsertedText(const QString& text, QString* strippedNotice = nullptr);
 // The tables in a Markdown text, each made regular as markdownToHtml writes it: rows of
 // cells (the first row is the header), every row as wide as the widest; lines of nothing
 // but pipes are dropped, and the separator may come before or after the header.

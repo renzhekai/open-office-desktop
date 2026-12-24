@@ -10,7 +10,8 @@ if(MSVC)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets PrintSupport)
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets PrintSupport CorePrivate)
 
 option(OPEN_OFFICE_WITH_ONLYOFFICE "Build the real ONLYOFFICE native adapter" OFF)
 set(ONLYOFFICE_SOURCE_ROOT "${CMAKE_SOURCE_DIR}/upstream/DesktopEditors" CACHE PATH "Pinned upstream source")
@@ -59,6 +60,7 @@ add_library(office_engine STATIC
     app/engine/onlyoffice_engine_adapter.h
     ${office_adapter_source})
 target_include_directories(office_engine PUBLIC app)
+target_include_directories(office_engine PRIVATE $<TARGET_PROPERTY:Qt6::CorePrivate,INTERFACE_INCLUDE_DIRECTORIES>)
 # PrintSupport: the editor prints through a QPrinter the window sets up (printRequested).
 target_link_libraries(office_engine PUBLIC Qt6::Widgets Qt6::PrintSupport)
 # 创作手感 of the text editor: run inside the editor page (setWritingFeel).
@@ -109,8 +111,6 @@ if(OPEN_OFFICE_WITH_ONLYOFFICE)
 endif()
 
 # QZipReader is exported by QtCore. Use the headers of the same Qt SDK.
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
 add_library(office_cli_core STATIC app/cli/cli.cpp app/cli/ooxml_reader.cpp
     app/cli/x2t_converter.cpp app/cli/mcp_client.cpp)
 target_include_directories(office_cli_core PRIVATE $<TARGET_PROPERTY:Qt6::CorePrivate,INTERFACE_INCLUDE_DIRECTORIES>)
@@ -154,6 +154,7 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(engine_contract_test tests/native/engine_contract_test.cpp)
+    target_include_directories(engine_contract_test PRIVATE $<TARGET_PROPERTY:Qt6::CorePrivate,INTERFACE_INCLUDE_DIRECTORIES>)
     target_link_libraries(engine_contract_test PRIVATE office_engine office_assistant Qt6::Test)
     target_compile_definitions(engine_contract_test PRIVATE PROJECT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     add_test(NAME engine_contract COMMAND engine_contract_test -o engine-contract-results.txt,txt)

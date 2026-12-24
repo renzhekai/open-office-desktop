@@ -38,6 +38,7 @@ public:
     void runAssistantRules(const QString& text);
     void handleProposedCommand(const AssistantCommand& command);
     void handleProposedCommands(const QList<AssistantCommand>& commands);
+    void rebindDocument();
 
 private:
     using Actions = AssistantHost::Actions;
@@ -71,6 +72,7 @@ private:
         QString adjustmentNote;
         QJsonArray clampedParams;
         bool autoReceipt = false;
+        QString strippedNotice;
     };
     QList<Step> m_steps;
     Mode m_mode = Mode::Preview;

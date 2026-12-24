@@ -80,7 +80,7 @@ QJsonObject example(const CommandSpec& s)
         values["series"]=QJsonArray{QJsonObject{{"name", "营收"}, {"values", QJsonArray{120, 150}}}};
     }
     if (s.name=="sheet.view") values["gridlines"]=false;
-    if (s.name=="cells.conditionalFormat") values["value"]="100";
+    if (s.name=="cells.conditionalFormat") { values["value"]="100"; values["fillColor"]="#FCE8E6"; }
     if (s.name=="cells.sort") values["by"]="A";
     if (s.name=="format.paragraphs") { values["paragraphs"]="1"; values["lineHeight"]=1.5; }
     else if ((s.name.startsWith("format.") && s.name!="format.read") || s.name=="cells.format") values["bold"]=true;

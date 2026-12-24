@@ -402,9 +402,10 @@ private slots:
     }
     void sheetCommands3a()
     {
-        const AssistantCommand format{"cells.conditionalFormat", {{"range", "B2:B20"}, {"rule", "greaterThan"}, {"value", "100"}}};
+        const AssistantCommand format{"cells.conditionalFormat", {{"range", "B2:B20"}, {"rule", "greaterThan"}, {"value", "100"}, {"fillColor", "#FCE8E6"}}};
         QVERIFY(validateCommand(format).ok);
-        QVERIFY(!validateCommand({"cells.conditionalFormat", {{"range", "B2:B20"}, {"rule", "between"}, {"value", "1"}}}).ok);
+        QVERIFY(!validateCommand({"cells.conditionalFormat", {{"range", "B2:B20"}, {"rule", "greaterThan"}, {"value", "100"}}}).ok);
+        QVERIFY(!validateCommand({"cells.conditionalFormat", {{"range", "B2:B20"}, {"rule", "between"}, {"value", "1"}, {"fillColor", "#FCE8E6"}}}).ok);
         QVERIFY(!validateCommand({"cells.sort", {}}).ok);
         QVERIFY(validateCommand({"cells.sort", {{"keys", "A:asc,C:desc"}}}).ok);
         QVERIFY(!validateCommand({"cells.sort", {{"keys", "A:wrong"}}}).ok);
@@ -886,8 +887,8 @@ private slots:
         for (auto key : {"Linear", "vercel", "Stripe", "极客", "开发者发布会"}) QCOMPARE(namedSlideStyle(key), "linear-stripe");
         QVERIFY(namedSlideStyle("不要暗色").isEmpty());
         QCOMPARE(namedSlideStyle("不要用 Linear，换成宋韵"), "oriental-paper");
-        for (auto key : {"投行", "咨询", "麦肯锡", "高管", "董事会", "白底极简"}) QCOMPARE(namedSlideStyle(key), "exec-consulting");
-        for (auto key : {"东方", "宋韵", "宣纸", "暖纸", "国风", "策展"}) QCOMPARE(namedSlideStyle(key), "oriental-paper");
+        for (auto key : {"投行", "咨询", "麦肯锡", "白底极简"}) QCOMPARE(namedSlideStyle(key), "exec-consulting");
+        for (auto key : {"东方", "宋韵", "宣纸", "暖纸", "国风"}) QCOMPARE(namedSlideStyle(key), "oriental-paper");
         for (const auto& id : slideStyleIds()) QCOMPARE(namedSlideStyle(id), id);
     }
 
@@ -1031,7 +1032,7 @@ private slots:
             QVERIFY(!v.accent2.isEmpty() && !v.accent3.isEmpty() && !v.chartGrid.isEmpty());
         }
         for (auto text : {"深色科技风", "发布会风", "暗黑风"}) QCOMPARE(namedSlideStyle(text), "keynote-swiss");
-        for (auto text : {"麦肯锡", "咨询风", "高管复盘"}) QCOMPARE(namedSlideStyle(text), "exec-consulting");
+        for (auto text : {"麦肯锡", "咨询风", "投行复盘"}) QCOMPARE(namedSlideStyle(text), "exec-consulting");
         for (auto text : {"浅色科技风", "简约商务", "Fluent"}) QCOMPARE(namedSlideStyle(text), "fluent-light");
         for (auto text : {"帮我做个季度经营复盘，6 页，深色科技风", "整一份产品发布汇报", "写个年终总结，8 页"}) {
             QVERIFY(slideDeckRequest(text, true));
@@ -5280,6 +5281,191 @@ private slots:
             QVERIFY2(lastReply.contains(QStringLiteral("实际未修改文档")), qPrintable(lastReply));
             QVERIFY2(!lastReply.contains(QStringLiteral("lineHeight")) && !lastReply.contains(QStringLiteral("lineSpacingPt")), qPrintable(lastReply));
             QVERIFY2(!lastReply.contains(QStringLiteral("固定行距 固定行距")) && !lastReply.contains(QStringLiteral("倍数行距 行距倍数")), qPrintable(lastReply));
+        }
+    }
+
+    void roundThreeFixes()
+    {
+        // 1. B-P2: zero body deletion on all real-machine regressions & held-out body sentences + clean filler stripping & notice.
+        const QStringList keepExact{
+            QStringLiteral("# 家长会通知\n\n各位家长：\n\n诚邀您于本周五下午三点，到各班教室参加家长会。如需请假，请提前告知班主任。"),
+            QStringLiteral("请各位居民相互转告。\n\n温馨提示：请提前储水，出门前关好水龙头。"),
+            QStringLiteral("这里是我的家乡，一个安静的江南小镇。\n\n河边有一排老柳树。"),
+            QStringLiteral("亲爱的同学们：\n\n愿你们健康成长，学习进步。\n\n祝小朋友们节日快乐！"),
+            QStringLiteral("亲爱的儿子：\n\n家里一切都好。\n\n如果你在学校遇到困难，一定要告诉我。"),
+            QStringLiteral("给您拜年了！\n\n过去一年，感谢各位的支持。"),
+            QStringLiteral("倡议书\n\n节约用水，从我做起。\n\n特别提醒：夏季用水高峰，请错峰洗衣。"),
+            QStringLiteral("合同\n\n甲乙双方约定如下。\n\n备注：以上价格含税，如需调整由双方另行协商。"),
+            QStringLiteral("当然，这是后话。\n\n那年冬天，他还没有想过离开。"),
+            QStringLiteral("我给你写了一封信，却没有寄出。\n\n信就压在抽屉底下。"),
+            QStringLiteral("这是为你准备的礼物。\n\n妈妈把盒子递给我。"),
+            QStringLiteral("以下是给您的三点建议：\n\n一、先做市场调研。"),
+            QStringLiteral("这里没有冬天。\n\n一年到头，榕树都是绿的。"),
+            QStringLiteral("下面请允许我介绍一下公司的情况：\n\n公司成立于 2010 年。")
+        };
+        for (const QString& body : keepExact) {
+            QString notice;
+            QCOMPARE(sanitizeInsertedText(body, &notice), body);
+            QVERIFY2(notice.isEmpty(), qPrintable(notice));
+        }
+
+        struct StripCase { const char* in; const char* start; const char* end; };
+        const StripCase stripCases[] = {
+            {"好的，根据您的要求，我写了一份通知。\n\n关于放假的通知\n\n本周五放假。", "关于放假的通知", "本周五放假。"},
+            {"下面是一份 300 字的倡议书，供您参考：\n\n环保倡议书\n\n请节约用电。", "环保倡议书", "请节约用电。"},
+            {"好的，我来为您写一份通知。\n\n关于停水的通知\n\n请提前储水。\n\n如果您需要调整语气或字数，请随时告诉我。", "关于停水的通知", "请提前储水。"},
+            {"请假条\n\n特申请调休一天。\n\n（以上内容可根据实际情况修改，如需补充请告诉我。）", "请假条", "特申请调休一天。"},
+            {"感谢信\n\n谢谢你们。\n\n---\n\n字数统计：约 200 字\n\n您可以把称呼替换成具体姓名。", "感谢信", "谢谢你们。"},
+            {"好的，这篇演讲稿按您的要求写得比较口语化：\n\n各位老师好！\n\n谢谢。", "各位老师好！", "谢谢。"},
+            {"通知\n\n周五停电。\n\n如需修改时间或语气，告诉我即可，我可以再帮您调整。", "通知", "周五停电。"},
+            {"以下是为您润色后的版本：\n\n春天来了。", "春天来了。", "春天来了。"}
+        };
+        for (const auto& c : stripCases) {
+            QString notice;
+            const QString got = sanitizeInsertedText(QString::fromUtf8(c.in), &notice);
+            QVERIFY2(got.startsWith(QString::fromUtf8(c.start)), qPrintable("got=" + got));
+            QVERIFY2(got.endsWith(QString::fromUtf8(c.end)), qPrintable("got=" + got));
+            QVERIFY2(!notice.isEmpty(), c.in);
+        }
+
+        // 2. B-134-3: cells.conditionalFormat requires color/bold for non-colorScale/dataBar + supports wholeRow.
+        QVERIFY(!validateCommand({"cells.conditionalFormat", {{"range", "A2:D9"}, {"rule", "greaterThan"}, {"value", "1400"}}}).ok);
+        QVERIFY(!validateCommand({"cells.conditionalFormat", {{"range", "A2:D9"}, {"rule", "top10"}, {"value", "1"}}}).ok);
+        QVERIFY(validateCommand({"cells.conditionalFormat", {{"range", "A2:D9"}, {"rule", "colorScale"}}}).ok);
+        QVERIFY(validateCommand({"cells.conditionalFormat", {{"range", "A2:D9"}, {"rule", "dataBar"}}}).ok);
+        const AssistantCommand cfOk{"cells.conditionalFormat", {
+            {"range", "A2:D9"}, {"rule", "greaterThan"}, {"value", "1400"},
+            {"fillColor", "#FCE8E6"}, {"textColor", "#C00000"}, {"wholeRow", true}, {"column", "D"}}};
+        QVERIFY2(validateCommand(cfOk).ok, qPrintable(validateCommand(cfOk).message));
+        const QString cfDesc = describeCommand(cfOk);
+        QVERIFY2(cfDesc.contains(QStringLiteral("浅红底")) && cfDesc.contains(QStringLiteral("深红字"))
+                 && cfDesc.contains(QStringLiteral("按 D 列整行标色")), qPrintable(cfDesc));
+
+        // 3. B-116-11: tightened 风/像 rules + removed 董事会/高管/策展 auto-triggers.
+        for (const auto* pos : {
+                 "做成 Linear 那种产品风", "用 Stripe 风格做一套发布会PPT", "做一套东方风格的书院介绍PPT",
+                 "像东方暖纸那样排", "整体做成咨询风", "Linear风格", "配色像 Stripe", "开发者风格的发布会PPT",
+                 "做成东方主题风格", "我想要咨询那种专业的风格", "东方风的PPT", "做一份咨询风PPT"
+             }) {
+            const QString s = QString::fromUtf8(pos);
+            QVERIFY2(!namedSlideStyle(s).isEmpty() || namedStylePack(s) != nullptr, pos);
+        }
+        for (const auto* neg : {
+                 "东方风险管理公司年度汇报PPT", "咨询风险提示培训PPT", "东方风电项目进展汇报PPT",
+                 "东方风云榜颁奖典礼PPT", "东方像素游戏公司介绍PPT", "开发者风险告知书",
+                 "东方风景区导览PPT", "咨询风控部周报", "董事会会议纪要", "高管培训方案", "策展人聘任通知"
+             }) {
+            const QString s = QString::fromUtf8(neg);
+            QVERIFY2(namedSlideStyle(s).isEmpty(), neg);
+            QVERIFY2(namedStylePack(s) == nullptr, neg);
+            QVERIFY2(namedSheetStyle(s) == nullptr, neg);
+        }
+
+        // 4. B-134-5 (English words preserved) + B-P7/B-117-6 (missing requested format hints & claimedDone).
+        {
+            FakeOllama fake;
+            fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+            ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+            LocalAssistant ai;
+            ai.setDocumentKind("text");
+            ai.refresh();
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+
+            QString lastReply;
+            AssistantCommand lastCmd;
+            connect(&ai, &LocalAssistant::replyFinished, this, [&](const QString& text, bool) { lastReply = text; });
+            connect(&ai, &LocalAssistant::commandProposed, this, [&](const AssistantCommand& c) { lastCmd = c; });
+
+            // 4a. Pure Q&A preserves CSS color/position/backgroundColor, Python list/tuple, and English translations.
+            fake.chats = {
+                FakeOllama::chat({QStringLiteral("CSS 的 color 和 backgroundColor 用于设置文字和背景色，position 用于控制定位。")}),
+                FakeOllama::chat({QStringLiteral("Python 的 list 用方括号 `[]`，tuple 用圆括号 `()`。")}),
+                FakeOllama::chat({QStringLiteral("风格：style，标题：title。")}),
+                FakeOllama::chat({QStringLiteral("已经处理好了。")})
+            };
+            QVERIFY(ai.ask(QStringLiteral("CSS 的 color 和 position 是什么？"), {}));
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY2(lastReply.contains(QStringLiteral("color")) && lastReply.contains(QStringLiteral("backgroundColor"))
+                     && lastReply.contains(QStringLiteral("position")), qPrintable(lastReply));
+
+            QVERIFY(ai.ask(QStringLiteral("Python 的 list 和 tuple 有什么区别？"), {}));
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY2(lastReply.contains(QStringLiteral("list")) && !lastReply.contains(QStringLiteral("下拉选项")), qPrintable(lastReply));
+
+            QVERIFY(ai.ask(QStringLiteral("把风格和标题翻译成英文"), {}));
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY2(lastReply.contains(QStringLiteral("style")) && lastReply.contains(QStringLiteral("title")), qPrintable(lastReply));
+
+            // 4b. claimedDone catches "处理好了" when zero write tools ran.
+            QVERIFY(ai.ask(QStringLiteral("把全文改成宋体"), {}));
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY2(lastReply.contains(QStringLiteral("【执行核对】")), qPrintable(lastReply));
+            QVERIFY(!ai.turnWroteDocument());
+
+            // 4c. Partial format execution (only lineSpacingPt, omitted fontSize 五号) appends missing attribute check
+            //     and sets turnWroteDocument() == true.
+            fake.chats = {
+                FakeOllama::chat({}, "format_paragraphs", {{"paragraphs", "all"}, {"lineSpacingPt", 28}}),
+                FakeOllama::chat({QStringLiteral("已调整为固定行距 28 磅，并调整为五号 10.5 磅。")})
+            };
+            QVERIFY(ai.ask(QStringLiteral("正文行距固定值 28 磅，字号改成五号"), {}));
+            QTRY_COMPARE(lastCmd.name, QStringLiteral("format.paragraphs"));
+            ai.commandFinished(lastCmd, {true, QStringLiteral("formatted"), QStringLiteral("已设置 3 段的格式，可以撤销。"), {}});
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+            QVERIFY(ai.turnWroteDocument());
+            QVERIFY2(lastReply.contains(QStringLiteral("没有执行：")) && lastReply.contains(QStringLiteral("字号（五号）")),
+                     qPrintable(lastReply));
+        }
+
+        // 5. B-134-7 (reorder document.insertToc to last) + B-134-6 (overlap hint on multi-step plan card).
+        {
+            FakeOllama fake;
+            fake.running({FakeOllama::model("fake-qwen3:test", 1.2, "qwen3", {"completion", "tools"})});
+            ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+            LocalAssistant ai;
+            ai.setDocumentKind("text");
+            ai.refresh();
+            QTRY_COMPARE(ai.state(), LocalAiState::Ready);
+
+            QString cardText;
+            AssistantHost::Actions cardActions;
+            QStringList executedOrder;
+            AssistantHost host;
+            host.documentKey = [] { return QStringLiteral("doc-1"); };
+            host.conversationId = [] { return QStringLiteral("conv-1"); };
+            host.documentContext = [] { return QString(); };
+            host.documentName = [] { return QStringLiteral("plan.docx"); };
+            host.styleId = [] { return QString(); };
+            host.previousDraft = [] { return QString(); };
+            host.whenReady = [](std::function<void()> fn, bool) { fn(); };
+            host.card = [&](const QString&, const QString& body, const AssistantHost::Actions& actions, bool, bool) {
+                cardText = body;
+                cardActions = actions;
+            };
+            host.execute = [&](const AssistantCommand& cmd, AssistantHost::Done done, bool quiet) {
+                if (!quiet) executedOrder << cmd.name;
+                done({true, QStringLiteral("ok"), QStringLiteral("ok"), {}});
+            };
+            host.updateWorking = [] {};
+            AssistantCoordinator coord(&ai, std::move(host));
+
+            fake.chats = {
+                FakeOllama::batch({
+                    {"document_insertToc", {{"position", "start"}, {"title", "目录"}}},
+                    {"format_paragraphs", {{"paragraphs", "2,4"}, {"style", "heading2"}, {"bold", true}}},
+                    {"format_paragraphs", {{"paragraphs", "3-5"}, {"font", "仿宋"}, {"lineSpacingPt", 28}}}
+                }),
+                FakeOllama::chat({QStringLiteral("已完成公文排版与目录插入。")})
+            };
+            coord.askLocalAi(QStringLiteral("把小标题设成标题并把正文改成仿宋固定行距28磅，再插入目录"));
+            QTRY_VERIFY(!cardActions.isEmpty());
+            // Overlap between step 1 (paragraphs 2,4) and step 2 (paragraphs 3-5) on paragraph 4 must be highlighted!
+            QVERIFY2(cardText.contains(QStringLiteral("第 4 段")), qPrintable(cardText));
+            // Trigger "全部执行" and verify document.insertToc executes LAST!
+            for (const auto& act : cardActions)
+                if (act.first == QStringLiteral("全部执行")) { act.second(); break; }
+            QTRY_COMPARE(executedOrder.size(), 3);
+            QCOMPARE(executedOrder, (QStringList{QStringLiteral("format.paragraphs"), QStringLiteral("format.paragraphs"), QStringLiteral("document.insertToc")}));
         }
     }
 

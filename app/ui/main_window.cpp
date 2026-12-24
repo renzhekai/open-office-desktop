@@ -393,7 +393,9 @@ QString draftWarning(const QString& draft, const QString& material)
 QString usableDraft(const QString& text)
 {
     const auto draft = sanitizeInsertedText(text.section(draftWarningPrefix, 0, 0));
-    static const QRegularExpression notice("^(?:实际未修改|已取消|没有改动|请先|本轮尝试执行操作未成功|好的，已取消|操作失败|无法执行)");
+    static const QRegularExpression notice(
+        "^(?:实际未修改|已取消|没有改动|请先|本轮尝试执行操作未成功|好的，已取消|操作失败|无法执行|"
+        "已按|已将|已为|已完成|已把|已替|已帮|已给|已设|已改|已调|已更|已插|已删|已清|已排|已应用|已执行|已统一|已添加|已生成|已美化)");
     static const QRegularExpression heading(R"((?:^|\n)#{1,6}\s+\S)");
     if (draft.isEmpty() || draft.size() > 20000 || isClarifyingReply(text) || isClarifyingReply(draft)
         || notice.match(draft).hasMatch() || draft.contains("【执行核对】")) return {};
@@ -1217,8 +1219,9 @@ void MainWindow::buildInterface()
     connect(m_localAi, &LocalAssistant::replyFinished, this, [this](const QString& text, bool ok) {
         QList<AssistantBall::ReplyAction> actions;
         QString display = text;
+        // B-134-1：本轮已经成功写过文档时，不再在确认语下方展示“插入文档/替换全文”，防止误点清空全文。
         if (ok && (!m_documentOpened || m_openedKind == DocumentKind::Text) && text.size() <= 20000
-            && m_localAi->state() == LocalAiState::Ready) {
+            && m_localAi->state() == LocalAiState::Ready && !m_localAi->turnWroteDocument()) {
             const auto draft = usableDraft(text);
             if (!draft.isEmpty()) {
                 QString material = m_coordinator->groundMaterial();
@@ -2151,6 +2154,34 @@ void MainWindow::runAssistantCommand(const AssistantCommand& input, CommandDone 
     const CommandSpec* spec = command.source == CommandSource::External ? externalCommand(command.name) : findCommand(command.name);
     if (m_pdfTemp) return finishNow({false,"busy","正在导出 PDF",{}});
     if (spec->needsDocument && !m_documentOpened) {
+        // B-117-7：首页未打开文档时，若助手发起写入命令（text.insert / cells.set / slide.add），自动新建对应文档后紧接执行，点一次即写入。
+        if (command.source == CommandSource::Assistant && !m_pendingRequestId && !m_waitingForSavedState
+            && !m_pendingHomeCommand.active
+            && (command.name == QStringLiteral("text.insert") || command.name == QStringLiteral("cells.set")
+                || command.name == QStringLiteral("slide.add"))) {
+            const DocumentKind targetKind = command.name == QStringLiteral("cells.set") ? DocumentKind::Spreadsheet
+                : command.name == QStringLiteral("slide.add") ? DocumentKind::Presentation : DocumentKind::Text;
+            m_pendingHomeCommand = {true, command, done, quiet, bodyFormat, replaceAll};
+            createDocument(targetKind);
+            if (!m_pendingRequestId) {
+                PendingHomeCommand failed = std::move(m_pendingHomeCommand);
+                m_pendingHomeCommand = {};
+                finishNow({false, QStringLiteral("create_failed"), QStringLiteral("无法新建文档，请检查编辑引擎状态。"), {}});
+                if (failed.command.name == QStringLiteral("text.insert")) {
+                    const QString draft = failed.command.arguments.value(QStringLiteral("text")).toString();
+                    if (!draft.trimmed().isEmpty()) {
+                        m_assistantBall->showCard(QStringLiteral("新建文档并写入"),
+                            QStringLiteral("自动新建文档失败，稿件已保留，可稍后重试。"),
+                            {{QStringLiteral("新建文档并写入"), [this, draft] {
+                                m_pendingPlaceDraft = draft;
+                                m_pendingPlaceMaterial = m_coordinator->groundMaterial();
+                                createDocument(DocumentKind::Text);
+                            }}}, false);
+                    }
+                }
+            }
+            return;
+        }
         finishNow({false, QStringLiteral("no_document"), QStringLiteral("请先打开或新建文档。"), {}});
         return;
     }
@@ -2661,14 +2692,27 @@ void MainWindow::placeDraft(const QString& key, const QString& text, bool replac
         runAssistantCommand({"text.insert", {{"text", draft}, {"format", "markdown"}, {"position", "after"}},
                              CommandSource::Assistant}, {}, false, layout, replace);
     };
-    // 可能含新数字时再读取最新正文，避免把旧会话、模型自己的回答或提示文字当成依据。
-    if (unverifiedDraftNumbers(draft, {}).isEmpty()) return insert({});
+    const auto checkAndInsert = [this, key, chat = m_conversation.id, draft, replace, insert](const QString& material, int currentLen) {
+        if (key != documentKey() || chat != m_conversation.id) return;
+        // B-134-1 二道保险：替换全文时新稿字数不足原文一半，先弹非阻塞确认卡防止误清空整篇文档。
+        if (replace && currentLen >= 40 && draft.size() * 2 < currentLen) {
+            m_assistantBall->showCard(QStringLiteral("确认替换全文"),
+                QStringLiteral("原文共 %1 字，将替换为 %2 字。确定要覆盖整篇文档吗？").arg(currentLen).arg(draft.size()),
+                {{QStringLiteral("确认替换"), [insert, material] { insert(material); }},
+                 {QStringLiteral("取消"), [] {}}}, true);
+            return;
+        }
+        insert(material);
+    };
+    // 替换全文或可能含新数字时读取最新正文，兼做长度保护与数字核对。
+    if (!replace && unverifiedDraftNumbers(draft, {}).isEmpty()) return insert({});
     QStringList supplied;
     if (!extraMaterial.trimmed().isEmpty()) supplied << extraMaterial;
     for (const auto& message : m_conversation.messages)
         if (message.role == "user") supplied << message.text;
-    readForAssistant("document.getText", [insert, supplied](const CommandOutcome& current) {
-        insert(supplied.join('\n') + "\n" + current.value["text"].toString());
+    readForAssistant("document.getText", [checkAndInsert, supplied](const CommandOutcome& current) {
+        const QString docText = current.value["text"].toString();
+        checkAndInsert(supplied.join('\n') + "\n" + docText, docText.trimmed().size());
     });
 }
 
@@ -4141,9 +4185,14 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
     QString resumeDraft;
     QString placeAfterCreate;
     QString placeAfterMaterial;
+    PendingHomeCommand homeCmd;
     if (operation == EngineOperation::Create) {
         placeAfterCreate.swap(m_pendingPlaceDraft);
         placeAfterMaterial.swap(m_pendingPlaceMaterial);
+        if (m_pendingHomeCommand.active) {
+            homeCmd = std::move(m_pendingHomeCommand);
+            m_pendingHomeCommand = {};
+        }
     }
     if (m_assistantHostRequest && requestId == m_assistantHostRequest) {
         if (operation == EngineOperation::Create) resumeDraft.swap(m_pendingDraftAfterCreate);
@@ -4193,6 +4242,21 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
         if (!placeAfterCreate.isEmpty())
             m_assistantBall->showCard(QStringLiteral("新建文档并写入"),
                 result.message.isEmpty() ? QStringLiteral("新建文档失败，未能写入成稿。") : result.message, {}, false);
+        if (homeCmd.active) {
+            const QString errMsg = result.message.isEmpty() ? QStringLiteral("新建文档失败，未能写入内容。") : result.message;
+            finishAssistantCommand(homeCmd.command, {false, result.code, errMsg, {}}, homeCmd.done, homeCmd.quiet);
+            if (homeCmd.command.name == QStringLiteral("text.insert")) {
+                const QString draft = homeCmd.command.arguments.value(QStringLiteral("text")).toString();
+                if (!draft.trimmed().isEmpty()) {
+                    m_assistantBall->showCard(QStringLiteral("新建文档并写入"), errMsg,
+                        {{QStringLiteral("新建文档并写入"), [this, draft] {
+                            m_pendingPlaceDraft = draft;
+                            m_pendingPlaceMaterial = m_coordinator->groundMaterial();
+                            createDocument(DocumentKind::Text);
+                        }}}, false);
+                }
+            }
+        }
         resetCloseAfterSave();
         refreshCapabilities();
         showFeedback(result.message, true);
@@ -4224,7 +4288,24 @@ void MainWindow::handleOperationFinished(quint64 requestId, EngineOperation oper
     m_documentModified = m_engine->documentModified();
     updateDocumentTitle();
     refreshCapabilities();
-    followDocumentWithConversation(operation, previousPath);
+    if (homeCmd.active) {
+        // B-117-7：首页直接写入时保留当前对话与活跃工具批次，把会话绑定到新建文档并续执行插入命令。
+        m_conversation.documentPath = m_openedPath;
+        m_conversation.documentName = currentDocumentName();
+        m_localAi->focus().documentKey = documentKey();
+        saveConversation();
+        m_coordinator->rebindDocument();
+        QTimer::singleShot(0, this, [this, pending = std::move(homeCmd)]() mutable {
+            if (!m_documentOpened || m_pendingRequestId) {
+                finishAssistantCommand(pending.command, {false, QStringLiteral("cancelled"), QStringLiteral("文档状态已变化，未能写入。"), {}},
+                                       pending.done, pending.quiet);
+                return;
+            }
+            runAssistantCommand(pending.command, pending.done, pending.quiet, pending.bodyFormat, pending.replaceAll);
+        });
+    } else {
+        followDocumentWithConversation(operation, previousPath);
+    }
     if (!resumeDraft.isEmpty() && kind == DocumentKind::Text) {
         // 原会话已结束，等新建回执处理完再在新文档会话发送一次原话；并标记本轮已刚新建，防止模型再次新建空白文档。
         QTimer::singleShot(0, this, [this, resumeDraft, chat = m_conversation.id, key = documentKey()] {

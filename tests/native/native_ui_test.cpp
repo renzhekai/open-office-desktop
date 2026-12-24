@@ -802,7 +802,7 @@ private slots:
         panel->submitText(QStringLiteral("处理一下这个文档"));
         // The bad command went back to the model; the person sees only the good one, described.
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("第 1 段：加粗")));
-        QCOMPARE(buttons(QStringLiteral("执行")), 1);
+        QTRY_COMPARE(buttons(QStringLiteral("执行")), 1);
         QVERIFY(QString::fromUtf8(QJsonDocument(fake.chatRequests().at(1)).toJson()).contains(QStringLiteral("请指定要调整的格式")));
         QCOMPARE(engine.editorCommandCalls, 0);
     }
@@ -4364,7 +4364,7 @@ run(theme,{headingFont:'STHupo',bodyFont:'STHupo',bodySize:12,titleSize:20,ink:'
         QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("草稿含原文未提供的新数字")));
         QVERIFY(panel->lastMessageText().contains(QStringLiteral("45%")));
         QVERIFY(!panel->lastMessageText().contains(QStringLiteral("<tool_response>")));
-        QVERIFY(!panel->lastMessageText().contains(QStringLiteral("好的，我来为您起草")));
+        QVERIFY(panel->lastMessageText().contains(QStringLiteral("已去掉开头的说明")));
         QVERIFY(panel->clickCardAction(QStringLiteral("执行")));
         QTRY_COMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
         const QString sentText = engine.lastCommandArguments["text"].toString();
@@ -4373,6 +4373,94 @@ run(theme,{headingFont:'STHupo',bodyFont:'STHupo',bodySize:12,titleSize:20,ink:'
         QVERIFY(!sentText.endsWith(QStringLiteral("\"}}")));
         engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已插入 28 个字符。"));
         QTRY_COMPARE(fake.chatRequests().size(), 3);
+    }
+
+    void roundThreeUiFixes()
+    {
+        // 1. B-117-7 (no open document): on home screen, model calls text_insert directly ->
+        //    card title is "新建文档并写入"; clicking "执行" once creates 1 doc, keeps conversation alive, and writes draft!
+        {
+            FakeOllama fake;
+            fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"),
+                                            {QStringLiteral("completion"), QStringLiteral("tools")})});
+            fake.chats = {
+                FakeOllama::chat({}, QStringLiteral("text_insert"),
+                    {{QStringLiteral("text"), QStringLiteral("# 请假条\n\n因明天上午去医院复查，申请请半天假。")},
+                     {QStringLiteral("format"), QStringLiteral("markdown")}}),
+                FakeOllama::chat({QStringLiteral("已为您新建文档并写入请假条。")})
+            };
+            ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+            ControlledEngine engine;
+            engine.answerReads = true;
+            openoffice::MainWindow window(&engine);
+            auto* panel = window.assistantBall();
+            panel->expand();
+            QTRY_COMPARE(window.localAssistant()->state(), openoffice::LocalAiState::Ready);
+
+            panel->submitText(QStringLiteral("帮我写一份请假条，明天上午去医院复查，请半天假"));
+            QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("请假条")));
+            QVERIFY(panel->clickCardAction(QStringLiteral("执行")));
+            // Engine receives Create(Text) first, then text.insert automatically on the newly opened doc!
+            QTRY_COMPARE(engine.createCalls, 1);
+            engine.complete(engine.lastId, openoffice::EngineOperation::Create, true, {});
+            QTRY_COMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
+            QVERIFY(engine.lastCommandArguments["text"].toString().contains(QStringLiteral("复查")));
+            engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已插入 24 个字符。"));
+            QTRY_COMPARE(fake.chatRequests().size(), 2);
+            QCOMPARE(engine.createCalls, 1); // strictly 1 document created!
+        }
+
+        // 2. B-134-1 (already wrote this turn): long confirmation reply after format.paragraphs must NOT show "插入文档"/"替换全文";
+        //    and clicking "替换全文" on a short draft over a long document triggers "确认替换全文" confirmation card.
+        {
+            FakeOllama fake;
+            fake.running({FakeOllama::model(QStringLiteral("fake-qwen3:test"), 1.2, QStringLiteral("qwen3"),
+                                            {QStringLiteral("completion"), QStringLiteral("tools")})});
+            const QString longConfirm = QStringLiteral(
+                "已按段落层级分别完成全部排版设置：第一段标题设为黑体二号并居中对齐，第二段、第四段与第六段小标题设为黑体三号加粗，"
+                "其余正文段落统一设为仿宋三号、首行缩进两字符以及固定值二十八磅行距，整篇结构清晰整齐。");
+            QVERIFY(longConfirm.size() >= 80);
+            const QString shortDraft = QStringLiteral(
+                "# 简短通知\n\n明天上午九点在三楼会议室召开项目周会，请各组负责人准时参加并提前准备好本周进展汇报材料，谢谢配合。");
+            fake.chats = {
+                FakeOllama::chat({}, QStringLiteral("format_paragraphs"), {{QStringLiteral("paragraphs"), QStringLiteral("1")}, {QStringLiteral("bold"), true}}),
+                FakeOllama::chat({longConfirm}),
+                FakeOllama::chat({shortDraft})
+            };
+            ScopedEnvironment url("OPEN_OFFICE_OLLAMA_URL", fake.url());
+            ControlledEngine engine;
+            engine.answerReads = true;
+            engine.documentText = QStringLiteral("这是一篇很长的既有项目文档正文内容，用于验证替换全文的字数保护机制是否正常工作。").repeated(8);
+            openoffice::MainWindow window(&engine);
+            auto* panel = window.assistantBall();
+            openFixture(window, engine, "text-table.docx");
+            panel->expand();
+            QTRY_COMPARE(window.localAssistant()->state(), openoffice::LocalAiState::Ready);
+            QTRY_VERIFY(!panel->working());
+
+            // 2a. Turn that wrote to the document must NEVER show "插入文档" or "替换全文" on its final reply.
+            panel->submitText(QStringLiteral("把第一段加粗"));
+            QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("第 1 段")));
+            QVERIFY(panel->clickCardAction(QStringLiteral("执行")));
+            QTRY_COMPARE(engine.lastCommandName, QStringLiteral("format.paragraphs"));
+            engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已设置 1 段的格式，可以撤销。"));
+            QTRY_COMPARE(fake.chatRequests().size(), 2);
+            QTRY_VERIFY(!panel->working());
+            QVERIFY(!panel->clickCardAction(QStringLiteral("插入文档")));
+            QVERIFY(!panel->clickCardAction(QStringLiteral("替换全文")));
+
+            // 2b. Pure chat draft (<50% of existing doc length) shows "替换全文", and clicking it asks "确认替换全文" first!
+            panel->submitText(QStringLiteral("帮我草拟一则简短会议通知"));
+            QTRY_COMPARE(fake.chatRequests().size(), 3);
+            QTRY_VERIFY(!panel->working());
+            const quint64 lastCmdBefore = engine.lastCommandId;
+            QVERIFY(panel->clickCardAction(QStringLiteral("替换全文")));
+            QTRY_VERIFY(panel->lastMessageText().contains(QStringLiteral("确定要覆盖整篇文档吗")));
+            QCOMPARE(engine.lastCommandId, lastCmdBefore); // NOT overwritten before second confirmation!
+            QVERIFY(panel->clickCardAction(QStringLiteral("确认替换")));
+            QTRY_COMPARE(engine.lastCommandName, QStringLiteral("text.insert"));
+            engine.completeCommand(engine.lastCommandId, true, QStringLiteral("已插入 56 个字符。"));
+        }
     }
 
 private:

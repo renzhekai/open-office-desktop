@@ -669,8 +669,24 @@ void LocalAssistant::trimHistory()
 void LocalAssistant::send()
 {
     trimHistory();
+    QString effectiveContext = m_context;
+    // B-138-1 评估要点：CPU 或小显存（<8 GB）下保底上下文为 16,384，超长文档摘录在发往模型前主动按上下文上限截短，避免超出上下文直接报错。
+    if (builtin() && m_video < (8LL << 30) && effectiveContext.size() > 6000) {
+        const qsizetype bodyStart = effectiveContext.indexOf(QStringLiteral("<<<\n"));
+        const qsizetype bodyEnd = bodyStart >= 0 ? effectiveContext.indexOf(QStringLiteral("\n>>>"), bodyStart + 4) : -1;
+        if (bodyStart >= 0 && bodyEnd > bodyStart + 4) {
+            const qsizetype maxBody = 3600;
+            if (bodyEnd - (bodyStart + 4) > maxBody) {
+                const QString body = effectiveContext.mid(bodyStart + 4, bodyEnd - (bodyStart + 4));
+                const QString clipped = body.left(2600)
+                    + QStringLiteral("\n…（文档较长，为适配当前设备上下文已省略中间 %1 字；如需处理中间部分请先选中该段）…\n").arg(body.size() - 3400)
+                    + body.right(800);
+                effectiveContext = effectiveContext.left(bodyStart + 4) + clipped + effectiveContext.mid(bodyEnd);
+            }
+        }
+    }
     QJsonArray messages{QJsonObject{{QStringLiteral("role"), QStringLiteral("system")},
-                                    {QStringLiteral("content"), systemPrompt(m_context, cloud(), m_documentKind)}}};
+                                    {QStringLiteral("content"), systemPrompt(effectiveContext, cloud(), m_documentKind)}}};
     for (const QJsonValue& message : m_history) messages.append(message);
     const LocalModel model = currentModel();
     ChatOptions options;
@@ -950,7 +966,7 @@ void LocalAssistant::commandFinished(const AssistantCommand& command, const Comm
     {
         const CommandSpec* spec = findCommand(command.name);
         const bool write = !spec || !spec->readOnly;
-        m_turnOutcomes.append({command.name, spec ? spec->title : command.name, write, outcome.ok, outcome.code, outcome.message});
+        m_turnOutcomes.append({command.name, spec ? spec->title : command.name, write, outcome.ok, outcome.code, outcome.message, command.arguments});
         if (outcome.ok && outcome.value.contains(QStringLiteral("clampedParams"))) {
             for (const QJsonValue& item : outcome.value.value(QStringLiteral("clampedParams")).toArray()) {
                 const QJsonObject obj = item.toObject();
@@ -1031,6 +1047,80 @@ void LocalAssistant::continueBatch(bool userDecision)
     send();
 }
 
+bool LocalAssistant::turnWroteDocument() const
+{
+    return std::any_of(m_turnOutcomes.cbegin(), m_turnOutcomes.cend(),
+                       [](const TurnOutcome& item) { return item.write && item.ok; });
+}
+
+QStringList LocalAssistant::missingFormatHints(const QString& request, const QList<AssistantCommand>& commands)
+{
+    if (request.trimmed().isEmpty() || commands.isEmpty()) return {};
+    static const QSet<QString> formatCmds{
+        QStringLiteral("format.paragraphs"), QStringLiteral("format.selection"),
+        QStringLiteral("format.text"), QStringLiteral("format.cells"), QStringLiteral("cells.format")};
+    bool hasFormatCmd = false;
+    bool hasFont = false, hasSize = false, hasLineSpacing = false, hasColor = false, hasIndent = false, hasAlign = false;
+    for (const auto& cmd : commands) {
+        if (formatCmds.contains(cmd.name)) hasFormatCmd = true;
+        const auto& a = cmd.arguments;
+        if (a.contains(QStringLiteral("font")) || a.contains(QStringLiteral("bodyFont")) || a.contains(QStringLiteral("headingFont")))
+            hasFont = true;
+        if (a.contains(QStringLiteral("fontSize")) || a.contains(QStringLiteral("bodySize")) || a.contains(QStringLiteral("titleSize")))
+            hasSize = true;
+        if (a.contains(QStringLiteral("lineHeight")) || a.contains(QStringLiteral("lineSpacingPt")))
+            hasLineSpacing = true;
+        if (a.contains(QStringLiteral("color")) || a.contains(QStringLiteral("fill"))
+            || a.contains(QStringLiteral("fillColor")) || a.contains(QStringLiteral("textColor"))
+            || a.contains(QStringLiteral("shading")))
+            hasColor = true;
+        if (a.contains(QStringLiteral("firstLineIndentChars")) || a.contains(QStringLiteral("leftIndentChars"))
+            || a.contains(QStringLiteral("hangingIndentChars")))
+            hasIndent = true;
+        if (a.contains(QStringLiteral("align")) || a.contains(QStringLiteral("alignment")))
+            hasAlign = true;
+    }
+    if (!hasFormatCmd) return {};
+
+    QStringList missing;
+    static const QRegularExpression fontRx(QStringLiteral(
+        "(华文行楷|华文琥珀|华文新魏|华文楷体|华文宋体|华文仿宋|仿宋_GB2312|微软雅黑|思源黑体|思源宋体|宋体|仿宋|黑体|楷体|等线|Times New Roman|Arial)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (!hasFont) {
+        if (const auto m = fontRx.match(request); m.hasMatch())
+            missing << QStringLiteral("字体（%1）").arg(m.captured(1));
+    }
+    static const QRegularExpression sizeRx(QStringLiteral(
+        "(?:字号(?:改为?|设为?|调成|调整为|用)?\\s*|字体(?:改为?|设为?)?[^，。；\\n]{0,6})?(初号|小初|一号|小一|二号|小二|三号|小三|四号|小四|五号|小五|六号|小六|\\d+(?:\\.\\d+)?\\s*磅(?!行距|固定|段前|段后))"));
+    if (!hasSize) {
+        // 避免把“行距 28 磅”“段前 12 磅”当成字号。
+        QString stripped = request;
+        stripped.remove(QRegularExpression(QStringLiteral("(?:固定值?|行距|段前|段后|间距)\\s*(?:设为?|改为?|为|各)?\\s*\\d+(?:\\.\\d+)?\\s*磅")));
+        if (const auto m = sizeRx.match(stripped); m.hasMatch())
+            missing << QStringLiteral("字号（%1）").arg(m.captured(1).simplified());
+    }
+    static const QRegularExpression lineRx(QStringLiteral(
+        "(固定(?:行距|值)\\s*\\d+(?:\\.\\d+)?\\s*磅|行距(?:固定值?|设为?|改为?|为)?\\s*\\d+(?:\\.\\d+)?\\s*(?:磅|倍)|\\d+(?:\\.\\d+)?\\s*倍行距)"));
+    if (!hasLineSpacing) {
+        if (const auto m = lineRx.match(request); m.hasMatch())
+            missing << QStringLiteral("行距（%1）").arg(m.captured(1).simplified());
+    }
+    static const QRegularExpression colorRx(QStringLiteral(
+        "(?:颜色|字色|文字|标题|标成|改成|改为|设为|标)(?:颜色|字色)?(?:改为?|设为?|为|成)?\\s*(深红|红色|深蓝|蓝色|绿色|浅绿|深绿|橙色|紫色|灰色|黑色|白色|#[0-9A-Fa-f]{6})"));
+    if (!hasColor) {
+        if (const auto m = colorRx.match(request); m.hasMatch())
+            missing << QStringLiteral("颜色（%1）").arg(m.captured(1));
+    }
+    if (!hasIndent && request.contains(QStringLiteral("首行缩进")))
+        missing << QStringLiteral("首行缩进");
+    static const QRegularExpression alignRx(QStringLiteral("(居中|右对齐|左对齐|两端对齐)"));
+    if (!hasAlign) {
+        if (const auto m = alignRx.match(request); m.hasMatch())
+            missing << QStringLiteral("对齐（%1）").arg(m.captured(1));
+    }
+    return missing;
+}
+
 QString LocalAssistant::verifyFinalReply(QString answer) const
 {
     // 只改说明文字，原样保留围栏代码中的参数、示例和缩进。
@@ -1101,15 +1191,6 @@ QString LocalAssistant::verifyFinalReply(QString answer) const
         for (const QChar ch : id) if (ch.isUpper()) return true;
         return false;
     };
-    const auto hasAsciiWordNeighbor = [](const QString& raw, qsizetype start, qsizetype end) {
-        qsizetype l = start - 1;
-        while (l >= 0 && raw.at(l) == QLatin1Char(' ')) --l;
-        qsizetype r = end;
-        while (r < raw.size() && raw.at(r) == QLatin1Char(' ')) ++r;
-        const bool leftAscii = l >= 0 && raw.at(l).isLetter() && raw.at(l).unicode() < 128;
-        const bool rightAscii = r < raw.size() && raw.at(r).isLetter() && raw.at(r).unicode() < 128;
-        return leftAscii || rightAscii;
-    };
     const auto readable = [&](const QString& raw, bool isErrorDetail) {
         QString result;
         qsizetype pos = 0;
@@ -1119,13 +1200,14 @@ QString LocalAssistant::verifyFinalReply(QString answer) const
             if (id.isEmpty()) continue;
             const auto it = names.constFind(id);
             if (it == names.cend()) continue;
-            const bool quoted = !match.captured(2).isEmpty() || !match.captured(5).isEmpty();
             const bool hasEq = !match.captured(4).isEmpty();
             const bool paren = !match.captured(1).isEmpty() && !match.captured(6).isEmpty();
-            // 保护英文正文/翻译：纯小写英文词在非报错、非反引号、非 key=val、非括号注释且紧邻英文词时原样保留。
-            if (!isErrorDetail && !isTechnicalIdentifier(id) && !quoted && !hasEq && !paren
-                && hasAsciiWordNeighbor(raw, match.capturedStart(), match.capturedEnd()))
-                continue;
+            // B-134-5：非报错正文中，普通全小写英文词一律保留（绝不改坏 CSS color/position、Python list 或英文翻译）；
+            // 纯问答轮（本轮无任何工具执行）亦不替换驼峰技术词；工具轮中才清洗驼峰/下划线/连字符内部标识符。
+            if (!isErrorDetail) {
+                if (!isTechnicalIdentifier(id)) continue;
+                if (m_turnOutcomes.isEmpty() && !id.contains(QLatin1Char('_')) && !id.contains(QLatin1Char('-'))) continue;
+            }
 
             const QString prefix = raw.mid(pos, match.capturedStart() - pos);
             result += prefix;
@@ -1137,7 +1219,6 @@ QString LocalAssistant::verifyFinalReply(QString answer) const
             }
             const bool duplicate = !hasEq && trimmedOut.endsWith(it.value());
             if (duplicate) {
-                // 已经紧邻相同中文名（如 "固定行距 lineSpacingPt"），去掉重复项及多余前导空格。
                 while (!result.isEmpty() && result.back() == QLatin1Char(' ')) result.chop(1);
                 if (!match.captured(1).isEmpty() && match.captured(6).isEmpty()) result += match.captured(1);
             } else {
@@ -1180,7 +1261,7 @@ QString LocalAssistant::verifyFinalReply(QString answer) const
     static const QRegularExpression claimedDone(QStringLiteral(
         "已经?(?:为您|帮您|按要求|通过[^，。！？\\n]{1,20}|将[^，。！？\\n]{1,16}|把[^，。！？\\n]{1,16}|调用[^，。！？\\n]{1,24}){0,3}"
         "(?:完成(?:处理)?|修改|设置|调整|改为|改成|设为|设成|套用|插入|生成|美化|更新|统一|添加|替换|删除|写入|应用|处理|执行(?:完成|成功)?)"
-        "|全部完成|修改完成|调整完成|排版完成|完成处理|处理完成|操作成功|执行成功"));
+        "|全部完成|修改完成|调整完成|排版完成|完成处理|处理完成|处理好了|改好了|搞定了|操作成功|执行成功"));
     static const QRegularExpression negBefore(QStringLiteral(
         "(?:未|没|没有|无法|不能|尚未|未能|暂未|并未|不|如果|若|待|将|准备|想要|希望|需要|请先)\\s*$"));
     static const QRegularExpression condAfter(QStringLiteral("^(?:后|前|时|再|即可|才能|之前|之后)"));
@@ -1236,6 +1317,14 @@ QString LocalAssistant::verifyFinalReply(QString answer) const
             if (mentionsStale && !actuals.isEmpty() && !answer.contains(QStringLiteral("实际执行："))) {
                 answer = answer.trimmed() + QStringLiteral("\n\n实际执行：%1。").arg(actuals.join(QStringLiteral("，")));
             }
+        }
+        // B-P7 / B-117-6：核对用户明确要求的格式项是否被模型遗漏未传参。
+        QList<AssistantCommand> succeededList;
+        for (const auto& item : m_turnOutcomes)
+            if (item.write && item.ok) succeededList.append({item.command, item.arguments, CommandSource::Assistant});
+        const QStringList omitted = missingFormatHints(lastRequest(), succeededList);
+        if (!omitted.isEmpty() && !answer.contains(QStringLiteral("没有执行："))) {
+            answer = answer.trimmed() + QStringLiteral("\n\n【执行核对】没有执行：%1。").arg(omitted.join(QStringLiteral("、")));
         }
     }
     return answer;
