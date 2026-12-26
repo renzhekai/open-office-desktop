@@ -86,12 +86,10 @@ DocumentKind classifyFileName(const QString& path);
 // Page ranges such as "1-3, 5" (1-based, inclusive), clipped to pageCount. Empty when
 // the text names no page inside the document or is malformed.
 QList<QPair<int, int>> parsePageRanges(const QString& text, int pageCount);
-// B-134-8：确保 .xlsx 样式表保留 ECMA-376 规定的前两个填充（0=none, 1=gray125），
-// 防止原本缺少 styles.xml 的外部表格首次设底色后在 Excel 中显示为灰色网点。
-bool ensureXlsxReservedFills(const QString& path);
-// 若外部 .xlsx 缺少 styles.xml 或缺少保留填充位 0/1，在 stagingDir 生成已补齐样式表的临时副本供打开，
-// 不改动原文件；若原文件已合规，返回空字符串。
-QString stageXlsxWithReservedFills(const QString& sourcePath, const QString& stagingDir);
+// Where the editor keeps unsaved work for a profile. Normally <profile>/data/recover; for a
+// profile deep in the file system a short folder of this Windows user, because the converter
+// writes damaged charts once its paths pass 260 characters (B-141-5).
+QString recoveryFolder(const QString& profile);
 
 // A session owned by the application, not a launcher for another office app.
 // An implementation must advertise only operations it can actually perform.
@@ -117,6 +115,8 @@ public:
     // post exactly one operationFinished event after the call has returned.
     // Native worker/CEF events must be marshalled to the QObject's thread.
     // A failed operation must preserve the current path and modified state.
+    // An Open that completes with "opened_read_only" or "opened_in_use" is a real document, but it
+    // cannot be saved over its own file for now; the message says so.
     // Open/Create replace the current document only after the new one is
     // confirmed; discardCurrentChanges states that the user chose to drop
     // unsaved changes of the document being replaced. A Create title is the
@@ -128,10 +128,13 @@ public:
     virtual EngineResult requestSave(quint64 requestId, const QString& path) = 0;
     virtual EngineResult requestCreate(quint64 requestId, DocumentKind kind, const QString& title,
                                        bool discardCurrentChanges) = 0;
+    // Writes the unsaved changes to the recovery folder; the document itself stays as it is.
+    virtual void flushRecovery() {}
+    // Opens a draft an earlier session left behind (a folder in recoveryFolder()). It completes as
+    // an Open with the code "recovered" and no path: the first save asks where to put the document.
+    virtual EngineResult requestRecovery(quint64, const QString&) { return {false,"unsupported","恢复不可用"}; }
     // Answers saveDestinationRequested without saving. Engines without
     // editor-initiated save dialogs ignore it.
-    virtual void flushRecovery() {}
-    virtual EngineResult requestRecovery(quint64, const QString&) { return {false,"unsupported","恢复不可用"}; }
     virtual void cancelSaveDestination() {}
     // Follows the window's light/dark appearance inside the embedded editor
     // (its interface theme and, when dark, a dimmed document page). Display
@@ -184,6 +187,8 @@ public:
     // Create the host before requesting a document. The backend owns its CEF
     // readiness sequencing; a QWidget alone does not prove that a file opened.
     virtual QWidget* createEditorWidget(QWidget* parent) = 0;
+    // Why there is no editor widget, in words for the person; empty when nothing is wrong.
+    virtual QString loadError() const { return {}; }
 
 signals:
     // path and kind identify the actual successfully opened/created/saved
@@ -195,6 +200,9 @@ signals:
                            openoffice::DocumentKind kind);
     void modifiedChanged(bool modified);
     void capabilitiesChanged();
+    // A save the person made inside the editor did not reach the document's file. The document
+    // counts as modified again; reason says why and what to do.
+    void documentNotStored(QString reason);
     // The embedded editor itself asks where to save (its own Save As command,
     // or saving a new document). The editor waits until the UI answers with
     // requestSave(id, chosenPath) or cancelSaveDestination(). suggestedPath may

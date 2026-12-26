@@ -15,6 +15,10 @@ public:
 };
 
 using CreateNativeBackend = NativeBackend* (*)();
+// The plugin answers which interface it was built with; OPEN_OFFICE_ENGINE_INTERFACE is a hash of
+// this header and office_engine.h (CMakeLists.txt). A program and a plugin from different builds
+// would call each other's wrong functions, so they refuse to work together (AR-08).
+using NativeBackendInterface = const char* (*)();
 
 inline QString blankSeed(DocumentKind kind)
 {

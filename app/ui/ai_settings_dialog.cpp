@@ -312,11 +312,6 @@ void AiSettingsDialog::setDark(bool dark)
     for (auto* dialog : findChildren<CloudProviderDialog*>()) dialog->setDark(dark);
 }
 
-void AiSettingsDialog::showPage(int index)
-{
-    m_nav->setCurrentRow(qBound(0, index, m_nav->count() - 1));
-}
-
 int AiSettingsDialog::currentPage() const
 {
     return m_nav->currentRow();

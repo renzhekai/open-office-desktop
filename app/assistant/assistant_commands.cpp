@@ -420,7 +420,7 @@ QList<CommandSpec> buildCatalog()
          QStringLiteral("把 range（不给就是整张表的已用范围）的行按 by 这一列排序：order 为 asc 从小到大（默认），desc 从大到小。"
                         "表头那一行不动。可用撤销恢复。"),
          {A{QStringLiteral("by"), ArgumentType::Column, false, 40, QStringLiteral("按哪一列排序：列字母或表头名称。")},
-          A{"keys", ArgumentType::Lines, false, 40, "排序列和方向，最多五项。", {}, 0, 5}, boolArgument("hasHeader", "首行为表头"),
+          A{"keys", ArgumentType::Lines, false, 40, "排序列和方向，最多五项，例如 [\"C:desc\",\"A:asc\"]。", {}, 0, 5}, boolArgument("hasHeader", "首行为表头"),
           A{QStringLiteral("order"), ArgumentType::Choice, false, 0, QStringLiteral("asc（从小到大，默认）或 desc（从大到小）。"),
             {QStringLiteral("asc"), QStringLiteral("desc")}},
           addressArgument(QStringLiteral("range"), false, QStringLiteral("要排序的范围，例如 A1:D9；不给就是已用范围。")),
@@ -1035,7 +1035,7 @@ CommandOutcome validateCommand(const AssistantCommand& command)
                     return failure("invalid_argument", QStringLiteral("参数 %1 的每一行要是最多 50 格的数组。").arg(argument.name));
                 for (const QJsonValue& cell : cells) {
                     if (!cell.isString() && !cell.isDouble() && !cell.isBool())
-                        return failure("invalid_argument", QStringLiteral("参数 %1 里的每一项要是文字或数字。").arg(argument.name));
+                        return failure("invalid_argument", QStringLiteral("参数 %1 里的每一项要是文字或数字。").arg(argument.name) + argument.description);
                     if (argument.maxLength > 0 && cell.toVariant().toString().size() > argument.maxLength)
                         return failure("argument_too_long", QStringLiteral("参数 %1 里有一项超过 %2 个字符。").arg(argument.name).arg(argument.maxLength));
                 }
@@ -1210,7 +1210,7 @@ CommandOutcome validateCommand(const AssistantCommand& command)
             const auto list = v.isString() ? v.toString().split(',') : v.toVariant().toStringList();
             static const QRegularExpression keyPattern("^[A-Za-z]{1,3}(?::(?:asc|desc))?$");
             if (list.isEmpty() || list.size() > 5) return failure("invalid_argument", "排序键须为一至五项。 ");
-            for (const auto& key : list) if (!keyPattern.match(key.trimmed()).hasMatch()) return failure("invalid_argument", "排序键格式无效。 ");
+            for (const auto& key : list) if (!keyPattern.match(key.trimmed()).hasMatch()) return failure("invalid_argument", "排序键格式无效，请写成列字母，可以加方向，例如 C:desc,A:asc。");
         }
     }
     if ((command.name == "page.setup" || command.name == "document.headerFooter" || command.name == "table.style")

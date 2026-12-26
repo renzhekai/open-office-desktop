@@ -1,5 +1,7 @@
 #include "local_engine.h"
 
+#include "core/child_processes.h"
+
 #include "ollama_client.h"
 
 #include <QCoreApplication>
@@ -250,6 +252,8 @@ void LocalEngine::launch(bool tryGpu)
         fail(QStringLiteral("内置引擎无法启动：") + m_process->errorString());
         return;
     }
+    // It holds the whole model in memory (up to 10 GB): it must not stay behind after a crash.
+    endWithThisProcess(m_process->processId());
     m_poll->start();
 }
 

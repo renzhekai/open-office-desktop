@@ -86,9 +86,18 @@ EngineResult OnlyOfficeEngineAdapter::ensureLoaded()
     // Widgets, queued callbacks and Qt resources may outlive the last document.
     n.library.setLoadHints(QLibrary::PreventUnloadHint);
     auto create = reinterpret_cast<CreateNativeBackend>(n.library.resolve("openOfficeCreateEngineV1"));
+    const auto version = reinterpret_cast<NativeBackendInterface>(n.library.resolve("openOfficeEngineInterface"));
+    if (create && (!version || qstrcmp(version(), OPEN_OFFICE_ENGINE_INTERFACE) != 0)) {
+        n.status = {false, QStringLiteral("plugin_version_mismatch"),
+                    QStringLiteral("程序文件的版本不一致（openoffice_native_engine.dll 来自另一个版本），请重新安装 Open Office。")};
+        qCritical().noquote() << n.status.message;
+        emit capabilitiesChanged();
+        return n.status;
+    }
     if (create) n.engine.reset(create());
     if (!n.engine) {
-        n.status = {false, QStringLiteral("plugin_load_failed"), n.library.errorString()};
+        n.status = {false, QStringLiteral("plugin_load_failed"),
+                    QStringLiteral("编辑引擎没有加载成功，请重新安装 Open Office。（%1）").arg(n.library.errorString())};
         qCritical().noquote() << n.status.message;
         emit capabilitiesChanged();
         return n.status;
@@ -97,6 +106,7 @@ EngineResult OnlyOfficeEngineAdapter::ensureLoaded()
     connect(backend, &OfficeEngine::operationFinished, this, &OfficeEngine::operationFinished);
     connect(backend, &OfficeEngine::modifiedChanged, this, &OfficeEngine::modifiedChanged);
     connect(backend, &OfficeEngine::capabilitiesChanged, this, &OfficeEngine::capabilitiesChanged);
+    connect(backend, &OfficeEngine::documentNotStored, this, &OfficeEngine::documentNotStored);
     connect(backend, &OfficeEngine::saveDestinationRequested, this, &OfficeEngine::saveDestinationRequested);
     connect(backend, &OfficeEngine::editorCommandFinished, this, &OfficeEngine::editorCommandFinished);
     connect(backend, &OfficeEngine::openFilesRequested, this, &OfficeEngine::openFilesRequested);
@@ -247,6 +257,11 @@ void OnlyOfficeEngineAdapter::stopSlideshow()
 QWidget* OnlyOfficeEngineAdapter::createEditorWidget(QWidget* parent)
 {
     return ensureLoaded().ok ? native_->engine->createEditorWidget(parent) : nullptr;
+}
+
+QString OnlyOfficeEngineAdapter::loadError() const
+{
+    return native_ && native_->attempted && !native_->status.ok ? native_->status.message : QString();
 }
 
 } // namespace openoffice

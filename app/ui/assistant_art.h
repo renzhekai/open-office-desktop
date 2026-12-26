@@ -28,8 +28,6 @@ QIcon assistantIcon(int size, bool dark = false);
 bool reducedMotionPreference();
 void setReducedMotionPreference(bool reduced);
 bool prefersReducedMotion();
-// Damped spring 0→1 with a small overshoot, for QEasingCurve::setCustomType.
-qreal springEase(qreal progress);
 // Rounded rectangle with continuous curvature ("smooth corners"): each corner
 // eases from the straight edge into a shorter arc through two cubic curves,
 // so curvature never jumps. smoothing 0 = plain circular corners; 0.6 is close

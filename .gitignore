@@ -11,8 +11,14 @@
 /evidence/full-source-runtime-engine-stage.json
 /evidence/full-source-runtime-host-stage.json
 /evidence/full-source-runtime-inventory-initial.json
-/evidence/full-source-web-spreadsheeteditor.log
+/evidence/full-source-web-*.log
+# What the installer compiler prints: 3 MB each; the result and checksums are in the .json next to it.
+/evidence/installer/*-iscc.log
 /evidence/onlyoffice-native-cfcpp/archive-headers.txt
 
 # Lock files the editor writes next to an open document.
 .~lock.*#
+
+# Python caches.
+__pycache__/
+*.pyc

@@ -1,7 +1,7 @@
 #include <QSet>
 #include "local_assistant.h"
 #include "document_style.h"
-#include "hardware_limits.h"
+#include "core/hardware_limits.h"
 
 #include "markdown_html.h"
 

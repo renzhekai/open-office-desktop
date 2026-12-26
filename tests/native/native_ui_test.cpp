@@ -159,6 +159,18 @@ public:
         view = new QWidget(parent);
         return view;
     }
+    openoffice::EngineResult requestRecovery(quint64 id, const QString& path) override
+    {
+        lastId = id;
+        lastPath = path;
+        return {true, QStringLiteral("test"), QStringLiteral("test recovery")};
+    }
+    void finishAs(quint64 id, openoffice::EngineOperation operation, const openoffice::EngineResult& result,
+                  const QString& path, openoffice::DocumentKind kind)
+    {
+        emit operationFinished(id, operation, result, path, kind);
+    }
+    void loseEditorSave(const QString& reason) { changeModified(true); emit documentNotStored(reason); }
     void complete(quint64 id, openoffice::EngineOperation operation, bool ok, const QString& path,
                   openoffice::DocumentKind kind = openoffice::DocumentKind::Text)
     {
@@ -530,7 +542,7 @@ private slots:
         QTemporaryDir profile;
         const QString root = profile.filePath("data/recover/doc/");
         QVERIFY(QDir().mkpath(root + "changes"));
-        for (const auto& file : {"Editor.bin", "changes/changes0.json"}) {
+        for (const auto& file : {"Editor.bin", "asc_name.info", "changes/changes0.json"}) {
             QFile marker(root + file);
             QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::NewOnly));
         }
@@ -561,6 +573,93 @@ private slots:
         qputenv("OPEN_OFFICE_DISABLE_RECOVERY", "1");
         window.configureMcp(profile.path(), -1, true);
         QVERIFY(!banner->isVisible());
+    }
+
+    // B-141-2：恢复草稿后，文档没有路径、仍算未保存，名称沿用原来的，横幅里少一份。
+    void restoredDraftIsAnUnsavedDocument()
+    {
+        QTemporaryDir profile;
+        for (const char* name : {"first", "second"}) {
+            const QString root = profile.filePath(QStringLiteral("data/recover/") + QLatin1String(name));
+            QVERIFY(QDir().mkpath(root + "/changes"));
+            for (const auto& file : {"/Editor.bin", "/asc_name.info", "/changes/changes0.json"}) {
+                QFile marker(root + file);
+                QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+                if (qstrcmp(file, "/asc_name.info") == 0)
+                    marker.write("<?xml version=\"1.0\" encoding=\"utf-8\"?><info type=\"65\" name=\"季度报告.docx\" />");
+            }
+        }
+        ControlledEngine engine;
+        engine.currentCapabilities = {true, true, false, false, true, false};
+        openoffice::MainWindow window(&engine);
+        window.show();
+        qputenv("OPEN_OFFICE_TEST_SHOW_RECOVERY", "1");
+        const auto reset = qScopeGuard([] { qunsetenv("OPEN_OFFICE_TEST_SHOW_RECOVERY"); });
+        window.configureMcp(profile.path(), -1, true);
+        auto* label = window.findChild<QLabel*>("recoveryLabel");
+        QVERIFY2(label->text().contains("检测到 2 份") && label->text().contains("季度报告.docx"), qPrintable(label->text()));
+        window.findChild<QPushButton*>("recoveryRestoreButton")->click();
+        QVERIFY(engine.lastPath.contains("data/recover/"));
+        engine.modified = true;
+        engine.currentCapabilities = {true, true, true, true, true, true};
+        engine.finishAs(engine.lastId, openoffice::EngineOperation::Open, {true, "recovered", "已恢复未保存的内容"}, {},
+                        openoffice::DocumentKind::Text);
+        QTRY_VERIFY(window.findChild<QLabel*>("editorDocumentTitleLabel")->text().startsWith("季度报告.docx"));
+        QVERIFY(window.findChild<QLabel*>("editorDocumentTitleLabel")->text().contains("未保存"));
+        QVERIFY(label->text().contains("检测到 1 份"));
+        int asked = 0;
+        window.setSaveDestinationChooser([&](const QString& suggested, openoffice::DocumentKind) {
+            ++asked;
+            return suggested == "季度报告.docx" ? profile.filePath("季度报告.docx") : QString();
+        });
+        window.findChild<QAction*>("saveDocumentAction")->trigger();
+        QCOMPARE(asked, 1); // no file yet: the first save asks for one
+        QCOMPARE(engine.saveCalls, 1);
+        // 编辑器内的保存没写进文件：重新算未保存，并弹窗说明原因（B-141-1）。
+        engine.complete(engine.lastId, openoffice::EngineOperation::Save, true, profile.filePath("季度报告.docx"));
+        engine.loseEditorSave("没有保存：这个文件正被其他程序使用。");
+        QTRY_VERIFY(window.findChild<QMessageBox*>("notStoredBox"));
+        QVERIFY(window.findChild<QMessageBox*>("notStoredBox")->text().contains("正被其他程序使用"));
+        QVERIFY(window.findChild<QLabel*>("editorDocumentTitleLabel")->text().contains("未保存"));
+        window.findChild<QMessageBox*>("notStoredBox")->close();
+    }
+
+    // B-141-3：第一份文档打不开时回到首页，还能接着打开别的。
+    void failedFirstOpenReturnsHome()
+    {
+        QTemporaryDir folder;
+        const QString path = folder.filePath("a.docx");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+        file.close();
+        ControlledEngine engine;
+        engine.currentCapabilities = {true, true, false, false, true, false};
+        openoffice::MainWindow window(&engine);
+        window.show();
+        auto* pages = window.findChild<QStackedWidget*>("workspaceStack");
+        QVERIFY(pages);
+        QWidget* home = pages->currentWidget();
+        window.selectDocument(path);
+        auto* open = window.findChild<QAction*>("openDocumentAction");
+        open->trigger();
+        QVERIFY(pages->currentWidget() != home);
+        engine.complete(engine.lastId, openoffice::EngineOperation::Open, false, {});
+        QTRY_COMPARE(pages->currentWidget(), home);
+        QVERIFY(open->isEnabled());
+        open->trigger();
+        QCOMPARE(engine.openCalls, 2);
+        engine.finishAs(engine.lastId, openoffice::EngineOperation::Open, {true, "opened_in_use", "请另存为"}, path,
+                        openoffice::DocumentKind::Text);
+        QTRY_VERIFY(window.findChild<QLabel*>("editorDocumentTitleLabel")->text().startsWith("a.docx"));
+        QVERIFY(pages->currentWidget() != home);
+        QCOMPARE(window.findChild<QLabel*>("activityStatusLabel")->text(), QStringLiteral("请另存为"));
+        // 不支持的格式要说清楚怎么办。
+        const QString old = folder.filePath("旧.doc");
+        QVERIFY(QFile::copy(path, old));
+        window.selectDocument(old);
+        const QString said = window.findChild<QLabel*>("activityStatusLabel")->text();
+        QVERIFY2(said.contains(QStringLiteral("批量格式转换")) && said.contains(".docx"), qPrintable(said));
     }
 
     void singleInstanceForwardsAbsoluteUnicodePath()
@@ -2490,16 +2589,11 @@ private slots:
 
     void wordFormattingScriptsCoverTablesInOneEdit()
     {
-        QFile source(QStringLiteral(PROJECT_SOURCE_DIR "/app/engine/onlyoffice_engine_adapter_native.cpp"));
-        QVERIFY(source.open(QIODevice::ReadOnly));
-        const auto cpp = source.readAll();
-        const auto script = [&cpp](QByteArray name) {
-            const auto marker = name + " = R\"JS(";
-            const auto pos = cpp.indexOf(marker);
-            const auto start = pos + marker.size();
-            return pos < 0 ? QByteArray() : cpp.mid(start,cpp.indexOf(")JS\";",start)-start);
+        const auto script = [](const QByteArray& name) {
+            QFile file(QStringLiteral(PROJECT_SOURCE_DIR "/app/engine/scripts/") + QString::fromLatin1(name) + QStringLiteral(".js"));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
         };
-        const auto helpers = script("kEditHelpers")+script("kStructureHelpers");
+        const auto helpers = script("helpers/edit")+script("helpers/document");
         QByteArray js = R"JS(
 const assert = require('node:assert/strict');
 function run(command, args, whole, expected, tableOnly=false, partial=false) {
@@ -2525,8 +2619,8 @@ function run(command, args, whole, expected, tableOnly=false, partial=false) {
   assert.deepEqual(layouts,new Set(ids.filter(id=>id!=='selection')));
 }
 )JS";
-        for (const auto& entry : QList<QPair<QByteArray,QByteArray>>{{"paragraphs","kFormatParagraphsScript"},
-                {"selection","kFormatSelectionScript"},{"theme","kApplyStyleScript"}}) {
+        for (const auto& entry : QList<QPair<QByteArray,QByteArray>>{{"paragraphs","document/format_paragraphs"},
+                {"selection","document/format_selection"},{"theme","document/apply_style"}}) {
             const auto body=script(entry.second);
             QVERIFY(!body.isEmpty());
             js += "function "+entry.first+"(B,logic,api,AscCommon,args,reply){\n"+helpers+body+"\n}\n";

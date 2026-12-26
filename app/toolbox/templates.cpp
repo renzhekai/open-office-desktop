@@ -1,5 +1,5 @@
 #include "tools.h"
-#include "assistant/publish_file.h"
+#include "core/file_io.h"
 #include <QtCore/private/qzipreader_p.h>
 #include <QtCore/private/qzipwriter_p.h>
 #include <QImageReader>

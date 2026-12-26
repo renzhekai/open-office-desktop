@@ -1,4 +1,8 @@
 #include "engine/editor_command_contract.h"
+#include "engine/editor_commands.h"
+#include "core/child_processes.h"
+#include "core/file_io.h"
+#include "core/xlsx_package.h"
 #include <QJsonDocument>
 #include <limits>
 #include "assistant/document_style.h"
@@ -17,6 +21,9 @@
 #include <QWidget>
 
 #include <memory>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 using namespace openoffice;
 
@@ -197,15 +204,16 @@ private slots:
 
     void nativeDesignScripts()
     {
-        QFile file(QStringLiteral(PROJECT_SOURCE_DIR "/app/engine/onlyoffice_engine_adapter_native.cpp"));
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const auto source = file.readAll().replace("\r\n", "\n");
+        QByteArray source;
+        for (const char* name : {"document/page_setup", "helpers/edit", "helpers/document", "helpers/sheet", "helpers/slide",
+                                 "slide/add_styled", "sheet/chart"})
+            source += editor_commands::scriptFile(QLatin1String(name)).toUtf8() + ")JS\"";
         const auto section = [&](const QByteArray& start, const QByteArray& end) {
             const auto begin = source.indexOf(start);
             const auto stop = source.indexOf(end, begin + start.size());
             return begin < 0 || stop < 0 ? QByteArray() : source.mid(begin, stop - begin);
         };
-        // 直接执行原生适配器内嵌脚本，记录对编辑器接口的调用。
+        // 直接执行编辑器脚本，记录对编辑器接口的调用。
         const auto page = section("var a=args,doc=B.GetDocument(),sections=", ")JS\"");
         QVERIFY(page.contains("pageColor(a.pageBackground)"));
         QByteArray js = "const assert=require('node:assert/strict');\n";
@@ -521,7 +529,7 @@ const round=true,series=2,inRows=false,all={r1:0,r2:3};
             writer.addFile(QStringLiteral("xl/workbook.xml"), QByteArray("<workbook/>"));
             writer.close();
         }
-        QVERIFY(ensureXlsxReservedFills(path));
+        QCOMPARE(ensureXlsxReservedFills(path), FillRepair::Repaired);
         QZipReader reader(path);
         const QString fixed = QString::fromUtf8(reader.fileData(QStringLiteral("xl/styles.xml")));
         reader.close();
@@ -532,7 +540,7 @@ const round=true,series=2,inRows=false,all={r1:0,r2:3};
         QVERIFY2(iNone >= 0 && iGray > iNone && iSolid > iGray, qPrintable(fixed));
         QVERIFY2(fixed.contains(QStringLiteral("fillId=\"2\"")) && !fixed.contains(QStringLiteral("fillId=\"1\"")), qPrintable(fixed));
         // Second call must be an idempotent no-op!
-        QVERIFY(!ensureXlsxReservedFills(path));
+        QCOMPARE(ensureXlsxReservedFills(path), FillRepair::NotNeeded);
 
         // stageXlsxWithReservedFills: compliant workbook returns empty (no staging overhead);
         // styles-less workbook stages a compliant copy without mutating the original!
@@ -565,7 +573,145 @@ const round=true,series=2,inRows=false,all={r1:0,r2:3};
         QVERIFY2(stagedRels.contains(QStringLiteral("relationships/styles")), qPrintable(stagedRels));
     }
 
+    // openpyxl 和 pandas 写的首个填充是 <patternFill/>，按 ECMA-376 默认就是 none，不该另存副本（B-141-1）。
+    void patternWithoutTypeCountsAsNone()
+    {
+        const QString path = temporaryDirectory_->filePath(QStringLiteral("openpyxl.xlsx"));
+        writeWorkbook(path, "<fills count=\"3\"><fill><patternFill/></fill><fill><patternFill patternType=\"gray125\"/></fill>"
+                            "<fill><patternFill patternType=\"solid\"/></fill></fills>");
+        QCOMPARE(ensureXlsxReservedFills(path), FillRepair::NotNeeded);
+        QVERIFY(stageXlsxWithReservedFills(path, temporaryDirectory_->filePath("staged")).isEmpty());
+        writeWorkbook(path, "<fills count=\"2\"><fill/><fill><gradientFill/></fill></fills>");
+        QCOMPARE(ensureXlsxReservedFills(path), FillRepair::Repaired);
+        QCOMPARE(ensureXlsxReservedFills(path), FillRepair::NotNeeded);
+        writeWorkbook(path, "<fills count=\"1\"><fill><gradientFill/></fill></fills>");
+        QCOMPARE(ensureXlsxReservedFills(path), FillRepair::Repaired); // a gradient is a real fill: both go in front
+    }
+
+#ifdef Q_OS_WIN
+    // 目标被占用或只读时，补齐样式表和写回都必须失败，而且原文件一个字节都不变（B-141-1、AR-01）。
+    void occupiedFilesStayAsTheyAre()
+    {
+        const QString path = temporaryDirectory_->filePath(QStringLiteral("占用.xlsx"));
+        writeWorkbook(path, "<fills count=\"1\"><fill><patternFill patternType=\"solid\"/></fill></fills>");
+        const QString other = temporaryDirectory_->filePath(QStringLiteral("new.xlsx"));
+        writeFixture(other, "new content");
+        const QByteArray before = readFixture(path);
+        QVERIFY(!fileInUse(path));
+        const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+        // The way Excel holds an open workbook: others may read it, nobody may write it.
+        const HANDLE holder = CreateFileW(native.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(holder != INVALID_HANDLE_VALUE);
+        QVERIFY(fileInUse(path));
+        QCOMPARE(ensureXlsxReservedFills(path), FillRepair::Failed);
+        QVERIFY(!publishFile(other, path, true));
+        CloseHandle(holder);
+        QCOMPARE(readFixture(path), before);
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner));
+        QVERIFY(!fileInUse(path)); // read-only is a different matter
+        QVERIFY(!publishFile(other, path, true));
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner));
+        QCOMPARE(readFixture(path), before);
+        QVERIFY(publishFile(other, path, true));
+        QCOMPARE(readFixture(path), QByteArray("new content"));
+        QCOMPARE(QDir(temporaryDirectory_->path()).entryList(QDir::Files | QDir::Hidden).size(), 2); // no temporary files left
+    }
+
+    // AR-02：主程序没了，它启动的后台程序也必须结束。
+    void helpersEndWithTheProgram()
+    {
+        QProcess child;
+        child.start(QStringLiteral("cmd"), {QStringLiteral("/c"), QStringLiteral("pause")});
+        QVERIFY(child.waitForStarted());
+        QVERIFY(endWithThisProcess(child.processId()));
+        QCOMPARE(endChildrenWithThisProcess(QStringLiteral("CMD.EXE")), 1); // found by name, already added
+        QVERIFY(!endWithThisProcess(0));
+        child.write("\n");
+        child.closeWriteChannel();
+        QVERIFY(child.waitForFinished(5000));
+    }
+#endif
+
+    void logsRotate()
+    {
+        const QString path = temporaryDirectory_->filePath(QStringLiteral("a.log"));
+        for (int round = 1; round <= 4; ++round) {
+            writeFixture(path, QByteArray(20, char('0' + round)));
+            rotateLog(path, 100);
+            QVERIFY(QFileInfo::exists(path)); // small enough
+            rotateLog(path, 10);
+            QVERIFY(!QFileInfo::exists(path));
+        }
+        QCOMPARE(readFixture(path + ".1"), QByteArray(20, '4'));
+        QCOMPARE(readFixture(path + ".2"), QByteArray(20, '3'));
+        QVERIFY(!QFileInfo::exists(path + ".3"));
+    }
+
+    // B-141-5：配置目录太深时，草稿目录换到短路径，否则图表会存坏。
+    void deepProfilesUseAShortRecoveryFolder()
+    {
+        const QString usual = QStringLiteral("C:/Program Files/Open Office/openoffice-profile");
+        QCOMPARE(recoveryFolder(usual), usual + "/data/recover");
+        const QString deep = QStringLiteral("C:/") + QString(120, QLatin1Char('d')) + QStringLiteral("/openoffice-profile");
+        const QString folder = recoveryFolder(deep);
+        QVERIFY2(!folder.startsWith(deep) && folder.size() < 110, qPrintable(folder));
+        QCOMPARE(recoveryFolder(deep.toUpper()), folder); // the same folder in Windows
+        QVERIFY(recoveryFolder(deep + "2") != folder);
+    }
+
+    // 命令名、适用类型、脚本文件三者必须对得上：漏登记的命令会在这里失败，不会等到用户用的时候超时。
+    void everyEditorCommandHasAScript()
+    {
+        using namespace openoffice::editor_commands;
+        for (const QString& name : editor_contract::editorCommandNames()) {
+            const QJsonObject arguments = name == "document.applyStyle" ? QJsonObject{{"style", "keynote-swiss"}} : QJsonObject{};
+            const QString text = script(7, name, arguments);
+            QVERIFY2(text.contains("var id=\"7\"") && !text.contains("__body__"), qPrintable(name));
+            QVERIFY2(!text.contains(QRegularExpression("__[a-z]+__")), qPrintable(name));
+            QVERIFY2(fitsKind(name, DocumentKind::Text) || fitsKind(name, DocumentKind::Spreadsheet)
+                         || fitsKind(name, DocumentKind::Presentation), qPrintable(name));
+        }
+        QVERIFY(script(7, "no.such", {}).isEmpty());
+        QVERIFY(script(7, "document.applyStyle", {{"style", "no-such-style"}}).isEmpty());
+        // Text the person typed is data, whatever it looks like.
+        const QString typed = script(7, "text.insert", {{"text", "__html__ \"引号\" %1 __paste__"}});
+        QVERIFY(typed.contains("var t=\"__html__ \\\"\\u5f15\\u53f7\\\" %1 __paste__\""));
+    }
+
+    // B-141-4、B-141-10：长号码按文字写入，超出工作表的地址拒绝。
+    void sheetValuesAndAddressesAreChecked()
+    {
+        QProcess node;
+        node.start("node", {"-"});
+        QVERIFY(node.waitForStarted());
+        QByteArray js = "const assert=require('node:assert/strict');const window={AscBuilder:{Cell:{Api:{}}}},AscBuilder=window.AscBuilder,"
+                        "api={wbModel:{}},has=v=>v!==undefined&&v!==null&&v!=='',bool=v=>v===true;function reply(){assert.fail()}\n(function(){\n";
+        js += editor_commands::scriptFile("helpers/sheet").toUtf8();
+        js += R"JS(
+for(const v of ['110101199001011234','6222021234567890123','202612240001234567','00123','+8613800000000'])assert.equal(keepText(v),'\x27'+v);
+for(const v of ['0','0.5','123456789012345','=A1','-5','abc','2026-12-24','1-2','+5','','007A'])assert.equal(keepText(v),v);
+assert.deepEqual(cellAt('XFD1048576'),{r:1048575,c:16383});
+for(const v of ['XFE1','A1048577','A0','ZZZ1','A','1',''])assert.equal(cellAt(v),null,v);
+assert.equal(area('A1:XFE2'),null);assert.equal(columnOf('XFE'),-1);assert.equal(columnOf('XFD'),16383);
+assert.equal(inSheet(0,16384),false);assert.equal(inSheet(1048575,16383),true);
+})();
+)JS";
+        node.write(js);
+        node.closeWriteChannel();
+        QVERIFY(node.waitForFinished(15000));
+        QVERIFY2(node.exitCode() == 0, node.readAllStandardError().constData());
+    }
+
 private:
+    static void writeWorkbook(const QString& path, const QByteArray& fills)
+    {
+        QFile::remove(path);
+        QZipWriter writer(path);
+        writer.addFile(QStringLiteral("xl/styles.xml"), "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+            + fills + "<cellXfs count=\"1\"><xf fillId=\"0\"/></cellXfs></styleSheet>");
+        writer.addFile(QStringLiteral("xl/workbook.xml"), QByteArray("<workbook/>"));
+        writer.close();
+    }
     static void writeFixture(const QString& path, const QByteArray& contents)
     {
         QFile file(path);

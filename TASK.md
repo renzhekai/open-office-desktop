@@ -45,6 +45,7 @@
 - 运行环境：`python scripts/probe_environment.py --output evidence/environment.json`
 - 环境记录保留历史；再次运行时省略 `--output` 或指定新的 JSON 文件名，工具不会覆盖已有文件。
 - 文件测试：见 [fixtures/README.md](fixtures/README.md)。没有桌面保存输出时，往返检查必须退出非零。
+- （2026-12-25 说明：下面这两个脚本和 `build/native-engine-run` 已经不用并删除，现在用 `scripts\build_full_source_host.cmd <标签>` 编译和测试，见 [模块结构](docs/architecture/模块结构.md)。）
 - 原生宿主构建：`scripts\build-native-engine.cmd`；开发部署：`python scripts/stage_native_engine.py`，已有受管理目录只更新自有二进制时使用 `--update-own-binaries`。入口为 `build/native-engine-run/OpenOffice.exe`，最小 DOCX 打开、修改、保存、正常关闭及重开验收已通过。
 - 官方 Windows 构建路线：[windows-build-route.md](docs/feasibility/windows-build-route.md)
 - 免费范围及许可证：[licensing-and-features.md](docs/feasibility/licensing-and-features.md)

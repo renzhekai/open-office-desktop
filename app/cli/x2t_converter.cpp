@@ -1,5 +1,5 @@
 #include "cli.h"
-#include "assistant/publish_file.h"
+#include "core/file_io.h"
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QProcess>
@@ -166,7 +166,13 @@ QJsonObject convert(const Options& o)
     for (const auto& item : results) { items.append(item); success+=item["ok"].toBool(); }
     QJsonObject data{{"total",items.size()},{"succeeded",success},{"failed",items.size()-success},
                      {"seconds",clock.elapsed()/1000.0},{"items",items}};
-    if (success!=items.size()) throw Error{3,"部分转换失败",data};
+    if (success!=items.size()) {
+        QStringList failed;
+        for (const auto& item : results)
+            if (!item["ok"].toBool()) failed << QFileInfo(item["input"].toString()).fileName()+"（"+item["message"].toString()+"）";
+        const auto more = failed.size()-5;
+        throw Error{3,"部分转换失败："+failed.mid(0,5).join("；")+(more>0 ? QString("；另有 %1 个").arg(more) : QString()),data};
+    }
     return data;
 }
 }

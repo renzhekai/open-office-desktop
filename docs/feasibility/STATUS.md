@@ -52,7 +52,9 @@
 
 ## 已达到的完成标准与后续范围
 
-当前可运行入口为 [`build/native-engine-run/OpenOffice.exe`](../../build/native-engine-run/OpenOffice.exe)，使用独立开发配置目录和测试文件。按 [原生宿主路线](../architecture/native-host.md) 实际验证了真实视图、文件加载完成事件、保存完成事件和关闭握手。自有程序及 Qt 6 包装层的本地源码构建与官方预编译原生引擎来源分别记录。
+> 2026-12-25 说明：这份是 2026 年 11 月初的可行性记录，只作历史参考。下面的 `build/native-engine-run` 已经不存在，原来的“原生宿主路线”文档也已删除，现在的结构见[模块结构](../architecture/模块结构.md)。
+
+当时的可运行入口为 [`build/native-engine-run/OpenOffice.exe`](../../build/native-engine-run/OpenOffice.exe)，使用独立开发配置目录和测试文件。按 原生宿主路线 实际验证了真实视图、文件加载完成事件、保存完成事件和关闭握手。自有程序及 Qt 6 包装层的本地源码构建与官方预编译原生引擎来源分别记录。
 
 首个完成标准已达到：本程序宿主内打开 `fixtures/generated/text-table.docx` 的独立测试副本，手动修改可见正文、保存并正常关闭，再以新进程和全新 profile 重开，确认新增内容和原表格确已落盘且可见。后续按需求逐项扩展文档操作和 XLSX/PPTX，并分别补齐测试；本次小样本通过不替代复杂文件保真与完整引擎源码构建验收。
 

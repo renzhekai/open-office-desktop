@@ -376,13 +376,6 @@ void paintSoftShadow(QPainter& painter, const QPainterPath& shape, qreal blur, c
     painter.drawImage(bounds.topLeft() + offset, *image);
 }
 
-qreal springEase(qreal progress)
-{
-    // Critically-underdamped spring settling at 1 (overshoot about 8%).
-    const qreal p = qBound<qreal>(0, progress, 1);
-    return 1.0 - qExp(-6.5 * p) * qCos(8.0 * p);
-}
-
 } // namespace art
 
 } // namespace openoffice

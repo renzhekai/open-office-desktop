@@ -1,7 +1,7 @@
 #include "tools.h"
 #include "pdf_api.h"
 #include "cli/cli.h"
-#include "assistant/publish_file.h"
+#include "core/file_io.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>

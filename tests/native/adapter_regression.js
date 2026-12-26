@@ -2,18 +2,12 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const source = fs.readFileSync(path.join(__dirname, '../../app/engine/onlyoffice_engine_adapter_native.cpp'), 'utf8').replace(/\r\n/g, '\n')
-    .replace(/\)JS"\s*R"JS\(/g, ''); // MSVC 长字符串分段拼接
 const styles = JSON.parse(fs.readFileSync(0, 'utf8'));
 const scenario = process.argv[2];
 
+// 编辑器实际执行的脚本文件（app/engine/scripts）
 function script(name) {
-    const marker = name + ' = R"JS(';
-    const start = source.indexOf(marker);
-    assert.notEqual(start, -1, name);
-    const end = source.indexOf(')JS"', start);
-    assert.ok(end > start);
-    return source.slice(start + marker.length, end);
+    return fs.readFileSync(path.join(__dirname, '../../app/engine/scripts', name + '.js'), 'utf8').replace(/\r\n/g, '\n');
 }
 const noop = () => {};
 const empty = () => [];
@@ -21,7 +15,7 @@ const call = fn => fn();
 function execute(name, args, builder, slide = false) {
     const api = {runBuilderScript:call, _beforeEvalCommand:noop, _afterEvalCommand:call, onEndBuilderScript:call};
     const asc = {Slide:{Api:builder}};
-    const code = [script('kEditHelpers'), script(slide ? 'kSlideHelpers' : 'kStructureHelpers'), script(name)].join('\n');
+    const code = [script('helpers/edit'), script(slide ? 'helpers/slide' : 'helpers/document'), script(name)].join('\n');
     const fn = new Function('args','api','window','AscBuilder','AscCommon','B','logic','reply',code);
     let result;
     fn(args,api,{AscBuilder:asc},asc,{History:{Is_LastPointEmpty:()=>false}},builder,{},(ok,key,value)=>{
@@ -43,11 +37,11 @@ if (scenario === 'word') {
     const B = {GetDocument:()=>({GetElementsCount:()=>2, GetElement:i=>[paragraph,heading][i],
         GetRangeBySelect:()=>range, GetStyle:name=>name})};
     const format = {lineSpacingPt:28,fontSize:10.5};
-    execute('kFormatParagraphsScript',{...format,paragraphs:'1'},B);
+    execute('document/format_paragraphs',{...format,paragraphs:'1'},B);
     assert.deepEqual(calls.splice(0),[['size',21],['line',560,'exact']]);
-    execute('kFormatSelectionScript',format,B);
+    execute('document/format_selection',format,B);
     assert.deepEqual(calls.splice(0),[['size',21],['size',21],['line',560,'exact']]);
-    const result = execute('kFormatParagraphsScript',{...format,paragraphs:'all',style:'normal'},B);
+    const result = execute('document/format_paragraphs',{...format,paragraphs:'all',style:'normal'},B);
     assert.equal(result.paragraphs,1);
     assert.deepEqual(calls,[['size',21],['line',560,'exact']]);
 } else if (scenario === 'tableEnd') {
@@ -56,9 +50,10 @@ if (scenario === 'word') {
     const doc = {GetElementsCount:()=>blocks.length,GetElement:i=>blocks[i],
         Push:p=>blocks.push(p)>0,MoveCursorToEnd:()=>{cursor=blocks.length-1;}};
     const B = {GetDocument:()=>doc, CreateParagraph:()=>({GetClassType:()=>'paragraph',text:''})};
-    const start = source.indexOf("if(pos==='end'){");
-    assert.ok(start>0);
-    const run = new Function('B','logic','reply',"var pos='end';\n"+source.slice(start,source.indexOf(')JS"',start))+"\nreturn pos;");
+    const source = script('document/insert_text');
+    const start = source.indexOf("if(pos==='end'){"), stop = source.indexOf("if(pos==='after'){");
+    assert.ok(start>0 && stop>start);
+    const run = new Function('B','logic','reply',"var pos='end';\n"+source.slice(start,stop)+"\nreturn pos;");
     assert.equal(run(B,{RemoveSelection:noop},()=>assert.fail()),'after');
     blocks[cursor].text+='第一段，测固定行距。';
     assert.equal(blocks.length,2);
@@ -94,7 +89,7 @@ if (scenario === 'word') {
         CreateRGBColor:(...c)=>'#'+c.map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase(),
         CreateNoFill:()=>null,CreateSolidFill:c=>c,CreateStroke:noop};
     pages.push(slide());
-    const add = args=>execute('kStyledSlideScript',{visual:styles.steady,position:'end',...args},builder,true);
+    const add = args=>execute('slide/add_styled',{visual:styles.steady,position:'end',...args},builder,true);
     add({layout:'metrics',title:'经营概览',replaceBlank:true,cards:[{label:'营收',value:'1200万'},{label:'毛利率',value:'38%'},{label:'客户数',value:'860'}]});
     assert.equal(pages.length,1);
     const bullets={layout:'bullets',title:'重点工作',points:['完成新版本发布','拓展两个新渠道']};
@@ -112,7 +107,7 @@ if (scenario === 'word') {
             Object.assign(args,{backgroundColor:'#FFFFFF',titleColor:'#FFFFFF',bodyColor:'#F8FAFC',accentColor:'#1D4DD8'});
             pages[0].shapes.find(s=>s.runs.length).fill='#1D4DD8';
         }
-        execute('kSlideEditScript',args,builder,true);
+        execute('slide/edit',args,builder,true);
         function lum(hex) {
             const [r,g,b]=hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
             return 0.2126*r+0.7152*g+0.0722*b;

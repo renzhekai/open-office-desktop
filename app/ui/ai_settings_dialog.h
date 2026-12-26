@@ -39,7 +39,6 @@ public:
     // The window's appearance: the dialog follows it, and its switch reflects it.
     void setDark(bool dark);
     // The pages on the left: 常规与外观, 本机模型, 云端模型, Ollama, 排版风格档案.
-    void showPage(int index);
     int currentPage() const;
 
 signals:

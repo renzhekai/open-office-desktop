@@ -41,6 +41,7 @@ public:
     void answerPrint(bool accepted) override;
     void stopSlideshow() override;
     QWidget* createEditorWidget(QWidget* parent) override;
+    QString loadError() const override;
 
 private:
 #ifdef OPEN_OFFICE_WITH_ONLYOFFICE

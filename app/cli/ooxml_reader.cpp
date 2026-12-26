@@ -220,5 +220,9 @@ public:
     }
 };
 }
-QJsonObject readOffice(const Options& o) { return Reader(o).read(o); }
+QJsonObject readOffice(const Options& o)
+{
+    if (!QFileInfo(o.args.first()).isFile()) throw Error{3, "找不到文件 " + o.args.first()};
+    return Reader(o).read(o);
+}
 }

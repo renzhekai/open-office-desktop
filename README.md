@@ -6,12 +6,21 @@
 - Windows 原生核心、13 个格式静态库、V8、转换器、桌面核心和 Qt 包装层。
 - 编辑器使用的 5 个 WASM 引擎（字体、zip/图像、拼写、哈希、PDF），以及它们的 Emscripten 胶水代码。
 
-默认入口（2026-11-27 起为 `build/full-source-run-builtin-ai-r22`，安装包装的就是它）：
-- 自动测试：CTest 3 组共 129 项全过；安装包在这台电脑上静默安装、逐文件比对、启动、卸载都通过，[测试记录](evidence/installer/OpenOffice-Setup-0.1.0-dev-20261127-win64.json)。
-- 开发中（还没出新版本，第 92 条）：排版更好看——风格增加到 14 套，行距按字体重新定过（公文接近国标行距）；文档里的表格分三线表、浅色表头、深色表头三种画法，列宽按内容分配，数字列右对齐，“合计”行加粗并突出；说“美化一下这个表格”时能认出总标题和列名行，日期、百分比、金额（千分位）按列设格式，合计行突出，列宽只按表格内容调整（打印不再溢出到第 2 页）。审美规则由 Gemini 在开发时看真实效果评审，程序运行时不调用它。
-- 开发中（还没出新版本，第 82 条）：界面动效——助手悬浮球拖动跟手，弹出、收起和回弹用弹簧动画，回答逐字出现，设置导航和首页新建卡片有过渡（修了“新建演示”卡片偶尔没有悬停效果）；设置里可以打开“减弱动态效果”。
-- 开发中（还没出新版本，第 79 条）：界面换成新版设计——浅色/深色新配色，首页有新建卡片和“最近使用”（只列你打开过的文件），文件拖进窗口就打开；编辑时侧栏自动收窄、顶栏一条；助手可以停靠在右侧（编辑器让出位置）或做悬浮球，等回答时有跳动的小点和计秒；设置改成左侧分页。
-- 开发中（还没出新版本，第 78 条）：表格边框一次设全（之前只画出一部分）、列宽自动适应、说“美化一下这个表格”由程序按风格给方案（边框、表头、隔行底色、列宽）、改完助手只说一两句。
+现在的版本（2026-12-26）：
+
+| 版本 | 在哪里 | 说明 |
+| --- | --- | --- |
+| 最新正式开发版 | [Releases 页面](https://github.com/renzhekai/open-office-desktop/releases)的 `20261226` | 由 `build/full-source-run-agent-v7` 打包（含第 142 条架构重构与 P0/P1 修复，替代带 `AR-01` 缺陷的 `20261224`） |
+| 默认入口 | `build/full-source-run-agent-v7` | 第 142/145 条：重构模块结构、外置 64 份脚本、修复 `AR-01/B-141-1` 丢修改、`B-141-2` 草稿恢复、`B-141-3` 占用文件容错、`AR-02` 子进程清理与 `AR-08` 插件版本保护 |
+
+- 自动测试：4 组共 332 项全过（0 失败、0 跳过，0 编译告警）。
+- 改代码前先看[模块结构](docs/architecture/模块结构.md)，接手前先看[交接文档](交接文档.md)。
+
+各功能是在哪一条加的（测试数字是当时那一版的；1.7B 模型已在第 131 条移除）：
+- 第 92 条：排版更好看——风格增加到 14 套，行距按字体重新定过（公文接近国标行距）；文档里的表格分三线表、浅色表头、深色表头三种画法，列宽按内容分配，数字列右对齐，“合计”行加粗并突出；说“美化一下这个表格”时能认出总标题和列名行，日期、百分比、金额（千分位）按列设格式，合计行突出，列宽只按表格内容调整（打印不再溢出到第 2 页）。审美规则由 Gemini 在开发时看真实效果评审，程序运行时不调用它。
+- 第 82 条：界面动效——助手悬浮球拖动跟手，弹出、收起和回弹用弹簧动画，回答逐字出现，设置导航和首页新建卡片有过渡（修了“新建演示”卡片偶尔没有悬停效果）；设置里可以打开“减弱动态效果”。
+- 第 79 条：界面换成新版设计——浅色/深色新配色，首页有新建卡片和“最近使用”（只列你打开过的文件），文件拖进窗口就打开；编辑时侧栏自动收窄、顶栏一条；助手可以停靠在右侧（编辑器让出位置）或做悬浮球，等回答时有跳动的小点和计秒；设置改成左侧分页。
+- 第 78 条：表格边框一次设全（之前只画出一部分）、列宽自动适应、说“美化一下这个表格”由程序按风格给方案（边框、表头、隔行底色、列宽）、改完助手只说一两句。
 - 表格里的排序、筛选、删除重复的行、图表、多个工作表（第 71 条）：说“按销售额从高到低排序”“只显示华东的数据”“用区域和销售额做柱形图”“新建一个工作表叫汇总”，助手先给你看要做什么，点“执行”才改，都能撤销；公式写错了一格也不写，并说明哪里错。真实编辑器 44 步全过（[记录](evidence/office-kinds/kinds-r22.json)）；本机 1.7B 调试 8/8、留出 5/5，4B 调试 7/7、留出 5/5（`x8` 是之后加的，4B 没跑它）。
 - 助手改表格和演示文稿（第 69 条）：读表、写内容和公式、设格式；读幻灯片、加一页、改标题和正文。本机 1.7B、4B 在真实编辑器里听人话改，4 个场景全过（[记录](evidence/assistant-live/)）。
 - 表格（XLSX）和演示文稿（PPTX）（第 66 条）：新建、打开、编辑、保存、另存为在真实编辑器里自动验证过（[记录](evidence/office-kinds/kinds-r22.json)）。
@@ -39,15 +48,15 @@
 
 ## 安装
 
-安装程序在 GitHub 的 [Releases 页面](https://github.com/renzhekai/open-office-desktop/releases)下载，每个版本都保留。最新的 r22 安装包 `OpenOffice-Setup-0.1.0-dev-20261127-win64.exe`（664 MB，SHA256 `14c9820def440b2c67b8133e6fbef330c6475f9f7b5af93f0ca62e5f5ebb3387`）已经做好，但上传 GitHub 时网络一直断开，**还没发布**；Releases 页面上目前最新的是 `OpenOffice-Setup-0.1.0-dev-20261123-win64.exe`（r19，同一页有完整值的 `.sha256.txt`）。安装包太大（超过 100 MB），不放进 git 仓库。
+安装程序在 GitHub 的 [Releases 页面](https://github.com/renzhekai/open-office-desktop/releases)下载，每个版本都保留。目前最新的是 `OpenOffice-Setup-0.1.0-dev-20261226-win64.exe`（347.1 MiB / 363,924,391 字节，SHA256 `d8d8cebc38a66d9be637820e35e8b07549e1b5ceeca06a443770ea4c71cf5884`，同一页有 `.sha256.txt`；替代存在 `AR-01` 缺陷的 `20261224`）。安装包超过 100 MB，不放进 git 仓库。
 
 1. 双击运行，按中文向导安装。
 2. 默认装到 `%LOCALAPPDATA%\Programs\OpenOffice`，只为当前用户安装，不需要管理员权限。可以选择是否创建桌面快捷方式；开始菜单里会有“Open Office”。
 3. 卸载：在 Windows“设置 → 应用 → 已安装的应用”里卸载“Open Office（开发版）”，或用开始菜单里的“卸载 Open Office”。卸载会一起删除程序生成的 `openoffice-profile`（配置、缓存、对话记录）和下载的模型（`models`）。用“迁移到其他位置”搬过的安装，从新位置卸载也能删干净。
 
 说明：
-- 安装包里装的是默认入口 `build/full-source-run-builtin-ai-r22`（装配后补了演示主题和中文语言包缺的条目，见 `scripts/complete_runtime_extras.py`），其余未做修改；另外附带 VC++ 运行库（只放在程序文件夹里，没装过运行库的电脑也能启动）和内置引擎 llama.cpp 的许可证原文（`ai-engine\llama.cpp-LICENSES.txt`）。安装包不带模型：第一次用 AI 时，在“本地 AI 设置”里下载（1.8–5 GB，放在程序文件夹的 `models` 里）。
-- 以前的版本也在 Releases 页面：`…-20261123`（r19，排序筛选和图表之前）、`…-20261121`（r18，助手改表格和幻灯片之前）、`…-20261120-4`（r17，表格和演示文稿之前）、`…-20261120-3`（r16，风格档案之前）、`…-20261117`（r12，起草排版、做表格的修正和 DeepSeek 修正之前）、`…-20261116-2`（r11，模型列表和云端模型之前）、`…-20261116`（r10，改表格，段落格式之前；字号只有一半）、`…-20261109`（r9，改表格之前）、`…-20261107-2`（接 Ollama 的本地 AI）、`…-20261107`（悬浮球，不接模型）、`…-20261106`（新建、另存为；附便携压缩包）。
+- 安装包由 `scripts/build_installer.py` 里 `SOURCE` 指定的运行目录打包，现在是 `build/full-source-run-agent-v7`。另外附带 VC++ 运行库（只放在程序文件夹里，没装过运行库的电脑也能启动）和内置引擎 llama.cpp 的许可证原文（`ai-engine\llama.cpp-LICENSES.txt`）。安装包不带模型，见下文“AI 助手（当前版本）”。
+- 更早的版本也在 Releases 页面：`…-20261123`（r19，排序筛选和图表之前）、`…-20261121`（r18，助手改表格和幻灯片之前）、`…-20261120-4`（r17，表格和演示文稿之前）、`…-20261120-3`（r16，风格档案之前）、`…-20261117`（r12，起草排版、做表格的修正和 DeepSeek 修正之前）、`…-20261116-2`（r11，模型列表和云端模型之前）、`…-20261116`（r10，改表格，段落格式之前；字号只有一半）、`…-20261109`（r9，改表格之前）、`…-20261107-2`（接 Ollama 的本地 AI）、`…-20261107`（悬浮球，不接模型）、`…-20261106`（新建、另存为；附便携压缩包）。
 - 安装程序没有数字签名。从网上下载后运行，Windows 可能提示“Windows 已保护你的电脑”，需点“更多信息 → 仍要运行”。
 - 自动安装测试只在这台电脑上做过，覆盖了安装、逐文件比对、启动和卸载，结果见 [测试记录](evidence/installer/OpenOffice-Setup-0.1.0-dev-20261120-win64.json)。还没在别的电脑上装过。
 - 重新生成：`python -I scripts/build_installer.py --test`；同一天再生成时加 `--same-day 2`（3、4…），文件名会带上编号，不覆盖当天已有的安装包。用到项目内的 Inno Setup 6.7.4（`dependencies/innosetup-6.7.4`）。
@@ -57,35 +66,35 @@
 
 找不到版本时，双击项目根目录的启动文件：`打开稳定版.cmd`（默认入口）、`打开最新版.cmd`（最近构建的版本，可能还没验证完）、`版本一览.cmd`（列出全部版本）。
 
-在资源管理器中打开 `D:\open office\build\full-source-run-builtin-ai-r22`，双击 **OpenOffice.exe**。默认启动和文件选择可用已验证（[首页记录](evidence/full-source-gui/local-ai-default-home/session.json)）；不需要命令行参数。
+在资源管理器中打开 `D:\open office\build\full-source-run-agent-v7`，双击 **OpenOffice.exe**。默认启动和文件选择可用已验证（[首页记录](evidence/full-source-gui/local-ai-default-home/session.json)）；不需要命令行参数。
 
 1. 打开现有文档：点击“选择本地文件”，选一个 DOCX，再点“打开所选文件”，等界面确认文档就绪。
 2. 新建：点首页“新建文档”或“文件 → 新建”，得到“文档1.docx”。
 3. 保存：点顶部“保存”，等界面确认完成；新文档第一次保存时选择位置。“另存为…”（Ctrl+Shift+S）存到新路径后继续编辑新文件。编辑器内的 Ctrl+S 也可以保存。
 4. 换文档：在同一窗口打开另一份 DOCX 或新建；当前文档有修改时会提示保存、不保存或取消。点“编辑器”可从首页回到当前文档。
-5. AI 助手：打开文档后，窗口里的玻璃球就是助手。点开后可以直接用中文提问，也可以输入 / 开头的指令；第一次用时它会一步步引导装好 Ollama 和模型，见下文“AI 助手”。
+5. AI 助手：打开文档后，窗口里的玻璃球就是助手。点开后可以直接用中文提问，也可以输入 / 开头的指令；第一次用前要先放好模型，见下文“AI 助手”。
 6. 使用窗口关闭按钮退出。
 
 PowerShell 等效入口（从项目目录运行）：
 
 ```powershell
-& '.\build\full-source-run-builtin-ai-r22\OpenOffice.exe'
+& '.\build\full-source-run-agent-v7\OpenOffice.exe'
 ```
 
 可选直接打开本次已保存的测试样本：
 
 ```powershell
-& '.\build\full-source-run-builtin-ai-r22\OpenOffice.exe' --open 'D:\open office\fixtures\results\wasm-candidate-docx-roundtrip.docx'
+& '.\build\full-source-run-agent-v7\OpenOffice.exe' --open 'D:\open office\fixtures\results\wasm-candidate-docx-roundtrip.docx'
 ```
 
-请保留整个 `build/full-source-run-builtin-ai-r22` 文件夹。EXE 依赖同目录核心、CEF、Qt、converter、编辑资源、字体和词典；默认 profile 在首次启动时写到该目录的 `openoffice-profile`。当前仅在这台电脑验收；现有安装包装的是上一个默认入口，也还没在干净系统上验证。
+请保留整个 `build/full-source-run-agent-v7` 文件夹。EXE 依赖同目录核心、CEF、Qt、converter、编辑资源、字体和词典；默认 profile 在首次启动时写到该目录的 `openoffice-profile`。目前只在这台电脑上验收过，还没在干净系统上验证。
 
 目录来历：
-- 由 `scripts/stage_host_candidate_runtime.py` 从 `build/full-source-run-wasm-candidate` 复制而来，只替换了 `OpenOffice.exe`，记录在 `openoffice-host-candidate.json`。
+- 由 `scripts/stage_host_candidate_runtime.py` 从 `build/full-source-run-wasm-candidate` 复制而来，替换了自有程序和编辑器插件，加上内置 AI 引擎，记录在 `openoffice-host-candidate.json`。
 - `build/full-source-run-wasm-candidate` 又由 `scripts/stage_wasm_candidate_runtime.py` 从 `build/full-source-run` 复制，只替换了 15 个 WASM 引擎文件，并删除一个不再使用的 `spell.js.mem`，记录在 `openoffice-wasm-candidate.json`。
 - `openoffice-full-source-stage.json` 原样复制，描述的是最初的源码运行目录。
 
-编辑器功能（2026-12-05 起在源码里，还没进安装包）：
+编辑器功能（2026-12-05 加入，已在发布的安装包里）：
 - **打印**：窗口菜单“打印…”（Ctrl+P）或编辑器里的打印，打开编辑器自己的打印面板，列出这台电脑的打印机，可选页码、份数、纸张、单双面；按“打印”直接打，点“系统对话框”才弹 Windows 的打印对话框。
 - **导出 PDF**：窗口菜单“导出为 PDF…”，或编辑器里的“下载为 / 打印为 PDF”；选好位置后导出，确认文件写出来了才提示“已导出”，当前文档不变。
 - **插入图片**：编辑器里的插入图片会弹出系统文件框。
@@ -100,13 +109,13 @@ PowerShell 等效入口（从项目目录运行）：
 
 小型文字/表格样本通过不代表所有 Office 文件完整保真。
 
-## AI 助手（当前版本，2026-11-23）
+## AI 助手（当前版本）
 
 打开文档后，窗口里的玻璃球就是助手。下面是现在的做法；再往下的几节是之前各版本的记录。
 
-- **换模型**：输入框上方“新对话”左边的按钮显示正在用的模型，点开可以在本机模型、云端模型、Ollama 模型（在设置里打开 Ollama 选项后）之间切换。推荐的本机模型是 Qwen3 4B。
+- **换模型**：输入框上方“新对话”左边的按钮显示正在用的模型，点开可以在本机模型、云端模型、Ollama 模型（在设置里打开 Ollama 选项后）之间切换。推荐的本机模型是“Open Office 专精 4B”。
 - **云端模型**：在“AI 模型设置 → 云端模型（API Key）”里添加：名称、接口地址（Base URL）、API Key、模型名称（可以点“获取模型列表”）。兼容 OpenAI 接口的服务都可以（DeepSeek、通义千问、Kimi、OpenAI 等）。API Key 用 Windows 数据保护加密保存在这台电脑上。用云端模型时，你的提问、选中的文字和相关的文档内容会发给该服务商；第一次切换到某个服务商时会先问你。
-- **本地引擎**：软件自带 llama.cpp（`ai-engine`，有独立显卡用显卡，没有用处理器），不需要另装 Ollama（Ollama 可在设置的“高级”里改用）。模型在“本地 AI 设置”里下载：Qwen3 1.7B、4B、8B（来自魔搭 ModelScope，下载后核对 SHA256），按这台电脑推荐一个。
+- **本地引擎**：软件自带 llama.cpp（`ai-engine`，有独立显卡用显卡，没有用处理器），不需要另装 Ollama（Ollama 可在设置的“高级”里改用）。本机模型有两档：“Open Office 专精 4B”（主力，2.3 GB）和“Open Office 专精 8B”（旗舰，4.7 GB），按这台电脑推荐一个。**这两个模型现在不能在软件里下载**，要自己把 `OpenOffice-Qwen3-4B-Q4_K_M.gguf` 或 `OpenOffice-Qwen3-8B-Q4_K_M.gguf` 放进软件文件夹的 `models` 里，软件会自动识别；放在哪里供人下载还没定。
 - **模型放在哪**：固定放在软件文件夹的 `models` 里；想换盘，在“本地 AI 设置 → 软件位置 → 迁移到其他位置…”把整个软件搬过去，快捷方式和卸载信息会跟着改，搬完自动重新打开。
 - **常用活一键完成**：选中文字后润色、纠错、精简、扩写、改正式、翻译；没选中时总结全文、提取待办、全文校对、起草通知/纪要/总结/邮件/请假条/方案。结果先给你看，再选“替换原文 / 插到后面 / 插入文档 / 复制 / 重写”。
 - **直接打字也行**：选中文字后说“详细一点”“改正式一些”“翻译成英文”等，按改写处理（会换成明确的指令和字数）；改写结果和原文一样时自动再试一次，还一样就如实说明。说“写一篇……”“帮我起草……”按起草处理。提问照常回答。
@@ -202,7 +211,7 @@ PowerShell 等效入口（从项目目录运行）：
 - [源码适配补丁与重放步骤](evidence/full-source-patches-final/README.md)：8 个主工作树、37 个依赖仓库。
 - [默认首页运行记录](evidence/full-source-gui/default-home/result.json)、[首页截图](evidence/full-source-gui/default-home/home.png)。截图是自有 QWidget 首页；真实 CEF 文档截图已在任务中观察。
 
-新入口编译与现有两组 CTest：
+编译自有程序并跑四组测试：
 
 ```powershell
 .\scripts\build_full_source_host.cmd manual-rebuild-1
@@ -212,26 +221,34 @@ PowerShell 等效入口（从项目目录运行）：
 
 ## 回退与工程位置
 
-五个已验证的回退都原样保留：
-- `build/full-source-run-assistant-ball-r7`：上一个默认入口（2026-11-07），有悬浮球和 / 指令，不接模型；安装包 `…-20261107-win64.exe` 装的就是它。
-- `build/full-source-run-host-saveas-r2`：更早的默认入口（2026-11-06 至 11-07），有新建、另存为、换文档，没有 AI 助手；安装包 `…-20261106-win64.exe` 和便携包装的是它。
-- `build/full-source-run-wasm-candidate`：更早的默认入口，宿主只支持每个进程打开一份现有 DOCX。
-- `build/full-source-run`：原生核心源码构建、WASM 使用官方 SDKJS 资产的版本，原记录在 [full-source-docx-roundtrip-result.json](evidence/full-source-docx-roundtrip-result.json)。
-- `build/native-engine-run`：官方预编译核心的版本，原记录在 [native-docx-roundtrip-result.json](evidence/native-docx-roundtrip-result.json)。
+这几个运行目录要保留，不要覆盖：
+- `build/full-source-run-agent-v7`：默认入口。
+- `build/full-source-run-wasm-candidate`：装配新版本的底子，宿主只支持每个进程打开一份现有 DOCX。
+- `build/full-source-run`：原生核心源码构建、WASM 使用官方 SDKJS 资产的版本，编译时也要用它的运行库。原记录在 [full-source-docx-roundtrip-result.json](evidence/full-source-docx-roundtrip-result.json)。
 
-原 `dist/OpenOffice-0.1.0` 是早期未接引擎的 MinGW 界面原型。
+其他 `build/full-source-run-*` 是历次测试版本，用 `版本一览.cmd` 可以列出来。
+
+### 源码在哪里
+
+各模块的分工、依赖方向和“加一条命令要改哪里”见[模块结构](docs/architecture/模块结构.md)。
 
 | 路径 | 用途 |
 | --- | --- |
-| `app/main.cpp`、`app/ui/` | 自有入口、窗口、保存与关闭状态 |
-| `app/engine/onlyoffice_engine_adapter_native.cpp` | 真实 CEF 视图和引擎事件桥 |
+| `app/main.cpp`、`app/ui/` | 程序入口、主窗口（按功能分成 `main_window*.cpp`）、助手球、设置 |
+| `app/core/` | 各模块共用：安全写文件、表格文件补齐、结束子进程 |
+| `app/engine/` | 编辑器接口、插件加载、真实 CEF 视图和事件处理 |
+| `app/engine/scripts/` | 在编辑器里执行的脚本，一条命令一个文件 |
+| `app/assistant/` | AI 助手：命令目录、任务（`*_tasks.cpp`）、模型和对话 |
+| `app/toolbox/`、`app/cli/` | 工具箱（PDF、模板）和命令行 `openoffice-cli.exe` |
+| `tests/native/` | 四组测试 |
+| `scripts/build_full_source_host.cmd` | 编译自有程序并跑四组测试 |
 | `scripts/build_full_source_core.cmd` | 隔离原生模块构建入口 |
 | `scripts/full_source_v8.py` | 固定 V8 工具、构建和功能验证 |
 | `scripts/stage_full_source_runtime.py` | 逐文件来源、哈希和运行目录装配 |
 | `scripts/prepare_wasm_module_source.py`、`scripts/build_wasm_module.py` | WASM 隔离源码准备与编译（Emscripten 3.1.48） |
 | `scripts/test_wasm_fonts.py`、`scripts/test_wasm_engines.py` | WASM 重建版与官方版的差分测试 |
 | `scripts/stage_wasm_candidate_runtime.py` | 装配 WASM 候选 `build/full-source-run-wasm-candidate`（上一个默认入口） |
-| `scripts/stage_host_candidate_runtime.py` | 从 WASM 候选复制并只替换新宿主，装配宿主候选（当前默认入口 `build/full-source-run-builtin-ai-r22` 也由它装配） |
+| `scripts/stage_host_candidate_runtime.py` | 从 WASM 候选复制并只替换新宿主，装配宿主候选（当前默认入口 `build/full-source-run-agent-v7` 也由它装配） |
 | `scripts/verify_host_saveas_session.py` | 只读核对新建/另存为回归留下的文件和事件日志 |
 | `scripts/build_installer.py`、`installer/` | 用 Inno Setup 生成并测试安装程序（中文向导、按用户安装、附带 VC++ 运行库） |
 | `scripts/package_portable_zip.py` | 生成便携 zip，并解压试启动 |

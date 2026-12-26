@@ -1311,7 +1311,12 @@ private slots:
         const QString sealed = protectSecret(secret);
         QVERIFY(sealed.startsWith(QStringLiteral("dpapi:")) && !sealed.contains(secret));
         QCOMPARE(unprotectSecret(sealed), secret);
-        QVERIFY(unprotectSecret(sealed.left(sealed.size() - 4) + QStringLiteral("AAAA")).isEmpty()); // tampered
+        // Tampered: one character in the middle. Its end is no use, a blob that ends in a zero byte
+        // reads the same with "AAAA" there (about 1 run in 230).
+        QString tampered = sealed;
+        const qsizetype middle = sealed.size() / 2;
+        tampered[middle] = tampered.at(middle) == QLatin1Char('A') ? QLatin1Char('B') : QLatin1Char('A');
+        QVERIFY(unprotectSecret(tampered).isEmpty());
         QVERIFY(unprotectSecret(secret).isEmpty()); // plain text is never taken as a key
 
         CloudProvider provider{QStringLiteral("deepseek"), QStringLiteral("DeepSeek"), QStringLiteral("https://api.deepseek.com/v1"),

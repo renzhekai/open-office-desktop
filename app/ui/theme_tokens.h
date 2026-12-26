@@ -5,7 +5,7 @@
 
 namespace openoffice {
 
-// The window's colours, light and dark (the design of frontend-v2-prototype/styles/tokens.css):
+// The window's colours, light and dark (the design of the 2026-12 front-end prototype):
 // surfaces one to three percent apart in lightness instead of borders, never pure black, one
 // accent, and a colour for each kind of document.
 struct ThemeTokens {

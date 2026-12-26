@@ -123,6 +123,8 @@ QWidget* OnlyOfficeEngineAdapter::createEditorWidget(QWidget* parent)
     return nullptr;
 }
 
+QString OnlyOfficeEngineAdapter::loadError() const { return {}; }
+
 } // namespace openoffice
 
 namespace openoffice {

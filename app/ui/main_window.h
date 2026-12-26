@@ -101,7 +101,7 @@ public:
     void runAssistantCommand(const AssistantCommand& command);
     // Metadata-only JSON lines (time, source, command, result code); never the
     // inserted or selected text. Empty disables the file log.
-    void setAssistantJournalPath(const QString& path) { m_assistantJournalPath = path; }
+    void setAssistantJournalPath(const QString& path);
     // "本地 AI 设置": engine, program location (迁移), models (download, use, delete), Ollama option.
     void configureMcp(const QString& profile, int port = -1, bool test = false);
     AiSettingsDialog* openAiSettings();
@@ -234,6 +234,7 @@ private:
     QLabel* m_recoveryLabel = nullptr;
     QStringList m_recoveryDrafts;
     void restoreLatestDraft();
+    void updateRecoveryBanner();
     QWidget* m_recentBox = nullptr;
     QVBoxLayout* m_recentLayout = nullptr;
     QFrame* m_selectionCard = nullptr;
