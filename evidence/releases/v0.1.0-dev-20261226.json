@@ -1,0 +1,25 @@
+{
+  "tag": "v0.1.0-dev-20261226",
+  "title": "Open Office 0.1.0 开发版 2026-12-26",
+  "url": "https://github.com/renzhekai/open-office-desktop/releases/tag/v0.1.0-dev-20261226",
+  "prerelease": true,
+  "commit": "0a75c8c0031d66cbf7c171128092a00632f6310e",
+  "repository": "renzhekai/open-office-desktop",
+  "started_utc": "2026-12-26T08:39:16.228395+00:00",
+  "finished_utc": "2026-12-26T08:40:35.183902+00:00",
+  "assets": [
+    {
+      "name": "OpenOffice-Setup-0.1.0-dev-20261226-win64.exe",
+      "bytes": 363924391,
+      "sha256": "d8d8cebc38a66d9be637820e35e8b07549e1b5ceeca06a443770ea4c71cf5884",
+      "uploaded_bytes": 363924391
+    },
+    {
+      "name": "OpenOffice-Setup-0.1.0-dev-20261226-win64.exe.sha256.txt",
+      "bytes": 113,
+      "sha256": "3d351a2cdaa4d797da2e88af7dae58a57bab40f16bf9bf4da0ed50cde072bac4",
+      "uploaded_bytes": 113
+    }
+  ],
+  "all_uploaded_intact": true
+}
